@@ -1,0 +1,1625 @@
+From 2e768ce80da3c3c1170922d5b48f2f12b478e4de Mon Sep 17 00:00:00 2001
+From: Devin <devin@renkuos.local>
+Date: Sun, 13 Dec 2026 01:28:16 +0100
+Subject: [PATCH 1/3] tun-device: add Haiku TUN support
+
+Haiku creates tunnel interfaces through SIOCAIFADDR on a socket rather
+than a cloning /dev/net/tun device. Dynamic tun/N interfaces are created
+with a zeroed ifaliasreq, opened through /dev/tun/N, and removed with
+SIOCDIFADDR. Haiku's ioctl(2) takes an explicit argument length as
+fourth argument and has no IFF_RUNNING flag.
+
+Ported-from: RenkuOS strongSwan validation work
+Signed-off-by: Devin <devin@renkuos.local>
+---
+ src/libstrongswan/networking/tun_device.c | 221 ++++++++++++++++++++--
+ 1 file changed, 205 insertions(+), 16 deletions(-)
+
+diff --git a/src/libstrongswan/networking/tun_device.c b/src/libstrongswan/networking/tun_device.c
+index 34785fe..ae4a227 100644
+--- a/src/libstrongswan/networking/tun_device.c
++++ b/src/libstrongswan/networking/tun_device.c
+@@ -60,12 +60,33 @@ tun_device_t *tun_device_create(const char *name_tmpl)
+ #include <linux/types.h>
+ #include <linux/if_tun.h>
+ #include <linux/ipv6.h>
++#elif defined(__HAIKU__)
++#include <sys/sockio.h>
+ #else
+ #include <net/if_tun.h>
+ #include <net/if_var.h>
+ #include <netinet/in_var.h>
+ #endif
+ 
++/**
++ * ioctl(2) on Haiku takes an explicit argument length as fourth argument.
++ * Keep the traditional three-argument calling convention elsewhere.
++ */
++static int tun_ioctl(int fd, unsigned long request, void *argument,
++						 size_t length)
++{
++#ifdef __HAIKU__
++	return ioctl(fd, request, argument, length);
++#else
++	return ioctl(fd, request, argument);
++#endif
++}
++
++#ifndef IFF_RUNNING
++/* Haiku does not have a separate running flag. */
++#define IFF_RUNNING 0
++#endif
++
+ #define TUN_DEFAULT_MTU 1500
+ 
+ typedef struct private_tun_device_t private_tun_device_t;
+@@ -111,6 +132,13 @@ struct private_tun_device_t {
+ 	 * Netmask for address
+ 	 */
+ 	uint8_t netmask;
++
++#ifdef __HAIKU__
++	/**
++	 * Whether this instance created the dynamic tunnel interface
++	 */
++	bool created;
++#endif
+ };
+ 
+ #ifdef __linux__
+@@ -128,7 +156,7 @@ static bool set_address_v4(private_tun_device_t *this, host_t *addr,
+ 	memcpy(&ifr.ifr_addr, addr->get_sockaddr(addr),
+ 		   *addr->get_sockaddr_len(addr));
+ 
+-	if (ioctl(this->sock, SIOCSIFADDR, &ifr) < 0)
++	if (tun_ioctl(this->sock, SIOCSIFADDR, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to set address on %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -144,7 +172,7 @@ static bool set_address_v4(private_tun_device_t *this, host_t *addr,
+ 		   *mask->get_sockaddr_len(mask));
+ 	mask->destroy(mask);
+ 
+-	if (ioctl(this->sock, SIOCSIFNETMASK, &ifr) < 0)
++	if (tun_ioctl(this->sock, SIOCSIFNETMASK, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to set netmask on %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -164,7 +192,7 @@ static bool set_address_v6(private_tun_device_t *this, host_t *addr,
+ 	struct ifreq ifr = {0};
+ 
+ 	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+-	if (ioctl(this->sock_v6, SIOCGIFINDEX, &ifr) < 0)
++	if (tun_ioctl(this->sock_v6, SIOCGIFINDEX, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to determine index of %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -175,7 +203,7 @@ static bool set_address_v6(private_tun_device_t *this, host_t *addr,
+ 	memcpy(&ifr6.ifr6_addr, &sin6->sin6_addr, sizeof(ifr6.ifr6_addr));
+ 	ifr6.ifr6_prefixlen = netmask;
+ 	ifr6.ifr6_ifindex = ifr.ifr_ifindex;
+-	if (ioctl(this->sock_v6, SIOCSIFADDR, &ifr6) < 0)
++	if (tun_ioctl(this->sock_v6, SIOCSIFADDR, &ifr6, sizeof(ifr6)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to set address on %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -184,6 +212,67 @@ static bool set_address_v6(private_tun_device_t *this, host_t *addr,
+ 	return TRUE;
+ }
+ 
++#elif defined(__HAIKU__)
++
++/**
++ * Set an address and netmask using Haiku's interface ioctls.  Unlike the
++ * BSDs, no separate in_aliasreq/in6_aliasreq structures are needed; the
++ * socket address family selects the network domain.
++ */
++static bool set_address_haiku(private_tun_device_t *this, int sock,
++							  host_t *addr, uint8_t netmask)
++{
++	struct ifreq ifr = {0};
++	host_t *mask;
++
++	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
++	memcpy(&ifr.ifr_addr, addr->get_sockaddr(addr),
++		   *addr->get_sockaddr_len(addr));
++
++	if (tun_ioctl(sock, SIOCSIFADDR, &ifr, sizeof(ifr)) < 0)
++	{
++		DBG1(DBG_LIB, "failed to set address on %s: %s",
++			 this->if_name, strerror(errno));
++		return FALSE;
++	}
++
++	mask = host_create_netmask(addr->get_family(addr), netmask);
++	if (!mask)
++	{
++		DBG1(DBG_LIB, "invalid netmask: %d", netmask);
++		return FALSE;
++	}
++	memcpy(&ifr.ifr_addr, mask->get_sockaddr(mask),
++		   *mask->get_sockaddr_len(mask));
++	mask->destroy(mask);
++
++	if (tun_ioctl(sock, SIOCSIFNETMASK, &ifr, sizeof(ifr)) < 0)
++	{
++		DBG1(DBG_LIB, "failed to set netmask on %s: %s",
++			 this->if_name, strerror(errno));
++		return FALSE;
++	}
++	return TRUE;
++}
++
++/**
++ * Set an IPv4 address and netmask
++ */
++static bool set_address_v4(private_tun_device_t *this, host_t *addr,
++						   uint8_t netmask)
++{
++	return set_address_haiku(this, this->sock, addr, netmask);
++}
++
++/**
++ * Set an IPv6 address and netmask
++ */
++static bool set_address_v6(private_tun_device_t *this, host_t *addr,
++						   uint8_t netmask)
++{
++	return set_address_haiku(this, this->sock_v6, addr, netmask);
++}
++
+ #else /* __linux__ */
+ 
+ /**
+@@ -228,7 +317,7 @@ static bool set_address_v4(private_tun_device_t *this, host_t *addr,
+ 		{
+ 			return FALSE;
+ 		}
+-		if (ioctl(this->sock, SIOCDIFADDR, &ifra) < 0)
++		if (tun_ioctl(this->sock, SIOCDIFADDR, &ifra, sizeof(ifra)) < 0)
+ 		{
+ 			DBG1(DBG_LIB, "failed to remove existing address on %s: %s",
+ 				 this->if_name, strerror(errno));
+@@ -239,7 +328,7 @@ static bool set_address_v4(private_tun_device_t *this, host_t *addr,
+ 	{
+ 		return FALSE;
+ 	}
+-	if (ioctl(this->sock, SIOCAIFADDR, &ifra) < 0)
++	if (tun_ioctl(this->sock, SIOCAIFADDR, &ifra, sizeof(ifra)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to add address on %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -292,7 +381,7 @@ static bool set_address_v6(private_tun_device_t *this, host_t *addr,
+ 		{
+ 			return FALSE;
+ 		}
+-		if (ioctl(this->sock_v6, SIOCDIFADDR_IN6, &ifra) < 0)
++		if (tun_ioctl(this->sock_v6, SIOCDIFADDR_IN6, &ifra, sizeof(ifra)) < 0)
+ 		{
+ 			DBG1(DBG_LIB, "failed to remove existing address on %s: %s",
+ 				 this->if_name, strerror(errno));
+@@ -303,7 +392,7 @@ static bool set_address_v6(private_tun_device_t *this, host_t *addr,
+ 	{
+ 		return FALSE;
+ 	}
+-	if (ioctl(this->sock_v6, SIOCAIFADDR_IN6, &ifra) < 0)
++	if (tun_ioctl(this->sock_v6, SIOCAIFADDR_IN6, &ifra, sizeof(ifra)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to add address on %s: %s",
+ 			 this->if_name, strerror(errno));
+@@ -357,7 +446,7 @@ METHOD(tun_device_t, up, bool,
+ 
+ 	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+ 
+-	if (ioctl(this->sock, SIOCGIFFLAGS, &ifr) < 0)
++	if (tun_ioctl(this->sock, SIOCGIFFLAGS, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to get interface flags for %s: %s", this->if_name,
+ 			 strerror(errno));
+@@ -366,7 +455,7 @@ METHOD(tun_device_t, up, bool,
+ 
+ 	ifr.ifr_flags |= IFF_RUNNING | IFF_UP;
+ 
+-	if (ioctl(this->sock, SIOCSIFFLAGS, &ifr) < 0)
++	if (tun_ioctl(this->sock, SIOCSIFFLAGS, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to set interface flags on %s: %s", this->if_name,
+ 			 strerror(errno));
+@@ -383,7 +472,7 @@ METHOD(tun_device_t, set_mtu, bool,
+ 	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+ 	ifr.ifr_mtu = mtu;
+ 
+-	if (ioctl(this->sock, SIOCSIFMTU, &ifr) < 0)
++	if (tun_ioctl(this->sock, SIOCSIFMTU, &ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to set MTU on %s: %s", this->if_name,
+ 			 strerror(errno));
+@@ -406,7 +495,7 @@ METHOD(tun_device_t, get_mtu, int,
+ 	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+ 	this->mtu = TUN_DEFAULT_MTU;
+ 
+-	if (ioctl(this->sock, SIOCGIFMTU, &ifr) == 0)
++	if (tun_ioctl(this->sock, SIOCGIFMTU, &ifr, sizeof(ifr)) == 0)
+ 	{
+ 		this->mtu = ifr.ifr_mtu;
+ 	}
+@@ -483,6 +572,23 @@ METHOD(tun_device_t, destroy, void,
+ 	if (this->tunfd > 0)
+ 	{
+ 		close(this->tunfd);
++#ifdef __HAIKU__
++		if (this->created)
++		{
++			/* Tunnel interfaces are dynamic on Haiku.  Remove an interface
++			 * created by this instance after closing the device so
++			 * tunnel_uninit() does not fail because of our own open handle. */
++			struct ifreq ifr = {0};
++
++			strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
++			ifr.ifr_addr.sa_family = AF_UNSPEC;
++			if (tun_ioctl(this->sock, SIOCDIFADDR, &ifr, sizeof(ifr)) < 0)
++			{
++				DBG2(DBG_LIB, "failed to remove TUN interface %s: %s",
++					 this->if_name, strerror(errno));
++			}
++		}
++#endif /* __HAIKU__ */
+ #ifdef __FreeBSD__
+ 		/* tun(4) says the following: "These network interfaces persist until
+ 		 * the if_tun.ko module is unloaded, or until removed with the
+@@ -490,7 +596,7 @@ METHOD(tun_device_t, destroy, void,
+ 		struct ifreq ifr = {0};
+ 
+ 		strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+-		if (ioctl(this->sock, SIOCIFDESTROY, &ifr) < 0)
++		if (tun_ioctl(this->sock, SIOCIFDESTROY, &ifr, sizeof(ifr)) < 0)
+ 		{
+ 			DBG1(DBG_LIB, "failed to destroy %s: %s", this->if_name,
+ 				 strerror(errno));
+@@ -514,7 +620,90 @@ METHOD(tun_device_t, destroy, void,
+  */
+ static bool init_tun(private_tun_device_t *this, const char *name_tmpl)
+ {
+-#ifdef __APPLE__
++#ifdef __HAIKU__
++
++	/* Haiku tunnel interface names are fixed to tun/N and tap/N.  Creating
++	 * the network interface publishes /dev/tun/N through devfs; there is no
++	 * Linux-style clone device. */
++	int ctl, i;
++
++	if (name_tmpl)
++	{
++		DBG2(DBG_LIB, "arbitrary naming of TUN devices is not supported on "
++			 "Haiku, using tun/N");
++	}
++
++	ctl = socket(AF_INET, SOCK_DGRAM, 0);
++	if (ctl < 0)
++	{
++		DBG1(DBG_LIB, "failed to open socket to create TUN interface: %s",
++			 strerror(errno));
++		return FALSE;
++	}
++
++	for (i = 0; i < 10; i++)
++	{
++		char devname[IFNAMSIZ + 6];
++
++		snprintf(this->if_name, IFNAMSIZ, "tun/%d", i);
++		snprintf(devname, sizeof(devname), "/dev/tun/%d", i);
++
++		/* Prefer an existing device.  EBUSY means another process owns it. */
++		this->tunfd = open(devname, O_RDWR);
++		if (this->tunfd >= 0)
++		{
++			break;
++		}
++		if (errno == EBUSY)
++		{
++			continue;
++		}
++
++		/* If the node does not exist, create the network interface.  The
++		 * all-zero ifaliasreq is the same mechanism used by ifconfig. */
++		if (errno == ENOENT || errno == ENODEV)
++		{
++			struct ifaliasreq ifra = {0};
++			bool created = FALSE;
++
++			strncpy(ifra.ifra_name, this->if_name, IFNAMSIZ);
++			if (tun_ioctl(ctl, SIOCAIFADDR, &ifra, sizeof(ifra)) == 0)
++			{
++				created = TRUE;
++			}
++			else if (errno != EEXIST)
++			{
++				DBG2(DBG_LIB, "failed to create %s: %s", this->if_name,
++					 strerror(errno));
++				continue;
++			}
++			this->tunfd = open(devname, O_RDWR);
++			if (this->tunfd >= 0)
++			{
++				this->created = created;
++				break;
++			}
++			if (created)
++			{
++				/* Avoid leaking the interface if publishing/opening failed. */
++				struct ifreq ifr = {0};
++
++				strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
++				ifr.ifr_addr.sa_family = AF_UNSPEC;
++				tun_ioctl(ctl, SIOCDIFADDR, &ifr, sizeof(ifr));
++			}
++		}
++		DBG2(DBG_LIB, "failed to open %s: %s", devname, strerror(errno));
++	}
++	close(ctl);
++	if (this->tunfd < 0)
++	{
++		DBG1(DBG_LIB, "no free Haiku TUN device found");
++		return FALSE;
++	}
++	return TRUE;
++
++#elif defined(__APPLE__)
+ 
+ 	struct ctl_info info = {0};
+ 	struct sockaddr_ctl addr = {0};
+@@ -530,7 +719,7 @@ static bool init_tun(private_tun_device_t *this, const char *name_tmpl)
+ 
+ 	/* get a control identifier for the utun kernel extension */
+ 	strncpy(info.ctl_name, UTUN_CONTROL_NAME, sizeof(info.ctl_name)-1);
+-	if (ioctl(this->tunfd, CTLIOCGINFO, &info) < 0)
++	if (tun_ioctl(this->tunfd, CTLIOCGINFO, &info, sizeof(info)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to ioctl tundevice: %s", strerror(errno));
+ 		close(this->tunfd);
+@@ -577,7 +766,7 @@ static bool init_tun(private_tun_device_t *this, const char *name_tmpl)
+ 	ifr.ifr_flags = IFF_TUN | IFF_NO_PI;
+ 
+ 	strncpy(ifr.ifr_name, this->if_name, IFNAMSIZ);
+-	if (ioctl(this->tunfd, TUNSETIFF, (void*)&ifr) < 0)
++	if (tun_ioctl(this->tunfd, TUNSETIFF, (void*)&ifr, sizeof(ifr)) < 0)
+ 	{
+ 		DBG1(DBG_LIB, "failed to configure TUN device: %s", strerror(errno));
+ 		close(this->tunfd);
+-- 
+2.43.0
+
+
+From f1cec79a1b87e52cd31f1697920e0f928f700875 Mon Sep 17 00:00:00 2001
+From: Devin <devin@renkuos.local>
+Date: Sun, 13 Dec 2026 01:28:16 +0100
+Subject: [PATCH 2/3] kernel-libipsec: add Haiku networking backend
+
+Add kernel_haiku_net, a kernel-net backend for Haiku using its native
+interface ioctls: routes through SIOCADDRT/SIOCDELRT with route_entry
+pointers into the ifreq buffer, /1-split for default routes, SIOCGETRT
+route lookup, and virtual IP installation with SIOCSIFADDR replace
+semantics. Register it in the kernel-libipsec plugin under __HAIKU__.
+
+Signed-off-by: Devin <devin@renkuos.local>
+---
+ .../plugins/kernel_libipsec/Makefile.am       |    3 +-
+ .../plugins/kernel_libipsec/Makefile.in       |   12 +-
+ .../kernel_libipsec/kernel_haiku_net.c        | 1006 +++++++++++++++++
+ .../kernel_libipsec/kernel_haiku_net.h        |   45 +
+ .../kernel_libipsec/kernel_libipsec_plugin.c  |    5 +
+ 5 files changed, 1067 insertions(+), 4 deletions(-)
+ create mode 100644 src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.c
+ create mode 100644 src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.h
+
+diff --git a/src/libcharon/plugins/kernel_libipsec/Makefile.am b/src/libcharon/plugins/kernel_libipsec/Makefile.am
+index 604d6b4..82ab726 100644
+--- a/src/libcharon/plugins/kernel_libipsec/Makefile.am
++++ b/src/libcharon/plugins/kernel_libipsec/Makefile.am
+@@ -16,7 +16,8 @@ libstrongswan_kernel_libipsec_la_SOURCES = \
+ 	kernel_libipsec_plugin.h kernel_libipsec_plugin.c \
+ 	kernel_libipsec_ipsec.h kernel_libipsec_ipsec.c \
+ 	kernel_libipsec_router.h kernel_libipsec_router.c \
+-	kernel_libipsec_esp_handler.h kernel_libipsec_esp_handler.c
++	kernel_libipsec_esp_handler.h kernel_libipsec_esp_handler.c \
++	kernel_haiku_net.h kernel_haiku_net.c
+ 
+ libstrongswan_kernel_libipsec_la_LIBADD = $(top_builddir)/src/libipsec/libipsec.la
+ 
+diff --git a/src/libcharon/plugins/kernel_libipsec/Makefile.in b/src/libcharon/plugins/kernel_libipsec/Makefile.in
+index fb3fdec..3765886 100644
+--- a/src/libcharon/plugins/kernel_libipsec/Makefile.in
++++ b/src/libcharon/plugins/kernel_libipsec/Makefile.in
+@@ -143,7 +143,8 @@ libstrongswan_kernel_libipsec_la_DEPENDENCIES =  \
+ 	$(top_builddir)/src/libipsec/libipsec.la
+ am_libstrongswan_kernel_libipsec_la_OBJECTS =  \
+ 	kernel_libipsec_plugin.lo kernel_libipsec_ipsec.lo \
+-	kernel_libipsec_router.lo kernel_libipsec_esp_handler.lo
++	kernel_libipsec_router.lo kernel_libipsec_esp_handler.lo \
++	kernel_haiku_net.lo
+ libstrongswan_kernel_libipsec_la_OBJECTS =  \
+ 	$(am_libstrongswan_kernel_libipsec_la_OBJECTS)
+ AM_V_lt = $(am__v_lt_@AM_V@)
+@@ -172,7 +173,8 @@ am__v_at_1 =
+ DEFAULT_INCLUDES = -I.@am__isrc@ -I$(top_builddir)
+ depcomp = $(SHELL) $(top_srcdir)/depcomp
+ am__maybe_remake_depfiles = depfiles
+-am__depfiles_remade = ./$(DEPDIR)/kernel_libipsec_esp_handler.Plo \
++am__depfiles_remade = ./$(DEPDIR)/kernel_haiku_net.Plo \
++	./$(DEPDIR)/kernel_libipsec_esp_handler.Plo \
+ 	./$(DEPDIR)/kernel_libipsec_ipsec.Plo \
+ 	./$(DEPDIR)/kernel_libipsec_plugin.Plo \
+ 	./$(DEPDIR)/kernel_libipsec_router.Plo
+@@ -483,7 +485,8 @@ libstrongswan_kernel_libipsec_la_SOURCES = \
+ 	kernel_libipsec_plugin.h kernel_libipsec_plugin.c \
+ 	kernel_libipsec_ipsec.h kernel_libipsec_ipsec.c \
+ 	kernel_libipsec_router.h kernel_libipsec_router.c \
+-	kernel_libipsec_esp_handler.h kernel_libipsec_esp_handler.c
++	kernel_libipsec_esp_handler.h kernel_libipsec_esp_handler.c \
++	kernel_haiku_net.h kernel_haiku_net.c
+ 
+ libstrongswan_kernel_libipsec_la_LIBADD = $(top_builddir)/src/libipsec/libipsec.la
+ libstrongswan_kernel_libipsec_la_LDFLAGS = -module -avoid-version
+@@ -572,6 +575,7 @@ mostlyclean-compile:
+ distclean-compile:
+ 	-rm -f *.tab.c
+ 
++@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/kernel_haiku_net.Plo@am__quote@ # am--include-marker
+ @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/kernel_libipsec_esp_handler.Plo@am__quote@ # am--include-marker
+ @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/kernel_libipsec_ipsec.Plo@am__quote@ # am--include-marker
+ @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/kernel_libipsec_plugin.Plo@am__quote@ # am--include-marker
+@@ -741,6 +745,7 @@ clean-am: clean-generic clean-libtool clean-noinstLTLIBRARIES \
+ 	clean-pluginLTLIBRARIES mostlyclean-am
+ 
+ distclean: distclean-am
++	-rm -f ./$(DEPDIR)/kernel_haiku_net.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_esp_handler.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_ipsec.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_plugin.Plo
+@@ -790,6 +795,7 @@ install-ps-am:
+ installcheck-am:
+ 
+ maintainer-clean: maintainer-clean-am
++	-rm -f ./$(DEPDIR)/kernel_haiku_net.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_esp_handler.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_ipsec.Plo
+ 	-rm -f ./$(DEPDIR)/kernel_libipsec_plugin.Plo
+diff --git a/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.c b/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.c
+new file mode 100644
+index 0000000..fbdfc81
+--- /dev/null
++++ b/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.c
+@@ -0,0 +1,1006 @@
++/*
++ * Copyright (C) 2026 RenkuOS contributors
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation; either version 2 of the License, or (at your
++ * option) any later version.  See <http://www.fsf.org/copyleft/gpl.txt>.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
++ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * for more details.
++ */
++
++#include "kernel_haiku_net.h"
++
++#ifdef __HAIKU__
++
++#include <daemon.h>
++#include <collections/linked_list.h>
++#include <networking/host.h>
++#include <threading/mutex.h>
++#include <utils/debug.h>
++
++#include <errno.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <net/route.h>
++#include <netinet/in.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/sockio.h>
++#include <unistd.h>
++
++typedef struct private_kernel_haiku_net_t private_kernel_haiku_net_t;
++
++/**
++ * Private data of kernel_haiku_net implementation.
++ */
++struct private_kernel_haiku_net_t {
++
++	/**
++	 * Public interface.
++	 */
++	kernel_haiku_net_t public;
++
++	/**
++	 * Mutex protecting the virtual IP list
++	 */
++	mutex_t *mutex;
++
++	/**
++	 * Virtual IPs installed by this backend, as vip_entry_t
++	 */
++	linked_list_t *vips;
++
++	/**
++	 * Whether virtual IPs should be installed
++	 */
++	bool install_virtual_ip;
++
++	/**
++	 * Interface virtual IPs are installed on, if configured
++	 */
++	char *install_virtual_ip_on;
++};
++
++/**
++ * Virtual IP entry
++ */
++typedef struct {
++	/** virtual IP address */
++	host_t *vip;
++	/** interface it is installed on */
++	char *iface;
++	/** prefix length */
++	int prefix;
++	/** references to this installation */
++	int refs;
++} vip_entry_t;
++
++/**
++ * Destroy a virtual IP entry
++ */
++static void vip_entry_destroy(vip_entry_t *this)
++{
++	DESTROY_IF(this->vip);
++	free(this->iface);
++	free(this);
++}
++
++/**
++ * ioctl(2) on Haiku takes an explicit argument length as fourth argument.
++ */
++static int haiku_ioctl(int fd, unsigned long request, void *argument,
++					   size_t length)
++{
++	return ioctl(fd, request, argument, length);
++}
++
++/**
++ * Find a virtual IP entry, caller must hold the mutex
++ */
++static vip_entry_t *find_vip(private_kernel_haiku_net_t *this, host_t *vip)
++{
++	enumerator_t *enumerator;
++	vip_entry_t *entry, *found = NULL;
++
++	enumerator = this->vips->create_enumerator(this->vips);
++	while (enumerator->enumerate(enumerator, &entry))
++	{
++		if (entry->vip->ip_equals(entry->vip, vip))
++		{
++			found = entry;
++			break;
++		}
++	}
++	enumerator->destroy(enumerator);
++	return found;
++}
++
++/**
++ * Check whether an address is a virtual IP installed by this backend
++ */
++static bool is_virtual_ip(private_kernel_haiku_net_t *this, host_t *ip)
++{
++	bool found;
++
++	this->mutex->lock(this->mutex);
++	found = find_vip(this, ip) != NULL;
++	this->mutex->unlock(this->mutex);
++	return found;
++}
++
++/**
++ * Copy the sockaddr of a host into a sockaddr_storage
++ */
++static void copy_host_sockaddr(host_t *host, struct sockaddr_storage *storage)
++{
++	memset(storage, 0, sizeof(*storage));
++	memcpy(storage, host->get_sockaddr(host), *host->get_sockaddr_len(host));
++}
++
++/**
++ * Create a socket for an address family
++ */
++static int family_socket(int family)
++{
++	return socket(family, SOCK_DGRAM, 0);
++}
++
++/**
++ * Add or remove a route through Haiku's socket ioctl interface
++ */
++static status_t manage_route(int op, chunk_t dst_net, uint8_t prefixlen,
++							 host_t *gateway, char *if_name)
++{
++	struct sockaddr_storage dstaddr = {0};
++	struct sockaddr_storage maskaddr = {0};
++	struct sockaddr_storage gtwaddr = {0};
++	host_t *dst, *mask = NULL;
++	struct ifreq request = {0};
++	status_t result = FAILED;
++	int family, sock;
++
++	if (!if_name || !dst_net.len ||
++		(dst_net.len != 4 && dst_net.len != 16))
++	{
++		return INVALID_ARG;
++	}
++
++	if (prefixlen == 0)
++	{
++		/* Haiku supports only one default route per interface ordering class.
++		 * Use the same two /1 routes as the PF_ROUTE backend: they are more
++		 * specific than the existing default route and leave that route
++		 * available for IKE traffic. */
++		status_t status;
++		chunk_t half;
++
++		half = chunk_clonea(dst_net);
++		half.ptr[0] |= 0x80;
++		status = manage_route(op, half, 1, gateway, if_name);
++		if (status != SUCCESS)
++		{
++			return status;
++		}
++		prefixlen = 1;
++	}
++
++	dst = host_create_from_chunk(AF_UNSPEC, dst_net, 0);
++	if (!dst)
++	{
++		return INVALID_ARG;
++	}
++	family = dst->get_family(dst);
++	copy_host_sockaddr(dst, &dstaddr);
++
++	mask = host_create_netmask(family, prefixlen);
++	if (!mask)
++	{
++		dst->destroy(dst);
++		return INVALID_ARG;
++	}
++	copy_host_sockaddr(mask, &maskaddr);
++	mask->destroy(mask);
++
++	strlcpy(request.ifr_name, if_name, IF_NAMESIZE);
++	request.ifr_route.destination = (struct sockaddr*)&dstaddr;
++	request.ifr_route.mask = (struct sockaddr*)&maskaddr;
++	request.ifr_route.flags = RTF_STATIC;
++
++	if ((family == AF_INET && prefixlen == 32) ||
++		(family == AF_INET6 && prefixlen == 128))
++	{
++		request.ifr_route.flags |= RTF_HOST;
++		request.ifr_route.mask = NULL;
++	}
++	if (gateway && gateway->get_family(gateway) == family &&
++		!gateway->is_anyaddr(gateway))
++	{
++		copy_host_sockaddr(gateway, &gtwaddr);
++		request.ifr_route.gateway = (struct sockaddr*)&gtwaddr;
++		request.ifr_route.flags |= RTF_GATEWAY;
++	}
++	dst->destroy(dst);
++
++	sock = family_socket(family);
++	if (sock < 0)
++	{
++		return FAILED;
++	}
++	if (haiku_ioctl(sock, op, &request, sizeof(request)) == 0)
++	{
++		result = SUCCESS;
++	}
++	else if (op == SIOCADDRT && errno == EEXIST)
++	{
++		result = ALREADY_DONE;
++	}
++	else if (op == SIOCDELRT && errno == ENOENT)
++	{
++		result = NOT_FOUND;
++	}
++	else
++	{
++		DBG1(DBG_KNL, "%s route on %s failed: %s",
++			 op == SIOCADDRT ? "adding" : "deleting", if_name,
++			 strerror(errno));
++	}
++	close(sock);
++	return result;
++}
++
++METHOD(kernel_net_t, add_route, status_t,
++	private_kernel_haiku_net_t *this, chunk_t dst_net, uint8_t prefixlen,
++	host_t *gateway, host_t *src_ip, char *if_name, bool pass)
++{
++	return manage_route(SIOCADDRT, dst_net, prefixlen, gateway, if_name);
++}
++
++METHOD(kernel_net_t, del_route, status_t,
++	private_kernel_haiku_net_t *this, chunk_t dst_net, uint8_t prefixlen,
++	host_t *gateway, host_t *src_ip, char *if_name, bool pass)
++{
++	return manage_route(SIOCDELRT, dst_net, prefixlen, gateway, if_name);
++}
++
++/**
++ * Route lookup buffer.  Haiku returns a route_entry followed by sockaddr
++ * data; the pointers in route_entry point into that trailing area.
++ */
++typedef union {
++	struct route_entry entry;
++	uint8_t data[512];
++} route_lookup_t;
++
++/**
++ * Look up the route for a destination
++ */
++static bool lookup_route(host_t *dest, route_lookup_t *lookup)
++{
++	int sock;
++
++	memset(lookup, 0, sizeof(*lookup));
++	lookup->entry.destination = dest->get_sockaddr(dest);
++
++	sock = family_socket(dest->get_family(dest));
++	if (sock < 0)
++	{
++		return FALSE;
++	}
++	if (haiku_ioctl(sock, SIOCGETRT, lookup, sizeof(*lookup)) < 0)
++	{
++		close(sock);
++		return FALSE;
++	}
++	close(sock);
++	return TRUE;
++}
++
++METHOD(kernel_net_t, get_source_addr, host_t*,
++	private_kernel_haiku_net_t *this, host_t *dest, host_t *src)
++{
++	route_lookup_t lookup;
++	host_t *host = NULL;
++
++	if (!lookup_route(dest, &lookup))
++	{
++		return NULL;
++	}
++	if (lookup.entry.source &&
++		lookup.entry.source->sa_family == dest->get_family(dest))
++	{
++		host = host_create_from_sockaddr(lookup.entry.source);
++	}
++	if (host && src && !host->ip_equals(host, src))
++	{
++		host->destroy(host);
++		return NULL;
++	}
++	return host;
++}
++
++/**
++ * Compare two sockaddrs for exact binary equality
++ */
++static bool sockaddr_equals(struct sockaddr *a, struct sockaddr *b)
++{
++	if (!a || !b)
++	{
++		return a == b;
++	}
++	return a->sa_len == b->sa_len && memcmp(a, b, a->sa_len) == 0;
++}
++
++/**
++ * Find the interface name of a route matching the lookup result.  The route
++ * table format is IF_NAMESIZE bytes of interface name, followed by a
++ * route_entry and variable-length sockaddr data.
++ */
++static char *find_route_interface(int family, struct route_entry *match)
++{
++	struct ifconf config = {0};
++	uint8_t *buffer, *pos, *end;
++	char *result = NULL;
++	int sock;
++
++	sock = family_socket(family);
++	if (sock < 0)
++	{
++		return NULL;
++	}
++	config.ifc_len = sizeof(config.ifc_value);
++	if (haiku_ioctl(sock, SIOCGRTSIZE, &config, sizeof(config)) < 0 ||
++		config.ifc_value <= 0)
++	{
++		close(sock);
++		return NULL;
++	}
++	buffer = malloc(config.ifc_value);
++	if (!buffer)
++	{
++		close(sock);
++		return NULL;
++	}
++	config.ifc_len = config.ifc_value;
++	config.ifc_buf = buffer;
++	if (haiku_ioctl(sock, SIOCGRTTABLE, &config, sizeof(config)) < 0)
++	{
++		free(buffer);
++		close(sock);
++		return NULL;
++	}
++	close(sock);
++
++	pos = buffer;
++	end = buffer + config.ifc_value;
++	while (pos + IF_NAMESIZE + sizeof(struct route_entry) <= end)
++	{
++		struct route_entry *route;
++		size_t size = IF_NAMESIZE + sizeof(struct route_entry);
++
++		route = (struct route_entry*)(pos + IF_NAMESIZE);
++		if (route->destination)
++		{
++			size += route->destination->sa_len;
++		}
++		if (route->mask)
++		{
++			size += route->mask->sa_len;
++		}
++		if (route->gateway)
++		{
++			size += route->gateway->sa_len;
++		}
++		if (sockaddr_equals(route->destination, match->destination) &&
++			sockaddr_equals(route->mask, match->mask) &&
++			sockaddr_equals(route->gateway, match->gateway))
++		{
++			result = strndup((char*)pos, IF_NAMESIZE);
++			break;
++		}
++		if (size < IF_NAMESIZE + sizeof(struct route_entry) ||
++			pos + size <= pos || pos + size > end)
++		{
++			break;
++		}
++		pos += size;
++	}
++	free(buffer);
++	return result;
++}
++
++METHOD(kernel_net_t, get_nexthop, host_t*,
++	private_kernel_haiku_net_t *this, host_t *dest, int prefix, host_t *src,
++	char **iface)
++{
++	route_lookup_t lookup;
++	host_t *host = NULL;
++
++	if (iface)
++	{
++		*iface = NULL;
++	}
++	if (!lookup_route(dest, &lookup))
++	{
++		return NULL;
++	}
++	if (iface)
++	{
++		*iface = find_route_interface(dest->get_family(dest), &lookup.entry);
++	}
++	if (lookup.entry.gateway &&
++		lookup.entry.gateway->sa_family == dest->get_family(dest))
++	{
++		host = host_create_from_sockaddr(lookup.entry.gateway);
++	}
++	if (!host)
++	{
++		host = host_create_any(dest->get_family(dest));
++	}
++	return host;
++}
++
++METHOD(kernel_net_t, get_interface, bool,
++	private_kernel_haiku_net_t *this, host_t *ip, char **name)
++{
++	struct ifaddrs *ifap, *ifa;
++	bool found = FALSE;
++
++	if (ip->is_anyaddr(ip) || getifaddrs(&ifap) < 0)
++	{
++		return FALSE;
++	}
++	for (ifa = ifap; ifa; ifa = ifa->ifa_next)
++	{
++		host_t *current;
++
++		if (!ifa->ifa_addr ||
++			(ifa->ifa_addr->sa_family != AF_INET &&
++			 ifa->ifa_addr->sa_family != AF_INET6) ||
++			!(ifa->ifa_flags & IFF_UP) ||
++			!charon->kernel->is_interface_usable(charon->kernel, ifa->ifa_name))
++		{
++			continue;
++		}
++		current = host_create_from_sockaddr(ifa->ifa_addr);
++		if (current)
++		{
++			bool equal = current->ip_equals(current, ip);
++			current->destroy(current);
++			if (equal)
++			{
++				if (name)
++				{
++					*name = strdup(ifa->ifa_name);
++				}
++				found = TRUE;
++				break;
++			}
++		}
++	}
++	freeifaddrs(ifap);
++	return found;
++}
++
++/**
++ * Cleanup function for a list of host_t objects
++ */
++static void destroy_host_list(linked_list_t *list)
++{
++	list->destroy_offset(list, offsetof(host_t, destroy));
++}
++
++METHOD(kernel_net_t, create_address_enumerator, enumerator_t*,
++	private_kernel_haiku_net_t *this, kernel_address_type_t which)
++{
++	struct ifaddrs *ifap, *ifa;
++	linked_list_t *list;
++
++	list = linked_list_create();
++	if (getifaddrs(&ifap) < 0)
++	{
++		return enumerator_create_cleaner(list->create_enumerator(list),
++									 (void*)destroy_host_list, list);
++	}
++	for (ifa = ifap; ifa; ifa = ifa->ifa_next)
++	{
++		host_t *host;
++		bool usable, up, virtual;
++
++		if (!ifa->ifa_addr ||
++			(ifa->ifa_addr->sa_family != AF_INET &&
++			 ifa->ifa_addr->sa_family != AF_INET6))
++		{
++			continue;
++		}
++		host = host_create_from_sockaddr(ifa->ifa_addr);
++		if (!host)
++		{
++			continue;
++		}
++		if (host_is_loopback(host) || host_is_linklocal(host))
++		{
++			host->destroy(host);
++			continue;
++		}
++		usable = charon->kernel->is_interface_usable(charon->kernel,
++													   ifa->ifa_name);
++		up = (ifa->ifa_flags & IFF_UP) != 0;
++		virtual = is_virtual_ip(this, host);
++
++		if ((!usable && !(which & ADDR_TYPE_IGNORED)) ||
++			(!up && !(which & ADDR_TYPE_DOWN)) ||
++			(virtual && !(which & ADDR_TYPE_VIRTUAL)) ||
++			(!virtual && !(which & ADDR_TYPE_REGULAR)))
++		{
++			host->destroy(host);
++			continue;
++		}
++		list->insert_last(list, host);
++	}
++	freeifaddrs(ifap);
++	return enumerator_create_cleaner(list->create_enumerator(list),
++								 (void*)destroy_host_list, list);
++}
++
++/**
++ * Local subnet entry
++ */
++typedef struct {
++	host_t *net;
++	uint8_t mask;
++	char *iface;
++} subnet_entry_t;
++
++/**
++ * Enumerator over local subnets
++ */
++typedef struct {
++	enumerator_t public;
++	linked_list_t *subnets;
++	enumerator_t *inner;
++} subnet_enumerator_t;
++
++/**
++ * Destroy a subnet entry
++ */
++static void subnet_entry_destroy(subnet_entry_t *this)
++{
++	DESTROY_IF(this->net);
++	free(this->iface);
++	free(this);
++}
++
++/**
++ * Enumerate subnet entries as network, mask and interface name
++ */
++static bool enumerate_subnets(subnet_enumerator_t *this, va_list args)
++{
++	subnet_entry_t *entry;
++	host_t **net;
++	uint8_t *mask;
++	char **iface;
++
++	VA_ARGS_VGET(args, net, mask, iface);
++	while (this->inner->enumerate(this->inner, &entry))
++	{
++		*net = entry->net;
++		*mask = entry->mask;
++		*iface = entry->iface;
++		return TRUE;
++	}
++	return FALSE;
++}
++
++/**
++ * Destroy a subnet enumerator
++ */
++static void destroy_subnet_enumerator(subnet_enumerator_t *this)
++{
++	this->inner->destroy(this->inner);
++	this->subnets->destroy_function(this->subnets,
++								(void*)subnet_entry_destroy);
++	free(this);
++}
++
++/**
++ * Get address byte offset and length for an Internet sockaddr
++ */
++static uint8_t *sockaddr_address_bytes(struct sockaddr *sa, int *len)
++{
++	switch (sa->sa_family)
++	{
++		case AF_INET:
++			*len = 4;
++			return (uint8_t*)&((struct sockaddr_in*)sa)->sin_addr;
++		case AF_INET6:
++			*len = 16;
++			return ((struct sockaddr_in6*)sa)->sin6_addr.s6_addr;
++		default:
++			*len = 0;
++			return NULL;
++	}
++}
++
++/**
++ * Count the prefix length of a netmask sockaddr
++ */
++static int netmask_prefix_len(struct sockaddr *sa)
++{
++	uint8_t *bytes;
++	int len, i, j, prefix = 0;
++
++	bytes = sockaddr_address_bytes(sa, &len);
++	if (!bytes)
++	{
++		return -1;
++	}
++	for (i = 0; i < len; i++)
++	{
++		for (j = 7; j >= 0; j--)
++		{
++			if (!(bytes[i] & (1 << j)))
++			{
++				return prefix;
++			}
++			prefix++;
++		}
++	}
++	return prefix;
++}
++
++METHOD(kernel_net_t, create_local_subnet_enumerator, enumerator_t*,
++	private_kernel_haiku_net_t *this)
++{
++	subnet_enumerator_t *enumerator;
++	struct ifaddrs *ifap, *ifa;
++
++	INIT(enumerator,
++		.public = {
++			.enumerate = enumerator_enumerate_default,
++			.venumerate = (void*)enumerate_subnets,
++			.destroy = (void*)destroy_subnet_enumerator,
++		},
++		.subnets = linked_list_create(),
++	);
++
++	if (getifaddrs(&ifap) == 0)
++	{
++		for (ifa = ifap; ifa; ifa = ifa->ifa_next)
++		{
++			uint8_t *addrbytes, *maskbytes, network[16] = {0};
++			int len = 0, masklen, i;
++			subnet_entry_t *entry;
++			host_t *host;
++			chunk_t chunk;
++
++			if (!ifa->ifa_addr || !ifa->ifa_netmask ||
++				(ifa->ifa_addr->sa_family != AF_INET &&
++				 ifa->ifa_addr->sa_family != AF_INET6) ||
++				!(ifa->ifa_flags & IFF_UP) ||
++				!charon->kernel->is_interface_usable(charon->kernel,
++													   ifa->ifa_name))
++			{
++				continue;
++			}
++			host = host_create_from_sockaddr(ifa->ifa_addr);
++			if (!host || host_is_loopback(host) || host_is_linklocal(host))
++			{
++				DESTROY_IF(host);
++				continue;
++			}
++			host->destroy(host);
++
++			addrbytes = sockaddr_address_bytes(ifa->ifa_addr, &len);
++			maskbytes = sockaddr_address_bytes(ifa->ifa_netmask, &len);
++			masklen = netmask_prefix_len(ifa->ifa_netmask);
++			if (!addrbytes || !maskbytes || masklen < 0)
++			{
++				continue;
++			}
++			for (i = 0; i < len; i++)
++			{
++				network[i] = addrbytes[i] & maskbytes[i];
++			}
++			chunk = chunk_create((char*)network, len);
++			INIT(entry,
++				.net = host_create_from_chunk(ifa->ifa_addr->sa_family,
++											  chunk, 0),
++				.mask = masklen,
++				.iface = strdup(ifa->ifa_name),
++			);
++			if (!entry->net || !entry->iface)
++			{
++				subnet_entry_destroy(entry);
++				continue;
++			}
++			enumerator->subnets->insert_last(enumerator->subnets, entry);
++		}
++		freeifaddrs(ifap);
++	}
++	enumerator->inner = enumerator->subnets->create_enumerator(
++		enumerator->subnets);
++	return &enumerator->public;
++}
++
++/**
++ * Check whether the first address for the family is already configured
++ */
++static bool interface_has_address(int sock, int family, const char *iface)
++{
++	struct ifreq request = {0};
++
++	strlcpy(request.ifr_name, iface, IF_NAMESIZE);
++	if (haiku_ioctl(sock, SIOCGIFADDR, &request, sizeof(request)) < 0)
++	{
++		return FALSE;
++	}
++	return request.ifr_addr.sa_family == family;
++}
++
++/**
++ * Replace the first address on an interface.  This is required for freshly
++ * created Haiku tunnel interfaces: their creation ioctl leaves an empty
++ * address entry behind, and adding the VIP as an alias would leave that empty
++ * entry first.  ifconfig(8) uses the same SIOCSIFADDR/SIOCSIFNETMASK sequence.
++ */
++static status_t replace_address(host_t *vip, int prefix, const char *iface,
++								int sock)
++{
++	struct ifreq request = {0};
++	host_t *mask;
++
++	mask = host_create_netmask(vip->get_family(vip), prefix);
++	if (!mask)
++	{
++		return INVALID_ARG;
++	}
++
++	strlcpy(request.ifr_name, iface, IF_NAMESIZE);
++	memcpy(&request.ifr_addr, vip->get_sockaddr(vip),
++		   *vip->get_sockaddr_len(vip));
++	if (haiku_ioctl(sock, SIOCSIFADDR, &request, sizeof(request)) < 0)
++	{
++		DBG1(DBG_KNL, "setting virtual IP %H on %s failed: %s",
++			 vip, iface, strerror(errno));
++		mask->destroy(mask);
++		return FAILED;
++	}
++
++	memcpy(&request.ifr_addr, mask->get_sockaddr(mask),
++		   *mask->get_sockaddr_len(mask));
++	mask->destroy(mask);
++	if (haiku_ioctl(sock, SIOCSIFNETMASK, &request, sizeof(request)) < 0)
++	{
++		DBG1(DBG_KNL, "setting virtual IP netmask on %s failed: %s",
++			 iface, strerror(errno));
++		return FAILED;
++	}
++	return SUCCESS;
++}
++
++/**
++ * Install an address on an interface
++ */
++static status_t install_address(host_t *vip, int prefix, const char *iface)
++{
++	struct ifaliasreq request = {0};
++	host_t *mask;
++	int family, sock;
++	status_t status = FAILED;
++
++	family = vip->get_family(vip);
++	if (prefix == -1)
++	{
++		prefix = vip->get_address(vip).len * 8;
++	}
++	mask = host_create_netmask(family, prefix);
++	if (!mask)
++	{
++		return INVALID_ARG;
++	}
++
++	sock = family_socket(family);
++	if (sock < 0)
++	{
++		mask->destroy(mask);
++		return FAILED;
++	}
++	if (!interface_has_address(sock, family, iface))
++	{
++		mask->destroy(mask);
++		status = replace_address(vip, prefix, iface, sock);
++		close(sock);
++		return status;
++	}
++
++	strlcpy(request.ifra_name, iface, IF_NAMESIZE);
++	request.ifra_index = -1;
++	copy_host_sockaddr(vip, &request.ifra_addr);
++	copy_host_sockaddr(mask, &request.ifra_mask);
++	mask->destroy(mask);
++
++	if (haiku_ioctl(sock, B_SOCKET_ADD_ALIAS, &request, sizeof(request)) == 0)
++	{
++		status = SUCCESS;
++	}
++	else
++	{
++		DBG1(DBG_KNL, "installing virtual IP %H on %s failed: %s",
++			 vip, iface, strerror(errno));
++	}
++	close(sock);
++	return status;
++}
++
++/**
++ * Remove an address from an interface
++ */
++static status_t remove_address(host_t *vip, const char *iface)
++{
++	struct ifreq request = {0};
++	int sock;
++	bool ok;
++
++	strlcpy(request.ifr_name, iface, IF_NAMESIZE);
++	memcpy(&request.ifr_addr, vip->get_sockaddr(vip),
++		   *vip->get_sockaddr_len(vip));
++
++	sock = family_socket(vip->get_family(vip));
++	if (sock < 0)
++	{
++		return FAILED;
++	}
++	ok = haiku_ioctl(sock, SIOCDIFADDR, &request, sizeof(request)) == 0;
++	if (!ok)
++	{
++		DBG1(DBG_KNL, "removing virtual IP %H from %s failed: %s",
++			 vip, iface, strerror(errno));
++	}
++	close(sock);
++	return ok ? SUCCESS : FAILED;
++}
++
++METHOD(kernel_net_t, add_ip, status_t,
++	private_kernel_haiku_net_t *this, host_t *vip, int prefix, char *ifname)
++{
++	vip_entry_t *entry;
++	const char *iface;
++	status_t status;
++
++	if (!this->install_virtual_ip)
++	{
++		return SUCCESS;
++	}
++	if (this->install_virtual_ip_on)
++	{
++		iface = this->install_virtual_ip_on;
++	}
++	else
++	{
++		iface = ifname;
++	}
++	if (!iface)
++	{
++		return INVALID_ARG;
++	}
++	if (prefix == -1)
++	{
++		prefix = vip->get_address(vip).len * 8;
++	}
++
++	this->mutex->lock(this->mutex);
++	entry = find_vip(this, vip);
++	if (entry)
++	{
++		entry->refs++;
++		this->mutex->unlock(this->mutex);
++		return SUCCESS;
++	}
++
++	status = install_address(vip, prefix, iface);
++	if (status == SUCCESS)
++	{
++		INIT(entry,
++			.vip = vip->clone(vip),
++			.iface = strdup(iface),
++			.prefix = prefix,
++			.refs = 1,
++		);
++		this->vips->insert_last(this->vips, entry);
++	}
++	this->mutex->unlock(this->mutex);
++	return status;
++}
++
++METHOD(kernel_net_t, del_ip, status_t,
++	private_kernel_haiku_net_t *this, host_t *vip, int prefix, bool wait)
++{
++	vip_entry_t *entry;
++	status_t status;
++
++	if (!this->install_virtual_ip)
++	{
++		return SUCCESS;
++	}
++
++	this->mutex->lock(this->mutex);
++	entry = find_vip(this, vip);
++	if (!entry)
++	{
++		this->mutex->unlock(this->mutex);
++		return NOT_FOUND;
++	}
++	if (--entry->refs > 0)
++	{
++		this->mutex->unlock(this->mutex);
++		return SUCCESS;
++	}
++	this->vips->remove(this->vips, entry, NULL);
++	status = remove_address(vip, entry->iface);
++	vip_entry_destroy(entry);
++	this->mutex->unlock(this->mutex);
++	return status;
++}
++
++METHOD(kernel_net_t, get_features, kernel_feature_t,
++	private_kernel_haiku_net_t *this)
++{
++	return 0;
++}
++
++METHOD(kernel_net_t, destroy, void,
++	private_kernel_haiku_net_t *this)
++{
++	this->vips->destroy_function(this->vips, (void*)vip_entry_destroy);
++	this->mutex->destroy(this->mutex);
++	free(this);
++}
++
++/*
++ * Described in header
++ */
++kernel_haiku_net_t *kernel_haiku_net_create()
++{
++	private_kernel_haiku_net_t *this;
++
++	INIT(this,
++		.public = {
++			.interface = {
++				.get_features = _get_features,
++				.get_source_addr = _get_source_addr,
++				.get_nexthop = _get_nexthop,
++				.get_interface = _get_interface,
++				.create_address_enumerator = _create_address_enumerator,
++				.create_local_subnet_enumerator =
++					_create_local_subnet_enumerator,
++				.add_ip = _add_ip,
++				.del_ip = _del_ip,
++				.add_route = _add_route,
++				.del_route = _del_route,
++				.destroy = _destroy,
++			},
++		},
++		.mutex = mutex_create(MUTEX_TYPE_DEFAULT),
++		.vips = linked_list_create(),
++		.install_virtual_ip = lib->settings->get_bool(lib->settings,
++					"%s.install_virtual_ip", TRUE, lib->ns),
++		.install_virtual_ip_on = lib->settings->get_str(lib->settings,
++					"%s.install_virtual_ip_on", NULL, lib->ns),
++	);
++
++	return &this->public;
++}
++
++#else /* !__HAIKU__ */
++
++kernel_haiku_net_t *kernel_haiku_net_create()
++{
++	return NULL;
++}
++
++#endif /* __HAIKU__ */
+diff --git a/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.h b/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.h
+new file mode 100644
+index 0000000..1faf062
+--- /dev/null
++++ b/src/libcharon/plugins/kernel_libipsec/kernel_haiku_net.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 RenkuOS contributors
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation; either version 2 of the License, or (at your
++ * option) any later version.  See <http://www.fsf.org/copyleft/gpl.txt>.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
++ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * for more details.
++ */
++
++/**
++ * @defgroup kernel_haiku_net kernel_haiku_net
++ * @{ @ingroup kernel_libipsec
++ */
++
++#ifndef KERNEL_HAIKU_NET_H_
++#define KERNEL_HAIKU_NET_H_
++
++#include <kernel/kernel_net.h>
++
++typedef struct kernel_haiku_net_t kernel_haiku_net_t;
++
++/**
++ * Implementation of the kernel net interface using Haiku socket ioctls.
++ */
++struct kernel_haiku_net_t {
++
++	/**
++	 * Implements kernel_net_t interface
++	 */
++	kernel_net_t interface;
++};
++
++/**
++ * Create a Haiku kernel net interface instance.
++ *
++ * @return			kernel_haiku_net_t instance
++ */
++kernel_haiku_net_t *kernel_haiku_net_create();
++
++#endif /** KERNEL_HAIKU_NET_H_ @}*/
+diff --git a/src/libcharon/plugins/kernel_libipsec/kernel_libipsec_plugin.c b/src/libcharon/plugins/kernel_libipsec/kernel_libipsec_plugin.c
+index e7d0259..2062e39 100644
+--- a/src/libcharon/plugins/kernel_libipsec/kernel_libipsec_plugin.c
++++ b/src/libcharon/plugins/kernel_libipsec/kernel_libipsec_plugin.c
+@@ -18,6 +18,7 @@
+ #include "kernel_libipsec_ipsec.h"
+ #include "kernel_libipsec_router.h"
+ #include "kernel_libipsec_esp_handler.h"
++#include "kernel_haiku_net.h"
+ 
+ #include <daemon.h>
+ #include <ipsec.h>
+@@ -82,6 +83,10 @@ METHOD(plugin_t, get_features, int,
+ 	static plugin_feature_t f[] = {
+ 		PLUGIN_CALLBACK(kernel_ipsec_register, kernel_libipsec_ipsec_create),
+ 			PLUGIN_PROVIDE(CUSTOM, "kernel-ipsec"),
++#ifdef __HAIKU__
++		PLUGIN_CALLBACK(kernel_net_register, kernel_haiku_net_create),
++			PLUGIN_PROVIDE(CUSTOM, "kernel-net"),
++#endif
+ 		PLUGIN_CALLBACK((plugin_feature_callback_t)create_router, NULL),
+ 			PLUGIN_PROVIDE(CUSTOM, "kernel-libipsec-router"),
+ 				PLUGIN_DEPENDS(CUSTOM, "libcharon-receiver"),
+-- 
+2.43.0
+
+
+From 8770d608c2ce7539e6834e4ad49b4dc9fe1ddb12 Mon Sep 17 00:00:00 2001
+From: Devin <devin@renkuos.local>
+Date: Sun, 13 Dec 2026 01:28:16 +0100
+Subject: [PATCH 3/3] fix build on systems without IPPROTO_IPIP
+
+Haiku's socket headers do not define IPPROTO_IPIP; fall back to the
+IANA-assigned protocol number 4.
+
+Signed-off-by: Devin <devin@renkuos.local>
+---
+ src/libipsec/esp_packet.c             | 5 +++++
+ src/libstrongswan/ipsec/ipsec_types.h | 5 +++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/src/libipsec/esp_packet.c b/src/libipsec/esp_packet.c
+index 46a8dfc..90a7adf 100644
+--- a/src/libipsec/esp_packet.c
++++ b/src/libipsec/esp_packet.c
+@@ -30,6 +30,11 @@
+ #include <netinet/in.h>
+ #endif
+ 
++#ifndef IPPROTO_IPIP
++/* IPv4 encapsulation, not defined by all socket headers (e.g. Haiku). */
++#define IPPROTO_IPIP 4
++#endif
++
+ typedef struct private_esp_packet_t private_esp_packet_t;
+ 
+ /**
+diff --git a/src/libstrongswan/ipsec/ipsec_types.h b/src/libstrongswan/ipsec/ipsec_types.h
+index 22f5481..b489bea 100644
+--- a/src/libstrongswan/ipsec/ipsec_types.h
++++ b/src/libstrongswan/ipsec/ipsec_types.h
+@@ -36,6 +36,11 @@ typedef struct mark_t mark_t;
+ 
+ #include <library.h>
+ 
++#ifndef IPPROTO_IPIP
++/* IPv4 encapsulation, not defined by all socket headers (e.g. Haiku). */
++#define IPPROTO_IPIP 4
++#endif
++
+ /**
+  * Mode of an IPsec SA.
+  */
+-- 
+2.43.0
+

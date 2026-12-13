@@ -1,0 +1,81 @@
+SUMMARY="An open-source IPsec-based VPN solution"
+DESCRIPTION="strongSwan is an open-source IPsec-based VPN solution featuring \
+the IKEv1 and IKEv2 key exchange protocols. It supports strong authentication \
+with X.509 certificates, pre-shared keys, and various EAP methods, and a wide \
+range of modern cryptographic algorithms.
+
+This package builds the userland kernel-libipsec backend, which implements \
+ESP in user space on top of the tunnel device. No kernel IPsec support \
+is required."
+HOMEPAGE="https://strongswan.org"
+COPYRIGHT="2004-2026 Andreas Steffen and strongSwan contributors"
+LICENSE="GNU GPL v2"
+REVISION="1"
+SOURCE_URI="https://download.strongswan.org/strongswan-$portVersion.tar.gz"
+CHECKSUM_SHA256="d405b2e3e741a2b97bd12e283dc7ab92af343f6372bd73c22a4c5c9293730557"
+SOURCE_FILENAME="strongswan-$portVersion.tar.gz"
+PATCHES="strongswan-$portVersion.patchset"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+PROVIDES="
+	strongswan$secondaryArchSuffix = $portVersion
+	cmd:pki$secondaryArchSuffix = $portVersion
+	cmd:swanctl$secondaryArchSuffix = $portVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	"
+
+BUILD()
+{
+	# kernel-libipsec is currently the only backend usable on Haiku:
+	# there is no kernel IPsec (PF_KEY/XFRM) implementation.
+	# ac_cv_func_closefrom=yes: closefrom() is provided by libbsd, but
+	# the configure check would otherwise pick up the conflicting
+	# libstrongswan fallback declaration.
+	# sysconfdir is put into a package-private subdirectory because
+	# strongSwan installs strongswan.conf directly into sysconfdir.
+	export LDFLAGS="-lnetwork -lbsd"
+	# sbinDir is overridden because sbin is not in the default PATH
+	runConfigure --omit-dirs "binDir sbinDir" ./configure \
+		--bindir=$binDir \
+		--sbindir=$binDir \
+		--sysconfdir=$sysconfDir/strongswan \
+		--with-piddir=/var/run \
+		--disable-kernel-netlink \
+		--enable-kernel-libipsec \
+		--enable-libipsec \
+		--disable-openssl \
+		--disable-scripts \
+		--disable-warnings \
+		--enable-aes \
+		--enable-sha1 \
+		--enable-sha2 \
+		--enable-hmac \
+		--enable-gcm \
+		--enable-curve25519 \
+		--enable-chapoly \
+		--enable-mgf1 \
+		--enable-md5 \
+		--enable-ctr \
+		ac_cv_func_closefrom=yes
+	make $jobArgs
+}
+
+INSTALL()
+{
+	make install
+
+	# remove libtool files
+	find $libDir -name '*.la' -delete
+}
