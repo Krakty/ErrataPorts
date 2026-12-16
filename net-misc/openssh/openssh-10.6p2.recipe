@@ -90,6 +90,9 @@ BUILD()
 	defaultPath=".:/boot/home/config/non-packaged/bin:/boot/home/config/bin"
 	defaultPath+=":/boot/system/non-packaged/bin:/boot/system/bin:/bin"
 	defaultPath+=":/boot/system/apps:/boot/system/preferences"
+	# The package's own var/run (in /packages/) is read-only: sshd must
+	# write its pid file in the system var/run.
+	local pidDir="`finddir B_SYSTEM_VAR_DIRECTORY`/run"
 
 	# Note: override sysconfdir and libexecdir since ssh doesn't create
 	# subdirectories as it should.
@@ -99,7 +102,7 @@ BUILD()
 		--sysconfdir=$sysconfDir/ssh \
 		--libexecdir=$libExecDir/openssh \
 		--with-privsep-path=$dataDir/openssh/empty \
-		--with-pid-dir=$prefix/var/run \
+		--with-pid-dir=$pidDir \
 		--with-default-path="$defaultPath" \
 		--disable-utmpx \
 		--with-libedit
