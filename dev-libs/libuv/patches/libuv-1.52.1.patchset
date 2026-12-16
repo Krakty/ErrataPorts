@@ -318,3 +318,324 @@ index 45674ff..c67657d 100644
 -- 
 2.56.1
 
+From c67accb670b1c166b162c32108fe1acf9f9b7f73 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 17:04:49 -0600
+Subject: [PATCH 1/3] Haiku: process title, IPv6-only sockets, error codes
+
+* Set the process title by naming the main thread, as on Linux with
+  PR_SET_NAME; the team's arguments cannot be changed.
+* IPv6 sockets are always IPv6-only on Haiku, like on OpenBSD, and
+  clearing IPV6_V6ONLY fails; only set it.
+* uv_fs_get_system_error() returned the negated error; errno values are
+  negative on Haiku, and UV__ERR() does not negate them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ CMakeLists.txt   | 2 +-
+ Makefile.am      | 2 +-
+ src/unix/fs.c    | 3 ++-
+ src/unix/haiku.c | 9 +++++++++
+ src/unix/tcp.c   | 5 +++++
+ 5 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9b38b55..5394d7c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -417,7 +417,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+ 	  src/unix/haiku.c
+ 	  src/unix/bsd-ifaddrs.c
+ 	  src/unix/no-fsevents.c
+-	  src/unix/no-proctitle.c
++	  src/unix/proctitle.c
+ 	  src/unix/posix-hrtime.c
+ 	  src/unix/posix-poll.c)
+ endif()
+diff --git a/Makefile.am b/Makefile.am
+index 54b30e2..73818e5 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -470,7 +470,7 @@ libuv_la_CFLAGS += -D_BSD_SOURCE
+ libuv_la_SOURCES += src/unix/bsd-ifaddrs.c \
+                     src/unix/haiku.c \
+                     src/unix/no-fsevents.c \
+-                    src/unix/no-proctitle.c \
++                    src/unix/proctitle.c \
+                     src/unix/posix-hrtime.c \
+                     src/unix/posix-poll.c
+ test_run_tests_LDFLAGS += -lbsd
+diff --git a/src/unix/fs.c b/src/unix/fs.c
+index fc0fe0a..9bf8ffc 100644
+--- a/src/unix/fs.c
++++ b/src/unix/fs.c
+@@ -2301,5 +2301,6 @@ int uv_fs_statfs(uv_loop_t* loop,
+ }
+ 
+ int uv_fs_get_system_error(const uv_fs_t* req) {
+-  return -req->result;
++  /* The inverse of UV__ERR(): errno values are negative on Haiku. */
++  return UV__ERR(req->result);
+ }
+diff --git a/src/unix/haiku.c b/src/unix/haiku.c
+index 60bed64..d1d07e0 100644
+--- a/src/unix/haiku.c
++++ b/src/unix/haiku.c
+@@ -27,6 +27,7 @@
+ 
+ #include <stdio.h> /* snprintf() */
+ #include <string.h> /* memcpy(), memset() */
++#include <unistd.h> /* getpid() */
+ 
+ 
+ void uv_loadavg(double avg[3]) {
+@@ -256,3 +257,11 @@ int uv_cpu_info(uv_cpu_info_t** cpu_infos, int* count) {
+   uv__free(haiku_cpu_infos);
+   return 0;
+ }
++
++
++void uv__set_process_title(const char* title) {
++  /* The team's arguments cannot be changed, so name the main thread, as
++   * Linux does with PR_SET_NAME. Only the first B_OS_NAME_LENGTH - 1
++   * characters are kept. */
++  rename_thread(getpid(), title);
++}
+diff --git a/src/unix/tcp.c b/src/unix/tcp.c
+index aa81c16..d717a70 100644
+--- a/src/unix/tcp.c
++++ b/src/unix/tcp.c
+@@ -177,6 +177,11 @@ int uv__tcp_bind(uv_tcp_t* tcp,
+ #ifdef IPV6_V6ONLY
+   if (addr->sa_family == AF_INET6) {
+     on = (flags & UV_TCP_IPV6ONLY) != 0;
++#if defined(__HAIKU__)
++    /* IPv6 sockets are always IPv6-only on Haiku (no IPv4-mapped addresses,
++     * as on OpenBSD), and it refuses to clear IPV6_V6ONLY. */
++    if (on)
++#endif
+     if (setsockopt(tcp->io_watcher.fd,
+                    IPPROTO_IPV6,
+                    IPV6_V6ONLY,
+-- 
+2.56.1
+
+
+From 423dcab010d8c52afe663ebd51e4d2052874be4a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 17:04:49 -0600
+Subject: [PATCH 2/3] Haiku: tests for what Haiku and its file system do not
+ have
+
+* BFS keeps no access time (stat() reports the current time) and stores
+  times in units of 2^18 ns, and has no hard links: do not check access
+  times, allow for the coarser modification time, and skip fs_link.
+* statvfs() reports no file system type.
+* The poll backend has no backend fd, as on AIX and QNX (embed), and
+  poll() works on regular files (poll_bad_fdtype).
+* UID 0 is the desktop user, named by the image, not "root".
+* IPv6 sockets are IPv6-only, as on OpenBSD (udp_dual_stack).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ test/test-embed.c      |  6 ++++--
+ test/test-fs.c         | 33 ++++++++++++++++++++++++++++++++-
+ test/test-get-passwd.c |  5 +++++
+ test/test-poll.c       |  3 ++-
+ test/test-udp-ipv6.c   |  2 +-
+ 5 files changed, 44 insertions(+), 5 deletions(-)
+
+diff --git a/test/test-embed.c b/test/test-embed.c
+index 84fc7ca..daa15f5 100644
+--- a/test/test-embed.c
++++ b/test/test-embed.c
+@@ -25,7 +25,8 @@
+ #include <stdlib.h>
+ #include <errno.h>
+ 
+-#if !defined(_WIN32) && !defined(_AIX) && !defined(__QNX__)
++#if !defined(_WIN32) && !defined(_AIX) && !defined(__QNX__) && \
++    !defined(__HAIKU__)
+ #include <poll.h>
+ #endif
+ 
+@@ -56,7 +57,8 @@ TEST_IMPL(embed) {
+   ASSERT_LE(0, uv_barrier_wait(&barrier));
+ 
+   while (uv_loop_alive(loop)) {
+-#if defined(_WIN32) || defined(_AIX) || defined(__QNX__)
++#if defined(_WIN32) || defined(_AIX) || defined(__QNX__) || defined(__HAIKU__)
++    /* The poll() backend has no backend fd to wait on. */
+     ASSERT_LE(0, uv_run(loop, UV_RUN_ONCE));
+ #else
+     int rc;
+diff --git a/test/test-fs.c b/test/test-fs.c
+index 2a20baf..547cd5d 100644
+--- a/test/test-fs.c
++++ b/test/test-fs.c
+@@ -376,7 +376,9 @@ static void statfs_cb(uv_fs_t* req) {
+   stats = req->ptr;
+ 
+ #if defined(_WIN32) || defined(__sun) || defined(_AIX) || defined(__MVS__) || \
+-  defined(__OpenBSD__) || defined(__NetBSD__) || defined(__QNX__)
++  defined(__OpenBSD__) || defined(__NetBSD__) || defined(__QNX__) || \
++  defined(__HAIKU__)
++  /* statvfs() has no file system type. */
+   ASSERT_OK(stats->f_type);
+ #else
+   ASSERT_UINT64_GT(stats->f_type, 0);
+@@ -860,6 +862,11 @@ static void check_utime(const char* path,
+   ASSERT_OK(req.result);
+   s = &req.statbuf;
+ 
++#if defined(__HAIKU__)
++  /* BFS keeps no access time: its inodes have none, and stat() reports the
++   * current time for it. utimes() cannot set it. */
++  atime = INFINITY;
++#endif
+   if (isfinite(atime)) {
+     /* Test sub-second timestamps only when supported (such as Windows with
+      * NTFS). Some other platforms support sub-second timestamps, but that
+@@ -917,7 +924,15 @@ static void check_utime(const char* path,
+       ASSERT_DOUBLE_GE(s->st_mtim.tv_nsec, 0);
+ #endif
+       st_mtim = s->st_mtim.tv_sec + s->st_mtim.tv_nsec / 1e9;
++#if defined(__HAIKU__)
++      /* BFS stores the sub-second part of a time in 12 bits (the lowest 4
++       * of its 16 keep times unique for the index), units of 2^18 ns: it
++       * reads back as up to 262144 ns less. */
++      ASSERT_DOUBLE_LE(st_mtim, mtime + 1e-6);
++      ASSERT_DOUBLE_LE(mtime - st_mtim, 262144e-9 + 1e-6);
++#else
+       ASSERT_DOUBLE_EQ(st_mtim, mtime);
++#endif
+     }
+   } else if (isinf(mtime)) {
+     /* We test with timestamps that are in the distant past
+@@ -1602,6 +1617,13 @@ TEST_FS_IMPL(fs_fstat) {
+   ASSERT_EQ(s->st_mtim.tv_nsec, t.st_mtimensec);
+   ASSERT_EQ(s->st_ctim.tv_sec, t.st_ctime);
+   ASSERT_EQ(s->st_ctim.tv_nsec, t.st_ctimensec);
++#elif defined(__HAIKU__)
++  /* BFS keeps no access time; stat() reports the current time for it, so
++   * it differs between the two calls. */
++  ASSERT_EQ(s->st_mtim.tv_sec, t.st_mtim.tv_sec);
++  ASSERT_EQ(s->st_mtim.tv_nsec, t.st_mtim.tv_nsec);
++  ASSERT_EQ(s->st_ctim.tv_sec, t.st_ctim.tv_sec);
++  ASSERT_EQ(s->st_ctim.tv_nsec, t.st_ctim.tv_nsec);
+ #elif defined(__sun)           || \
+       defined(__DragonFly__)   || \
+       defined(__FreeBSD__)     || \
+@@ -2162,6 +2184,15 @@ TEST_FS_IMPL(fs_link) {
+ 
+   /* sync link */
+   r = uv_fs_link(NULL, &req, "test_file", "test_file_link", NULL);
++#if defined(__HAIKU__)
++  if (r == UV_EPERM) {
++    /* BFS, Haiku's file system, has no hard links (see fs_chown); link()
++     * refuses with EPERM, as POSIX allows. */
++    uv_fs_req_cleanup(&req);
++    unlink("test_file");
++    RETURN_SKIP("the file system has no hard links");
++  }
++#endif
+   ASSERT_OK(r);
+   ASSERT_OK(req.result);
+   uv_fs_req_cleanup(&req);
+diff --git a/test/test-get-passwd.c b/test/test-get-passwd.c
+index b1e7620..3bbb7bf 100644
+--- a/test/test-get-passwd.c
++++ b/test/test-get-passwd.c
+@@ -25,6 +25,7 @@
+ #ifndef _WIN32
+ #include <unistd.h>
+ #include <sys/types.h>
++#include <pwd.h>
+ #endif
+ 
+ TEST_IMPL(get_passwd) {
+@@ -138,6 +139,10 @@ TEST_IMPL(get_passwd2) {
+ #if defined(__PASE__)
+   // uid 0 is qsecofr on IBM i
+   ASSERT_STR_EQ(pwd2.username, "qsecofr");
++#elif defined(__HAIKU__)
++  // uid 0 is the desktop user on Haiku, its name is set by the image
++  ASSERT_NOT_NULL(getpwuid(0));
++  ASSERT_STR_EQ(pwd2.username, getpwuid(0)->pw_name);
+ #else
+   ASSERT_STR_EQ(pwd2.username, "root");
+ #endif
+diff --git a/test/test-poll.c b/test/test-poll.c
+index e291e73..a064971 100644
+--- a/test/test-poll.c
++++ b/test/test-poll.c
+@@ -638,7 +638,8 @@ TEST_IMPL(poll_unidirectional) {
+ TEST_IMPL(poll_bad_fdtype) {
+ #if !defined(__sun) && \
+     !defined(_AIX) && !defined(__MVS__) && \
+-    !defined(__CYGWIN__) && !defined(__MSYS__) && !defined(__QNX__)
++    !defined(__CYGWIN__) && !defined(__MSYS__) && !defined(__QNX__) && \
++    !defined(__HAIKU__)
+   uv_poll_t poll_handle;
+   int fd[2];
+ 
+diff --git a/test/test-udp-ipv6.c b/test/test-udp-ipv6.c
+index e21ad0a..83212a0 100644
+--- a/test/test-udp-ipv6.c
++++ b/test/test-udp-ipv6.c
+@@ -231,7 +231,7 @@ TEST_IMPL(udp_dual_stack) {
+ #if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__QNX__)
+   if (!can_ipv6_ipv4_dual())
+     RETURN_SKIP("IPv6-IPv4 dual stack not supported");
+-#elif defined(__OpenBSD__)
++#elif defined(__OpenBSD__) || defined(__HAIKU__)
+   RETURN_SKIP("IPv6-IPv4 dual stack not supported");
+ #endif
+ 
+-- 
+2.56.1
+
+
+From 4122d44f581f4ce689eee542b522f9570b7aaf75 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 17:40:37 -0600
+Subject: [PATCH 3/3] Haiku: report a hang-up as UV_DISCONNECT
+
+Haiku has no POLLRDHUP, so libuv watches for its own 0x2000 value,
+which Haiku never reports. A uv_poll_t that waited for UV_DISCONNECT
+alone got a callback with no events when POLLHUP arrived, and
+poll_duplex and poll_unidirectional failed with "events &
+context->events".
+
+On Haiku, report POLLHUP as UV_DISCONNECT when it was asked for. Haiku
+reports POLLHUP once the connection is closed in both directions.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/unix/poll.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/unix/poll.c b/src/unix/poll.c
+index 60c3c20..69b4c2d 100644
+--- a/src/unix/poll.c
++++ b/src/unix/poll.c
+@@ -59,6 +59,13 @@ void uv__poll_io(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
+     pevents |= UV_WRITABLE;
+   if (events & UV__POLLRDHUP)
+     pevents |= UV_DISCONNECT;
++#if defined(__HAIKU__)
++  /* Haiku has no POLLRDHUP. It reports POLLHUP when the connection is
++   * closed in both directions, report that as the disconnect.
++   */
++  if ((events & POLLHUP) && (w->pevents & UV__POLLRDHUP))
++    pevents |= UV_DISCONNECT;
++#endif
+ 
+   handle->poll_cb(handle, 0, pevents);
+ }
+-- 
+2.56.1
+
