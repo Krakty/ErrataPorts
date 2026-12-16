@@ -55,3 +55,197 @@ index 9ecb3ae..5569ac0 100644
 -- 
 2.54.0
 
+
+From e113179c9b2e45b324a1565818d98b11945987ca Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:51:18 -0600
+Subject: Haiku: report CPU model, speed and times in uv_cpu_info
+
+uv_cpu_info() reported the model as "unknown" and every CPU time as 0.
+Read the brand string with get_cpuid(), the current frequency and the
+per-CPU active time with get_cpu_info(), and derive the idle time from
+the uptime. Haiku does not split active time into user, nice, system
+and irq time, so it is reported as user time. Fall back to the nominal
+core frequency from get_cpu_topology_info() when no current frequency
+is reported, and do not fail when the topology is unavailable.
+
+diff --git a/src/unix/haiku.c b/src/unix/haiku.c
+index 22c1659..60bed64 100644
+--- a/src/unix/haiku.c
++++ b/src/unix/haiku.c
+@@ -25,6 +25,9 @@
+ #include <FindDirectory.h> /* find_path() */
+ #include <OS.h>
+ 
++#include <stdio.h> /* snprintf() */
++#include <string.h> /* memcpy(), memset() */
++
+ 
+ void uv_loadavg(double avg[3]) {
+   avg[0] = 0;
+@@ -115,58 +118,141 @@ int uv_uptime(double* uptime) {
+ }
+ 
+ 
++/* Fill |model| (at least 49 bytes) with the CPU brand string of |cpu|. */
++static void uv__haiku_cpu_model(uint32 cpu, char* model, size_t size) {
++  snprintf(model, size, "unknown");
++#if defined(__i386__) || defined(__x86_64__)
++  {
++    cpuid_info info;
++    char brand[49];
++    char* name;
++    uint32 leaf;
++
++    if (get_cpuid(&info, 0x80000000, cpu) != B_OK ||
++        info.eax_0.max_eax < 0x80000004) {
++      return;
++    }
++
++    memset(brand, 0, sizeof(brand));
++    for (leaf = 0; leaf < 3; leaf++) {
++      if (get_cpuid(&info, 0x80000002 + leaf, cpu) != B_OK)
++        return;
++      /* Haiku's cpuid_info.regs is laid out eax, ebx, edx, ecx; the brand
++       * string is eax, ebx, ecx, edx. */
++      memcpy(brand + leaf * 16, &info.regs.eax, 4);
++      memcpy(brand + leaf * 16 + 4, &info.regs.ebx, 4);
++      memcpy(brand + leaf * 16 + 8, &info.regs.ecx, 4);
++      memcpy(brand + leaf * 16 + 12, &info.regs.edx, 4);
++    }
++
++    /* The brand string is right aligned on some CPUs. */
++    name = brand;
++    while (*name == ' ')
++      name++;
++    if (*name != '\0')
++      snprintf(model, size, "%s", name);
++  }
++#endif
++}
++
++
+ int uv_cpu_info(uv_cpu_info_t** cpu_infos, int* count) {
+   cpu_topology_node_info* topology_infos;
++  cpu_info* haiku_cpu_infos;
+   int i;
+   status_t status;
+   system_info system;
+   uint32 topology_count;  /* Haiku expects address of uint32, not uint32_t */
+   uint64_t cpuspeed;
++  uint64_t uptime;
++  uint64_t active;
++  char model[64];
+   uv_cpu_info_t* cpu_info;
+ 
+   if (cpu_infos == NULL || count == NULL)
+     return UV_EINVAL;
+ 
+-  status = get_cpu_topology_info(NULL, &topology_count);
++  status = get_system_info(&system);
+   if (status != B_OK)
+     return UV__ERR(status);
+ 
+-  topology_infos = uv__malloc(topology_count * sizeof(*topology_infos));
+-  if (topology_infos == NULL)
+-    return UV_ENOMEM;
+-
+-  status = get_cpu_topology_info(topology_infos, &topology_count);
+-  if (status != B_OK) {
+-    uv__free(topology_infos);
+-    return UV__ERR(status);
+-  }
++  if (system.cpu_count == 0)
++    return UV_ENOSYS;
+ 
++  /* Default (nominal) frequency, used when a CPU reports no current one. */
+   cpuspeed = 0;
+-  for (i = 0; i < (int)topology_count; i++) {
+-    if (topology_infos[i].type == B_TOPOLOGY_CORE) {
+-      cpuspeed = topology_infos[i].data.core.default_frequency;
+-      break;
++  topology_count = 0;
++  if (get_cpu_topology_info(NULL, &topology_count) == B_OK &&
++      topology_count > 0) {
++    topology_infos = uv__malloc(topology_count * sizeof(*topology_infos));
++    if (topology_infos == NULL)
++      return UV_ENOMEM;
++
++    if (get_cpu_topology_info(topology_infos, &topology_count) == B_OK) {
++      for (i = 0; i < (int)topology_count; i++) {
++        if (topology_infos[i].type == B_TOPOLOGY_CORE) {
++          cpuspeed = topology_infos[i].data.core.default_frequency;
++          break;
++        }
++      }
+     }
++
++    uv__free(topology_infos);
+   }
+ 
+-  uv__free(topology_infos);
++  haiku_cpu_infos = uv__calloc(system.cpu_count, sizeof(*haiku_cpu_infos));
++  if (haiku_cpu_infos == NULL)
++    return UV_ENOMEM;
+ 
+-  status = get_system_info(&system);
+-  if (status != B_OK)
++  status = get_cpu_info(0, system.cpu_count, haiku_cpu_infos);
++  if (status != B_OK) {
++    uv__free(haiku_cpu_infos);
+     return UV__ERR(status);
++  }
+ 
+   *cpu_infos = uv__calloc(system.cpu_count, sizeof(**cpu_infos));
+-  if (*cpu_infos == NULL)
++  if (*cpu_infos == NULL) {
++    uv__free(haiku_cpu_infos);
+     return UV_ENOMEM;
++  }
+ 
+-  /* CPU time and model are not exposed by Haiku. */
++  /* All CPUs of a Haiku system have the same brand string. */
++  uv__haiku_cpu_model(0, model, sizeof(model));
++
++  /* Haiku reports, per CPU, the microseconds spent doing work since boot
++   * (active_time). It does not split that into user, nice, system and irq
++   * time, so the active time is reported as user time. Idle time is the
++   * rest of the uptime. libuv reports times in milliseconds. */
++  uptime = (uint64_t)system_time();
+   cpu_info = *cpu_infos;
+   for (i = 0; i < (int)system.cpu_count; i++) {
+-    cpu_info->model = uv__strdup("unknown");
+-    cpu_info->speed = (int)(cpuspeed / 1000000);
++    cpu_info->model = uv__strdup(model);
++    if (cpu_info->model == NULL) {
++      uv_free_cpu_info(*cpu_infos, i);
++      *cpu_infos = NULL;
++      uv__free(haiku_cpu_infos);
++      return UV_ENOMEM;
++    }
++
++    if (haiku_cpu_infos[i].current_frequency != 0)
++      cpu_info->speed = (int)(haiku_cpu_infos[i].current_frequency / 1000000);
++    else
++      cpu_info->speed = (int)(cpuspeed / 1000000);
++
++    active = haiku_cpu_infos[i].active_time > 0 ?
++        (uint64_t)haiku_cpu_infos[i].active_time : 0;
++    if (active > uptime)
++      active = uptime;
++
++    cpu_info->cpu_times.user = active / 1000;
++    cpu_info->cpu_times.nice = 0;
++    cpu_info->cpu_times.sys = 0;
++    cpu_info->cpu_times.idle = (uptime - active) / 1000;
++    cpu_info->cpu_times.irq = 0;
+     cpu_info++;
+   }
+   *count = system.cpu_count;
+ 
++  uv__free(haiku_cpu_infos);
+   return 0;
+ }
+-- 
+2.56.1
+
