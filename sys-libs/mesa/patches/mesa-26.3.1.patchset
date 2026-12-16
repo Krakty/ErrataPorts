@@ -8389,3 +8389,297 @@ index db026df..36e7ce0 100644
 -- 
 2.56.1
 
+From a97b0b06eef1f68a16a9c277b555faa4eff05197 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:52:23 -0600
+Subject: [PATCH] egl/haiku: EGLImages from OpenGL textures
+
+EGL_KHR_image_base and EGL_KHR_gl_texture_2D_image, with the frontend
+screen's get_egl_image and validate_egl_image, so glEGLImageTargetTexture2DOES
+gives one context's texture to another that does not share with it: a
+toolkit compositing a web engine's frames, for one.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/egl/drivers/haiku/egl_haiku.cpp     | 107 ++++++++++++++++++++++++
+ src/gallium/frontends/hgl/hgl.c         |  69 ++++++++++++++-
+ src/gallium/frontends/hgl/hgl_context.h |   9 ++
+ 3 files changed, 183 insertions(+), 2 deletions(-)
+
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index c8562b8..e92d3fc 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -49,6 +49,7 @@
+ #include "util/macros.h"
+ #include "util/u_atomic.h"
+ #include "util/box.h"
++#include "util/u_inlines.h"
+ #include "mesa/glapi/glapi/glapi.h"
+ 
+ #include "hgl/hgl_sw_winsys.h"
+@@ -90,6 +91,15 @@ _EGL_DRIVER_STANDARD_TYPECASTS(haiku_egl)
+ struct haiku_egl_display {
+    int ref_count;
+    struct hgl_display *disp;
++   _EGLDisplay *egl_disp;
++};
++
++/* An EGLImage made from a GL texture (EGL_KHR_gl_texture_2D_image). */
++struct haiku_egl_image {
++   _EGLImage base;
++   struct pipe_resource *texture;
++   unsigned level;
++   unsigned internal_format;
+ };
+ 
+ struct haiku_egl_config {
+@@ -746,6 +756,95 @@ haiku_display_destroy(_EGLDisplay *disp)
+    free(hgl_dpy);
+ }
+ 
++// #pragma mark EGLImage
++
++static _EGLImage *
++haiku_create_image(_EGLDisplay *disp, _EGLContext *ctx, EGLenum target,
++                   EGLClientBuffer buffer, const EGLint *attr_list)
++{
++   if (target != EGL_GL_TEXTURE_2D_KHR) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++   if (ctx == NULL || ctx->Resource.Display != disp) {
++      _eglError(EGL_BAD_CONTEXT, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   _EGLImageAttribs attrs;
++   if (!_eglParseImageAttribList(&attrs, disp, attr_list))
++      return NULL;
++
++   const unsigned texture = (unsigned)(uintptr_t)buffer;
++   if (texture == 0) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   struct hgl_context *context = haiku_egl_context(ctx)->ctx;
++   unsigned internalFormat = 0;
++   struct pipe_resource *resource =
++      hgl_texture_resource(context, texture, attrs.GLTextureLevel, &internalFormat);
++   if (resource == NULL) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   struct haiku_egl_image *image =
++      (struct haiku_egl_image *)calloc(1, sizeof(*image));
++   if (image == NULL) {
++      _eglError(EGL_BAD_ALLOC, "eglCreateImageKHR");
++      return NULL;
++   }
++   _eglInitImage(&image->base, disp);
++   pipe_resource_reference(&image->texture, resource);
++   image->level = attrs.GLTextureLevel;
++   image->internal_format = internalFormat;
++
++   // What the context drew into the texture so far is seen by the
++   // contexts the image goes to.
++   st_context_flush(context->st, 0, NULL, NULL, NULL);
++
++   return &image->base;
++}
++
++static EGLBoolean
++haiku_destroy_image(_EGLDisplay *disp, _EGLImage *img)
++{
++   struct haiku_egl_image *image = (struct haiku_egl_image *)img;
++   pipe_resource_reference(&image->texture, NULL);
++   free(image);
++   return EGL_TRUE;
++}
++
++static bool
++haiku_validate_image(void *data, void *handle)
++{
++   _EGLDisplay *disp = _eglLockDisplay((EGLDisplay)data);
++   _EGLImage *img = _eglLookupImage((EGLImage)handle, disp);
++   _eglUnlockDisplay(disp);
++
++   if (img == NULL) {
++      _eglError(EGL_BAD_PARAMETER, "haiku_validate_image");
++      return false;
++   }
++   return true;
++}
++
++static bool
++haiku_get_image(void *data, void *handle, struct st_egl_image *out)
++{
++   struct haiku_egl_image *image = (struct haiku_egl_image *)handle;
++
++   out->texture = NULL;
++   pipe_resource_reference(&out->texture, image->texture);
++   out->format = image->texture->format;
++   out->level = image->level;
++   out->layer = 0;
++   out->internalformat = image->internal_format;
++   return true;
++}
++
+ static EGLBoolean
+ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+ {
+@@ -782,6 +881,10 @@ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+       return _eglError(EGL_NOT_INITIALIZED, "eglInitialize");
+    }
+    hgl_dpy->disp = hgl_create_display(screen);
++   hgl_dpy->egl_disp = disp;
++   hgl_dpy->disp->image_data = disp;
++   hgl_dpy->disp->validate_image = haiku_validate_image;
++   hgl_dpy->disp->get_image = haiku_get_image;
+ 
+    disp->ClientAPIs = 0;
+    if (_eglIsApiValid(EGL_OPENGL_API))
+@@ -811,6 +914,8 @@ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+    disp->Extensions.KHR_create_context = EGL_TRUE;
+    disp->Extensions.KHR_create_context_no_error = EGL_TRUE;
+    disp->Extensions.KHR_reusable_sync = EGL_TRUE;
++   disp->Extensions.KHR_image_base = EGL_TRUE;
++   disp->Extensions.KHR_gl_texture_2D_image = EGL_TRUE;
+ 
+    haiku_add_configs_for_visuals(disp);
+ 
+@@ -1005,4 +1110,6 @@ extern "C" const _EGLDriver _eglDriver = {
+    .CreatePbufferSurface = haiku_create_pbuffer_surface,
+    .DestroySurface = haiku_destroy_surface,
+    .SwapBuffers = haiku_swap_buffers,
++   .CreateImageKHR = haiku_create_image,
++   .DestroyImageKHR = haiku_destroy_image,
+ };
+diff --git a/src/gallium/frontends/hgl/hgl.c b/src/gallium/frontends/hgl/hgl.c
+index 9aa2836..1bdef8d 100644
+--- a/src/gallium/frontends/hgl/hgl.c
++++ b/src/gallium/frontends/hgl/hgl.c
+@@ -17,6 +17,9 @@
+ #include "util/u_memory.h"
+ #include "util/u_inlines.h"
+ #include "state_tracker/st_context.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
++#include "main/texobj.h"
+ 
+ 
+ #if MESA_DEBUG
+@@ -332,15 +335,77 @@ hgl_get_st_visual(struct st_visual* visual, ulong options)
+ }
+ 
+ 
++struct pipe_resource*
++hgl_texture_resource(struct hgl_context* context, unsigned texture,
++	unsigned level, unsigned* internalFormat)
++{
++	struct gl_context* ctx = context->st->ctx;
++	struct gl_texture_object* object;
++	struct gl_texture_image* image;
++
++	_mesa_glthread_finish(ctx);
++
++	object = _mesa_lookup_texture(ctx, texture);
++	if (object == NULL || object->Target != GL_TEXTURE_2D)
++		return NULL;
++
++	_mesa_test_texobj_completeness(ctx, object);
++	if (!object->_BaseComplete || (level > 0 && !object->_MipmapComplete))
++		return NULL;
++	if (level < object->Attrib.BaseLevel || level > object->_MaxLevel)
++		return NULL;
++
++	image = object->Image[0][level];
++	if (image == NULL || image->pt == NULL)
++		return NULL;
++
++	*internalFormat = image->InternalFormat;
++	return image->pt;
++}
++
++
++struct hgl_frontend_screen
++{
++	struct pipe_frontend_screen base;
++	struct hgl_display* display;
++};
++
++
++static bool
++hgl_get_egl_image(struct pipe_frontend_screen* fscreen, void* image,
++	struct st_egl_image* out)
++{
++	struct hgl_display* display = ((struct hgl_frontend_screen*)fscreen)->display;
++	if (display->get_image == NULL)
++		return false;
++	return display->get_image(display->image_data, image, out);
++}
++
++
++static bool
++hgl_validate_egl_image(struct pipe_frontend_screen* fscreen, void* image)
++{
++	struct hgl_display* display = ((struct hgl_frontend_screen*)fscreen)->display;
++	if (display->validate_image == NULL)
++		return false;
++	return display->validate_image(display->image_data, image);
++}
++
++
+ struct hgl_display*
+ hgl_create_display(struct pipe_screen* screen)
+ {
+ 	struct hgl_display* display;
++	struct hgl_frontend_screen* fscreen;
+ 
+ 	display = CALLOC_STRUCT(hgl_display);
+ 	assert(display);
+-	display->fscreen = CALLOC_STRUCT(pipe_frontend_screen);
+-	assert(display->fscreen);
++	fscreen = CALLOC_STRUCT(hgl_frontend_screen);
++	assert(fscreen);
++	fscreen->display = display;
++	fscreen->base.get_egl_image = hgl_get_egl_image;
++	fscreen->base.validate_egl_image = hgl_validate_egl_image;
++	display->fscreen = &fscreen->base;
+ 	display->fscreen->screen = screen;
+ 	display->fscreen->broken_invalidate = true;
+ 	// display->fscreen->st_screen is used by llvmpipe
+diff --git a/src/gallium/frontends/hgl/hgl_context.h b/src/gallium/frontends/hgl/hgl_context.h
+index f8ae650..6a5cc38 100644
+--- a/src/gallium/frontends/hgl/hgl_context.h
++++ b/src/gallium/frontends/hgl/hgl_context.h
+@@ -65,6 +65,11 @@ struct hgl_display
+ 	mtx_t mutex;
+ 
+ 	struct pipe_frontend_screen *fscreen;
++
++	/* EGLImages, from the EGL driver: for glEGLImageTargetTexture2DOES */
++	void *image_data;
++	bool (*validate_image)(void *data, void *image);
++	bool (*get_image)(void *data, void *image, struct st_egl_image *out);
+ };
+ 
+ 
+@@ -87,6 +92,10 @@ void hgl_get_st_visual(struct st_visual* visual, ulong options);
+ 
+ // hgl display
+ struct hgl_display* hgl_create_display(struct pipe_screen* screen);
++
++/* The resource behind a texture of the context, for an EGLImage. */
++struct pipe_resource* hgl_texture_resource(struct hgl_context* context,
++	unsigned texture, unsigned level, unsigned* internalFormat);
+ void hgl_destroy_display(struct hgl_display *display);
+ 
+ 
+-- 
+2.56.1
+
