@@ -8297,3 +8297,38 @@ index 0000000..821db84
 -- 
 2.56.1
 
+From bb7acf4c45299235552b745aae1ec9d2a90362f8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:22:39 -0600
+Subject: [PATCH] egl/haiku: offer OpenGL ES in the config
+
+The only config had RenderableType 0x8 (EGL_OPENGL_BIT), so
+eglChooseConfig found nothing for EGL_OPENGL_ES2_BIT and ANGLE, and so
+Chromium, could not start on the Haiku EGL display. The display already
+reports OpenGL ES in EGL_CLIENT_APIS.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/egl/drivers/haiku/egl_haiku.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index 8ffa675..c8562b8 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -693,7 +693,9 @@ haiku_add_configs_for_visuals(_EGLDisplay *disp)
+    conf->base.NativeRenderable = EGL_TRUE; // Let's say yes
+    conf->base.NativeVisualID = 0;          // No visual
+    conf->base.NativeVisualType = EGL_NONE; // No visual
+-   conf->base.RenderableType = 0x8;
++   conf->base.RenderableType = EGL_OPENGL_BIT | EGL_OPENGL_ES_BIT |
++                               EGL_OPENGL_ES2_BIT | EGL_OPENGL_ES3_BIT_KHR;
++   conf->base.Conformant = conf->base.RenderableType;
+    conf->base.SampleBuffers = 0; // TODO: How to get the right value ?
+    conf->base.Samples = conf->base.SampleBuffers == 0 ? 0 : 0;
+    conf->base.DepthSize = 24;
+-- 
+2.56.1
+
