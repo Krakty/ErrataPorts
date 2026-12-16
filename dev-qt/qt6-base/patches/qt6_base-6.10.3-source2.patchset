@@ -250,3 +250,103 @@ index 0744ff9..1c388f9 100644
 -- 
 2.56.0
 
+From 585989272217eb581b13214c22651bd8d8c3fcc0 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:22:18 -0600
+Subject: [PATCH] OpenGL: keep the right context current with several contexts
+
+Creating or deleting a BGLView makes Mesa switch the calling thread's
+current context. Qt still believed its own context was current and
+issued glCreateShader and friends into the new view's context, so the
+RHI's shaders "failed to compile" with an empty log and QRhiGles2
+crashed on the missing pipeline (QQuickWidget, QWebEngineView).
+
+Re-bind the current context after a BGLView is created or deleted,
+unlock the previous context's view when another one is made current,
+and make OSMesaMakeCurrent(NULL) release the current context.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/platform/osmesa_bgl.h | 40 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/src/platform/osmesa_bgl.h b/src/platform/osmesa_bgl.h
+index 124e294..4b5910d 100644
+--- a/src/platform/osmesa_bgl.h
++++ b/src/platform/osmesa_bgl.h
+@@ -152,6 +152,20 @@ static std::map<OSMesaContext, OSMesaContextRec*> g_contexts;
+ static OSMesaContext g_currentContext = NULL;
+ static BLocker g_contextLock("OSMesa Context Lock");
+ 
++// Creating a BGLView makes Mesa switch the calling thread's current context
++// behind the caller's back. Qt still believes its context is current and
++// goes on issuing GL calls (e.g. glCreateShader) into the wrong context, so
++// shaders "fail to compile" with an empty log. Re-bind whatever was current.
++static void RebindCurrentContext() {
++	if (!g_currentContext)
++		return;
++	std::map<OSMesaContext, OSMesaContextRec*>::iterator it = g_contexts.find(g_currentContext);
++	if (it == g_contexts.end() || !it->second->glView || !it->second->contextLocked)
++		return;
++	it->second->glView->UnlockGL();
++	it->second->glView->LockGL();
++}
++
+ static ulong GetBGLOptions(GLint depthBits, GLint stencilBits, GLint accumBits, GLboolean shareContext) {
+ 	ulong options = BGL_SINGLE | BGL_RGB | BGL_ALPHA;
+ 	
+@@ -190,6 +204,7 @@ OSMesaCreateContextExt(GLenum format, GLint depthBits, GLint stencilBits, GLint
+ 	
+ 	ctx->glView = new BGLView(BRect(0, 0, ctx->maxWidth - 1, ctx->maxHeight - 1), 
+ 							 "OSMesa", B_FOLLOW_NONE, B_WILL_DRAW, options);
++	RebindCurrentContext();
+ 	
+ 	if (!ctx->glView) {
+ 		delete ctx;
+@@ -257,6 +272,8 @@ OSMesaDestroyContext(OSMesaContext ctx) {
+ 		}
+ 		delete it->second;
+ 		g_contexts.erase(it);
++		// Deleting a BGLView also changes Mesa's current context.
++		RebindCurrentContext();
+ 	}
+ #endif
+ }
+@@ -264,11 +281,32 @@ OSMesaDestroyContext(OSMesaContext ctx) {
+ GLAPI GLboolean GLAPIENTRY
+ OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, GLenum type, GLsizei width, GLsizei height) {
+ #ifdef __cplusplus
+-	if (!ctx || !buffer || width < 1 || height < 1 || type != GL_UNSIGNED_BYTE) {
++	if (!ctx) {
++		// OSMesaMakeCurrent(NULL, ...) releases the current context.
++		BAutolock lock(g_contextLock);
++		std::map<OSMesaContext, OSMesaContextRec*>::iterator cur = g_contexts.find(g_currentContext);
++		if (cur != g_contexts.end() && cur->second->contextLocked && cur->second->glView) {
++			cur->second->glView->UnlockGL();
++			cur->second->contextLocked = GL_FALSE;
++		}
++		g_currentContext = NULL;
++		return GL_TRUE;
++	}
++
++	if (!buffer || width < 1 || height < 1 || type != GL_UNSIGNED_BYTE) {
+ 		return GL_FALSE;
+ 	}
+ 	
+ 	BAutolock lock(g_contextLock);
++
++	// Release the previously current context so its view lock does not leak.
++	if (g_currentContext != NULL && g_currentContext != ctx) {
++		std::map<OSMesaContext, OSMesaContextRec*>::iterator prev = g_contexts.find(g_currentContext);
++		if (prev != g_contexts.end() && prev->second->contextLocked && prev->second->glView) {
++			prev->second->glView->UnlockGL();
++			prev->second->contextLocked = GL_FALSE;
++		}
++	}
+ 	
+ 	std::map<OSMesaContext, OSMesaContextRec*>::iterator it = g_contexts.find(ctx);
+ 	if (it == g_contexts.end()) {
+-- 
+2.56.1
+
