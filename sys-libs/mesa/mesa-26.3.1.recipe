@@ -6,10 +6,11 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="11"
+REVISION="12"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
-PATCHES="mesa-$portVersion.patchset"
+PATCHES="mesa-$portVersion.patchset
+	mesa-$portVersion-amdgpu-nctx.patchset"
 
 ADDITIONAL_FILES="50_mesa.json"
 
@@ -41,7 +42,8 @@ SUMMARY_eglvnd="The Mesa glvnd rendering drivers"
 DESCRIPTION_eglvnd="This glvnd rendering driver package provides \
 software pipe rendering (with LLVM-boosted performance) and, on x86_64, \
 hardware rendering: virgl through a virtio-gpu with 3D (a virtual \
-machine's host GPU), and radeonsi on AMD GPUs that RenkuOS's radeon_hd \
+machine's host GPU), radeonsi on the host's AMD GPU through a virtio-gpu \
+amdgpu native context, and radeonsi on AMD GPUs that RenkuOS's radeon_hd \
 render node supports (Stoney so far)."
 
 PROVIDES_eglvnd="
@@ -66,6 +68,19 @@ REQUIRES_lavapipe="
 	haiku$secondaryArchSuffix
 	lib:libexpat$secondaryArchSuffix
 	lib:libLLVM$secondaryArchSuffix >= $llvmMajor
+	lib:libz$secondaryArchSuffix
+	"
+SUMMARY_radv="AMD Radeon Vulkan driver"
+DESCRIPTION_radv="RADV is Mesa's Vulkan 1.4 driver for AMD GPUs. On \
+RenkuOS it drives the host's AMD GPU from a virtual machine through a \
+virtio-gpu amdgpu native context."
+
+PROVIDES_radv="
+	mesa${secondaryArchSuffix}_radv = $portVersion
+	"
+REQUIRES_radv="
+	haiku$secondaryArchSuffix
+	lib:libexpat$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
 # We require libglvnd_devel for now for clairity since there is no
@@ -100,6 +115,7 @@ BUILD_PREREQUIRES="
 defineDebugInfoPackage mesa$secondaryArchSuffix \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_eglvnd}/opengl/egl_vendor.d/libEGL_mesa.so.0" \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_lavapipe}/vulkan/icd.d/libvulkan_lvp.so" \
+	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_radv}/vulkan/icd.d/libvulkan_radeon.so" \
 
 BUILD()
 {
@@ -111,17 +127,20 @@ BUILD()
 
 	# radeonsi on RenkuOS's radeon_hd render node, x86_64 only. It
 	# compiles shaders with ACO; LLVM stays for llvmpipe and lavapipe.
-	local galliumDrivers=llvmpipe amdOptions=
+	# The amdgpu virtio native context serves radeonsi and RADV in a
+	# virtual machine whose host has an AMD GPU.
+	local galliumDrivers=llvmpipe vulkanDrivers=swrast amdOptions=
 	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
 		galliumDrivers=llvmpipe,radeonsi,virgl
-		amdOptions="-Damdgpu-haiku=true -Damd-use-llvm=false -Dvirgl-haiku=true"
+		vulkanDrivers=swrast,amd
+		amdOptions="-Damdgpu-haiku=true -Damdgpu-virtio=true -Damd-use-llvm=false -Dvirgl-haiku=true"
 	fi
 
 	meson build \
 		-Degl=enabled -Dglvnd=enabled -Dglx=disabled -Dplatforms=haiku \
 		-Dgallium-rusticl=false \
 		-Dgallium-drivers=$galliumDrivers $amdOptions \
-		-Dvulkan-drivers=swrast \
+		-Dvulkan-drivers=$vulkanDrivers \
 		-Dvulkan-icd-dir=$addOnsDir/vulkan/icd.d \
 		--buildtype=debugoptimized \
 		--prefix=$prefix \
@@ -145,6 +164,13 @@ INSTALL()
 	mv $libDir/libvulkan_lvp.so \
 		"$addOnsDir/vulkan/icd.d"
 
+	# Vulkan RADV driver
+	if [ -e $libDir/libvulkan_radeon.so ]; then
+		mv $libDir/libvulkan_radeon.so "$addOnsDir/vulkan/icd.d"
+		sed -i "s/\/packages\/mesa-.*\/.self\/lib\/libvulkan_radeon.so/.\/libvulkan_radeon.so/" \
+			$addOnsDir/vulkan/icd.d/radeon_icd.x86_64.json
+	fi
+
 	# remove stock glvnd json
 	rm -rf $dataDir/glvnd
 	# remove dri stuff
@@ -163,6 +189,10 @@ INSTALL()
 		"Mesa EGL rendering drivers"
 	setversion "$addOnsDir/vulkan/icd.d/libvulkan_lvp.so" -app $appVersion -long \
 		"Vulkan software rasteriser driver"
+	if [ -e "$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" ]; then
+		setversion "$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" -app $appVersion -long \
+			"AMD Radeon Vulkan driver"
+	fi
 	fixPkgconfig
 
 	# devel package
@@ -180,6 +210,13 @@ INSTALL()
 	packageEntries lavapipe \
 		"$addOnsDir/vulkan/icd.d/libvulkan_lvp.so" \
 		"$addOnsDir/vulkan/icd.d/lvp_icd.x86_64.json"
+
+	# RADV package
+	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
+		packageEntries radv \
+			"$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" \
+			"$addOnsDir/vulkan/icd.d/radeon_icd.x86_64.json"
+	fi
 
 	# Remove empty directories from mesa package
 	rmdir "$addOnsDir/vulkan/icd.d"

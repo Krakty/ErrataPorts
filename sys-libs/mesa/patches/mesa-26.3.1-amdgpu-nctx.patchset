@@ -1,0 +1,3655 @@
+From 0311b962ddfb3d965e3e006c5052ecc238b81da6 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 14:12:04 -0600
+Subject: [PATCH 01/12] virgl/haiku: fences from the render node's sync objects
+
+Render node ioctl version 2 has asynchronous EXECBUFFER and fences as
+sync object handles in place of sync files. Ask for version 2, report
+DRM version 0.1 so the winsys uses EXECBUFFER fences, and wait for and
+release those fences with SYNCOBJ_WAIT and SYNCOBJ_DESTROY instead of
+sync_wait() and close().
+
+glwin on renkuos-nctx: 235-289 fps (180-189 before the kernel change,
+196-227 with the kernel change and the legacy resource fences).
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ include/haiku-libdrm/virtgpu_render.h         | 107 ++++++++++++++++--
+ .../winsys/virgl/drm/virgl_drm_winsys.c       |  26 ++++-
+ .../winsys/virgl/drm/virgl_haiku_drm.c        |  35 +++++-
+ .../winsys/virgl/drm/virgl_haiku_drm.h        |   3 +
+ 4 files changed, 157 insertions(+), 14 deletions(-)
+
+diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
+index 0be6faf..01e39c9 100644
+--- a/include/haiku-libdrm/virtgpu_render.h
++++ b/include/haiku-libdrm/virtgpu_render.h
+@@ -16,9 +16,22 @@
+  * - Buffer handles are the host resource IDs (bo_handle == res_handle).
+  * - VIRTGPU_RENDER_MAP maps the buffer into the calling team itself and
+  *   returns the area and its address; there is no mmap() on devices.
+- * - No fence file descriptors and no sync objects: VIRTGPU_EXECBUF_FENCE_FD_*
+- *   and syncobjs are refused. Use VIRTGPU_RENDER_WAIT on a buffer instead.
+- * - No buffer sharing between teams (no GEM names, no PRIME).
++ * - Fences are sync objects of the opening team, named by handles that
++ *   VIRTGPU_RENDER_SYNCOBJ_* manage as Linux's DRM_IOCTL_SYNCOBJ_* do
++ *   (binary sync objects only, no timeline points). Every EXECBUFFER is
++ *   fenced, on the context's ring ring_idx with VIRTGPU_EXECBUF_RING_IDX,
++ *   and returns without waiting for the host.
++ * - There are no sync files: where Linux takes or returns a sync file
++ *   descriptor (EXECBUFFER's fence_fd with VIRTGPU_EXECBUF_FENCE_FD_IN or
++ *   _OUT), a sync object handle stands in. One returned by FENCE_FD_OUT is
++ *   the caller's to destroy with VIRTGPU_RENDER_SYNCOBJ_DESTROY.
++ * - An EXECBUFFER whose in-fences (in_syncobjs, FENCE_FD_IN) belong to
++ *   another ring and have not signalled yet waits for them before it
++ *   queues its commands; Linux queues them once they have signalled.
++ * - Syncobj timeouts are absolute, in nanoseconds of system_time() (which
++ *   is what CLOCK_MONOTONIC counts), as Linux's are of CLOCK_MONOTONIC.
++ * - No buffer sharing between teams (no GEM names, no PRIME), and no sync
++ *   object export.
+  */
+ #ifndef _VIRTGPU_RENDER_H
+ #define _VIRTGPU_RENDER_H
+@@ -28,7 +41,8 @@
+ 
+ 
+ #define VIRTGPU_RENDER_DEVICE_DIRECTORY	"/dev/gpu/virtio_gpu"
+-#define VIRTGPU_RENDER_IOCTL_VERSION	1
++// 2: fences (sync objects, asynchronous EXECBUFFER)
++#define VIRTGPU_RENDER_IOCTL_VERSION	2
+ 
+ 
+ enum {
+@@ -45,6 +59,14 @@ enum {
+ 	VIRTGPU_RENDER_RESOURCE_CREATE_BLOB,
+ 	VIRTGPU_RENDER_CONTEXT_INIT,
+ 	VIRTGPU_RENDER_CLOSE_HANDLE,
++	// version 2
++	VIRTGPU_RENDER_SYNCOBJ_CREATE,
++	VIRTGPU_RENDER_SYNCOBJ_DESTROY,
++	VIRTGPU_RENDER_SYNCOBJ_WAIT,
++	VIRTGPU_RENDER_SYNCOBJ_RESET,
++	VIRTGPU_RENDER_SYNCOBJ_SIGNAL,
++	VIRTGPU_RENDER_SYNCOBJ_TRANSFER,
++	VIRTGPU_RENDER_SYNCOBJ_QUERY,
+ };
+ 
+ 
+@@ -63,6 +85,13 @@ enum {
+ 
+ #define VIRTGPU_WAIT_NOWAIT	1
+ 
++#define VIRTGPU_SYNCOBJ_CREATE_SIGNALED				(1 << 0)
++#define VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_ALL			(1 << 0)
++#define VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT	(1 << 1)
++#define VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE	(1 << 2)
++// in drm_virtgpu_execbuffer_syncobj.flags: reset an in-fence once waited for
++#define VIRTGPU_EXECBUF_SYNCOBJ_RESET				0x01
++
+ #define VIRTGPU_BLOB_MEM_GUEST			0x0001
+ #define VIRTGPU_BLOB_MEM_HOST3D			0x0002
+ #define VIRTGPU_BLOB_MEM_HOST3D_GUEST	0x0003
+@@ -77,10 +106,13 @@ enum {
+ #define VIRTGPU_CONTEXT_PARAM_DEBUG_NAME		0x0004
+ 
+ 
+-// VIRTGPU_RENDER_GET_VERSION
++// VIRTGPU_RENDER_GET_VERSION: the client says which version it was built
++// for, and the node answers the one it will speak with it: the lower of
++// the two. Clients from before version 2 leave client_version 0 and get
++// version 1: no sync objects, and EXECBUFFER refuses the FENCE_FD flags.
+ struct virtgpu_render_version {
+-	uint32	version;		// out: VIRTGPU_RENDER_IOCTL_VERSION
+-	uint32	pad;
++	uint32	version;		// out
++	uint32	client_version;	// in: VIRTGPU_RENDER_IOCTL_VERSION, or 0
+ };
+ 
+ // VIRTGPU_RENDER_MAP: drm_virtgpu_map's layout, but "offset" is the address
+@@ -107,6 +139,13 @@ struct virtgpu_render_execbuffer {
+ 	uint64	out_syncobjs;
+ };
+ 
++// in_syncobjs and out_syncobjs, syncobj_stride bytes apart
++struct virtgpu_render_execbuffer_syncobj {
++	uint32	handle;
++	uint32	flags;
++	uint64	point;			// must be 0
++};
++
+ struct virtgpu_render_getparam {
+ 	uint64	param;
+ 	uint64	value;			// user pointer to an int (as in Linux)
+@@ -198,6 +237,51 @@ struct virtgpu_render_close_handle {
+ 	uint32	pad;
+ };
+ 
++// VIRTGPU_RENDER_SYNCOBJ_CREATE, _DESTROY: drm_syncobj_create's and
++// drm_syncobj_destroy's layout
++struct virtgpu_render_syncobj_create {
++	uint32	handle;			// out (in for DESTROY)
++	uint32	flags;
++};
++
++// VIRTGPU_RENDER_SYNCOBJ_WAIT: drm_syncobj_wait's layout
++struct virtgpu_render_syncobj_wait {
++	uint64	handles;		// user pointer to uint32[count_handles]
++	int64	timeout_nsec;	// absolute, system_time() * 1000
++	uint32	count_handles;
++	uint32	flags;
++	uint32	first_signaled;	// out: with neither WAIT_ALL
++	uint32	pad;
++	uint64	deadline_nsec;	// ignored
++};
++
++// VIRTGPU_RENDER_SYNCOBJ_RESET, _SIGNAL: drm_syncobj_array's layout
++struct virtgpu_render_syncobj_array {
++	uint64	handles;		// user pointer to uint32[count_handles]
++	uint32	count_handles;
++	uint32	pad;
++};
++
++// VIRTGPU_RENDER_SYNCOBJ_TRANSFER: drm_syncobj_transfer's layout; the
++// destination gets the source's fence
++struct virtgpu_render_syncobj_transfer {
++	uint32	src_handle;
++	uint32	dst_handle;
++	uint64	src_point;		// must be 0
++	uint64	dst_point;		// must be 0
++	uint32	flags;
++	uint32	pad;
++};
++
++// VIRTGPU_RENDER_SYNCOBJ_QUERY: drm_syncobj_timeline_array's layout; binary
++// sync objects have no points, and report 0 as on Linux
++struct virtgpu_render_syncobj_query {
++	uint64	handles;		// user pointer to uint32[count_handles]
++	uint64	points;			// user pointer to uint64[count_handles], out
++	uint32	count_handles;
++	uint32	flags;
++};
++
+ 
+ #ifdef __cplusplus
+ // The Linux sizes, so that the structures stay interchangeable.
+@@ -217,6 +301,15 @@ static_assert(sizeof(virtgpu_render_resource_create_blob) == 56,
+ 	"drm_virtgpu_resource_create_blob");
+ static_assert(sizeof(virtgpu_render_context_init) == 16,
+ 	"drm_virtgpu_context_init");
++static_assert(sizeof(virtgpu_render_execbuffer_syncobj) == 16,
++	"drm_virtgpu_execbuffer_syncobj");
++static_assert(sizeof(virtgpu_render_syncobj_wait) == 40, "drm_syncobj_wait");
++static_assert(sizeof(virtgpu_render_syncobj_array) == 16,
++	"drm_syncobj_array");
++static_assert(sizeof(virtgpu_render_syncobj_transfer) == 32,
++	"drm_syncobj_transfer");
++static_assert(sizeof(virtgpu_render_syncobj_query) == 24,
++	"drm_syncobj_timeline_array");
+ #endif
+ 
+ 
+diff --git a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+index c16e401..72415b6 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
++++ b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+@@ -51,6 +51,13 @@
+ 
+ #ifdef __HAIKU__
+ #include "virgl_haiku_drm.h"
++#define virgl_fence_fd_close(vws, fence) \
++   virgl_haiku_drm_fence_close(virgl_drm_winsys(vws)->fd, fence)
++#define virgl_fence_fd_wait(vws, fence, timeout_ms) \
++   virgl_haiku_drm_fence_wait(virgl_drm_winsys(vws)->fd, fence, timeout_ms)
++#else
++#define virgl_fence_fd_close(vws, fence) close(fence)
++#define virgl_fence_fd_wait(vws, fence, timeout_ms) sync_wait(fence, timeout_ms)
+ #endif
+ 
+ #define VIRGL_DRM_VERSION(major, minor) ((major) << 16 | (minor))
+@@ -909,14 +916,18 @@ virgl_drm_fence_create(struct virgl_winsys *vws, int fd, bool external)
+    assert(vws->supports_fences);
+ 
+    if (external) {
++#ifdef __HAIKU__
++      return NULL;
++#else
+       fd = os_dupfd_cloexec(fd);
+       if (fd < 0)
+          return NULL;
++#endif
+    }
+ 
+    fence = CALLOC_STRUCT(virgl_drm_fence);
+    if (!fence) {
+-      close(fd);
++      virgl_fence_fd_close(vws, fd);
+       return NULL;
+    }
+ 
+@@ -993,7 +1004,7 @@ static int virgl_drm_winsys_submit_cmd(struct virgl_winsys *qws,
+ 
+    if (qws->supports_fences) {
+       if (cbuf->in_fence_fd >= 0) {
+-         close(cbuf->in_fence_fd);
++         virgl_fence_fd_close(qws, cbuf->in_fence_fd);
+          cbuf->in_fence_fd = -1;
+       }
+ 
+@@ -1061,7 +1072,7 @@ static bool virgl_fence_wait(struct virgl_winsys *vws,
+       int timeout_poll;
+ 
+       if (timeout == 0)
+-         return sync_wait(fence->fd, 0) == 0;
++         return virgl_fence_fd_wait(vws, fence->fd, 0) == 0;
+ 
+       timeout_ms = timeout / 1000000;
+       /* round up */
+@@ -1070,7 +1081,7 @@ static bool virgl_fence_wait(struct virgl_winsys *vws,
+ 
+       timeout_poll = timeout_ms <= INT_MAX ? (int) timeout_ms : -1;
+ 
+-      return sync_wait(fence->fd, timeout_poll) == 0;
++      return virgl_fence_fd_wait(vws, fence->fd, timeout_poll) == 0;
+    }
+ 
+    if (timeout == 0)
+@@ -1100,7 +1111,7 @@ static void virgl_fence_reference(struct virgl_winsys *vws,
+ 
+    if (pipe_reference(&dfence->reference, &sfence->reference)) {
+       if (vws->supports_fences) {
+-         close(dfence->fd);
++         virgl_fence_fd_close(vws, dfence->fd);
+       } else {
+          virgl_drm_resource_reference(vws, &dfence->hw_res, NULL);
+       }
+@@ -1135,7 +1146,12 @@ static int virgl_fence_get_fd(struct virgl_winsys *vws,
+    if (!vws->supports_fences)
+       return -1;
+ 
++#ifdef __HAIKU__
++   (void)fence;
++   return -1;
++#else
+    return os_dupfd_cloexec(fence->fd);
++#endif
+ }
+ 
+ static int virgl_drm_get_version(int fd)
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+index 85ee5fd..5f7f525 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
++++ b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+@@ -7,6 +7,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include "xf86drm.h"
+@@ -76,15 +77,18 @@ virgl_haiku_drm_ioctl(int fd, unsigned long request, void *arg)
+ drmVersionPtr
+ virgl_haiku_drm_get_version(int fd)
+ {
+-   struct virtgpu_render_version version = { 0 };
++   struct virtgpu_render_version version = {
++      .client_version = VIRTGPU_RENDER_IOCTL_VERSION,
++   };
+    if (render_ioctl(fd, VIRTGPU_RENDER_GET_VERSION, &version, sizeof(version)))
+       return NULL;
+-   if (version.version != VIRTGPU_RENDER_IOCTL_VERSION)
++   if (version.version < 1)
+       return NULL;
+ 
+    drmVersionPtr result = calloc(1, sizeof(*result));
+    if (!result)
+       return NULL;
++   result->version_minor = version.version >= 2 ? 1 : 0;
+    result->name = strdup("virtio_gpu");
+    result->name_len = result->name ? strlen(result->name) : 0;
+    return result;
+@@ -121,3 +125,30 @@ virgl_haiku_drm_munmap(void *addr, size_t length)
+    (void)addr; (void)length;
+    return 0;
+ }
++
++int
++virgl_haiku_drm_fence_wait(int fd, int fence, int timeout_ms)
++{
++   uint32_t handle = fence;
++   struct virtgpu_render_syncobj_wait wait = {
++      .handles = (uintptr_t)&handle,
++      .count_handles = 1,
++      .flags = VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
++   };
++   if (timeout_ms < 0) {
++      wait.timeout_nsec = INT64_MAX;
++   } else {
++      struct timespec now;
++      clock_gettime(CLOCK_MONOTONIC, &now);
++      wait.timeout_nsec = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec
++                          + (int64_t)timeout_ms * 1000000;
++   }
++   return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_WAIT, &wait, sizeof(wait));
++}
++
++void
++virgl_haiku_drm_fence_close(int fd, int fence)
++{
++   struct virtgpu_render_syncobj_create destroy = { .handle = fence };
++   render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_DESTROY, &destroy, sizeof(destroy));
++}
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+index 821db84..ccc2261 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
++++ b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+@@ -18,6 +18,9 @@ void *virgl_haiku_drm_mmap(void *addr, size_t length, int prot, int flags,
+                            int fd, int64_t offset);
+ int virgl_haiku_drm_munmap(void *addr, size_t length);
+ 
++int virgl_haiku_drm_fence_wait(int fd, int fence, int timeout_ms);
++void virgl_haiku_drm_fence_close(int fd, int fence);
++
+ #define drmIoctl virgl_haiku_drm_ioctl
+ #define drmGetVersion virgl_haiku_drm_get_version
+ #define drmFreeVersion virgl_haiku_drm_free_version
+-- 
+2.56.1
+
+
+From df2cedf8ddb948329a337d93a72b3e28965a3a40 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:10:31 -0600
+Subject: [PATCH 02/12] virtio/haiku: one render node shim for virgl and vdrm
+
+The DRM_IOCTL_VIRTGPU_* to VIRTGPU_RENDER_* translation, mmap of
+blob resources, fence waits and a util_sync_provider over the render
+node's sync objects move out of the virgl winsys into a small static
+library, libvirtgpu_haiku, so vdrm and the amdgpu native-context code
+can use the same layer.
+
+The sync provider keeps the Linux contract: failures return -1 with
+errno set, ETIMEDOUT and EWOULDBLOCK become ETIME, which is what
+vk_drm_syncobj and the winsys compare against. It has no sync-file or
+fd export, as the render node has neither, and leaves those hooks NULL
+so callers can tell. CONTEXT_INIT first asks for render node ioctl
+version 2, so EXECBUFFER fences and sync objects are available to
+every context type, not only to virgl's.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/gallium/winsys/virgl/drm/meson.build      |   6 +-
+ .../winsys/virgl/drm/virgl_drm_winsys.c       |   4 +-
+ .../winsys/virgl/drm/virgl_haiku_drm.c        | 154 --------
+ .../winsys/virgl/drm/virgl_haiku_drm.h        |  30 +-
+ src/meson.build                               |   3 +
+ src/virtio/haiku/meson.build                  |  17 +
+ src/virtio/haiku/virtgpu_haiku.c              | 349 ++++++++++++++++++
+ src/virtio/haiku/virtgpu_haiku.h              |  34 ++
+ 8 files changed, 417 insertions(+), 180 deletions(-)
+ delete mode 100644 src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+ create mode 100644 src/virtio/haiku/meson.build
+ create mode 100644 src/virtio/haiku/virtgpu_haiku.c
+ create mode 100644 src/virtio/haiku/virtgpu_haiku.h
+
+diff --git a/src/gallium/winsys/virgl/drm/meson.build b/src/gallium/winsys/virgl/drm/meson.build
+index af70d98..6755d43 100644
+--- a/src/gallium/winsys/virgl/drm/meson.build
++++ b/src/gallium/winsys/virgl/drm/meson.build
+@@ -3,15 +3,15 @@
+ 
+ files_virgldrm = files('virgl_drm_winsys.c')
+ incs_virgldrm = [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_gallium_drivers, inc_virtio]
++deps_virgldrm = [dep_libdrm, dep_libvirglcommon, idep_mesautil, idep_nir_headers]
+ if with_virgl_haiku
+-  files_virgldrm += files('virgl_haiku_drm.c')
+-  incs_virgldrm += include_directories('../../../../../include/haiku-libdrm')
++  deps_virgldrm += idep_virtgpu_haiku
+ endif
+ 
+ libvirgldrm = static_library(
+   'virgldrm',
+   files_virgldrm,
+   include_directories : incs_virgldrm,
+-  dependencies : [dep_libdrm, dep_libvirglcommon, idep_mesautil, idep_nir_headers],
++  dependencies : deps_virgldrm,
+   gnu_symbol_visibility : 'hidden',
+ )
+diff --git a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+index 72415b6..f717c4e 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
++++ b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+@@ -52,9 +52,9 @@
+ #ifdef __HAIKU__
+ #include "virgl_haiku_drm.h"
+ #define virgl_fence_fd_close(vws, fence) \
+-   virgl_haiku_drm_fence_close(virgl_drm_winsys(vws)->fd, fence)
++   virtgpu_haiku_fence_close(virgl_drm_winsys(vws)->fd, fence)
+ #define virgl_fence_fd_wait(vws, fence, timeout_ms) \
+-   virgl_haiku_drm_fence_wait(virgl_drm_winsys(vws)->fd, fence, timeout_ms)
++   virtgpu_haiku_fence_wait(virgl_drm_winsys(vws)->fd, fence, timeout_ms)
+ #else
+ #define virgl_fence_fd_close(vws, fence) close(fence)
+ #define virgl_fence_fd_wait(vws, fence, timeout_ms) sync_wait(fence, timeout_ms)
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+deleted file mode 100644
+index 5f7f525..0000000
+--- a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
++++ /dev/null
+@@ -1,154 +0,0 @@
+-/*
+- * Copyright 2026, RenkuOS contributors.
+- * SPDX-License-Identifier: MIT
+- */
+-
+-#include <errno.h>
+-#include <stdlib.h>
+-#include <string.h>
+-#include <sys/ioctl.h>
+-#include <time.h>
+-#include <unistd.h>
+-
+-#include "xf86drm.h"
+-#include "drm-uapi/virtgpu_drm.h"
+-#include "virtgpu_render.h"
+-
+-#include "virgl_haiku_drm.h"
+-
+-static int
+-render_ioctl(int fd, uint32_t op, void *arg, size_t size)
+-{
+-   return ioctl(fd, op, arg, size) < 0 ? -1 : 0;
+-}
+-
+-int
+-virgl_haiku_drm_ioctl(int fd, unsigned long request, void *arg)
+-{
+-   switch (request) {
+-   case DRM_IOCTL_VIRTGPU_GETPARAM:
+-      return render_ioctl(fd, VIRTGPU_RENDER_GETPARAM, arg,
+-                          sizeof(struct drm_virtgpu_getparam));
+-   case DRM_IOCTL_VIRTGPU_GET_CAPS:
+-      return render_ioctl(fd, VIRTGPU_RENDER_GET_CAPS, arg,
+-                          sizeof(struct drm_virtgpu_get_caps));
+-   case DRM_IOCTL_VIRTGPU_CONTEXT_INIT:
+-      return render_ioctl(fd, VIRTGPU_RENDER_CONTEXT_INIT, arg,
+-                          sizeof(struct drm_virtgpu_context_init));
+-   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE:
+-      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE, arg,
+-                          sizeof(struct drm_virtgpu_resource_create));
+-   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB:
+-      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE_BLOB, arg,
+-                          sizeof(struct drm_virtgpu_resource_create_blob));
+-   case DRM_IOCTL_VIRTGPU_RESOURCE_INFO:
+-      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_INFO, arg,
+-                          sizeof(struct drm_virtgpu_resource_info));
+-   case DRM_IOCTL_VIRTGPU_EXECBUFFER:
+-      return render_ioctl(fd, VIRTGPU_RENDER_EXECBUFFER, arg,
+-                          sizeof(struct drm_virtgpu_execbuffer));
+-   case DRM_IOCTL_VIRTGPU_WAIT:
+-      return render_ioctl(fd, VIRTGPU_RENDER_WAIT, arg,
+-                          sizeof(struct drm_virtgpu_3d_wait));
+-   case DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST:
+-      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_TO_HOST, arg,
+-                          sizeof(struct drm_virtgpu_3d_transfer_to_host));
+-   case DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST:
+-      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_FROM_HOST, arg,
+-                          sizeof(struct drm_virtgpu_3d_transfer_from_host));
+-   case DRM_IOCTL_VIRTGPU_MAP: {
+-      struct drm_virtgpu_map *map = arg;
+-      struct virtgpu_render_map request = { .handle = map->handle };
+-      if (render_ioctl(fd, VIRTGPU_RENDER_MAP, &request, sizeof(request)))
+-         return -1;
+-      map->offset = request.address;
+-      return 0;
+-   }
+-   case DRM_IOCTL_GEM_CLOSE: {
+-      struct drm_gem_close *gem_close = arg;
+-      return virgl_haiku_drm_close_buffer_handle(fd, gem_close->handle);
+-   }
+-   default:
+-      errno = ENOSYS;
+-      return -1;
+-   }
+-}
+-
+-drmVersionPtr
+-virgl_haiku_drm_get_version(int fd)
+-{
+-   struct virtgpu_render_version version = {
+-      .client_version = VIRTGPU_RENDER_IOCTL_VERSION,
+-   };
+-   if (render_ioctl(fd, VIRTGPU_RENDER_GET_VERSION, &version, sizeof(version)))
+-      return NULL;
+-   if (version.version < 1)
+-      return NULL;
+-
+-   drmVersionPtr result = calloc(1, sizeof(*result));
+-   if (!result)
+-      return NULL;
+-   result->version_minor = version.version >= 2 ? 1 : 0;
+-   result->name = strdup("virtio_gpu");
+-   result->name_len = result->name ? strlen(result->name) : 0;
+-   return result;
+-}
+-
+-void
+-virgl_haiku_drm_free_version(drmVersionPtr version)
+-{
+-   if (!version)
+-      return;
+-   free(version->name);
+-   free(version);
+-}
+-
+-int
+-virgl_haiku_drm_close_buffer_handle(int fd, uint32_t handle)
+-{
+-   struct virtgpu_render_close_handle request = { .handle = handle };
+-   return render_ioctl(fd, VIRTGPU_RENDER_CLOSE_HANDLE, &request,
+-                       sizeof(request));
+-}
+-
+-void *
+-virgl_haiku_drm_mmap(void *addr, size_t length, int prot, int flags, int fd,
+-                     int64_t offset)
+-{
+-   (void)addr; (void)length; (void)prot; (void)flags; (void)fd;
+-   return (void *)(uintptr_t)offset;
+-}
+-
+-int
+-virgl_haiku_drm_munmap(void *addr, size_t length)
+-{
+-   (void)addr; (void)length;
+-   return 0;
+-}
+-
+-int
+-virgl_haiku_drm_fence_wait(int fd, int fence, int timeout_ms)
+-{
+-   uint32_t handle = fence;
+-   struct virtgpu_render_syncobj_wait wait = {
+-      .handles = (uintptr_t)&handle,
+-      .count_handles = 1,
+-      .flags = VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
+-   };
+-   if (timeout_ms < 0) {
+-      wait.timeout_nsec = INT64_MAX;
+-   } else {
+-      struct timespec now;
+-      clock_gettime(CLOCK_MONOTONIC, &now);
+-      wait.timeout_nsec = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec
+-                          + (int64_t)timeout_ms * 1000000;
+-   }
+-   return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_WAIT, &wait, sizeof(wait));
+-}
+-
+-void
+-virgl_haiku_drm_fence_close(int fd, int fence)
+-{
+-   struct virtgpu_render_syncobj_create destroy = { .handle = fence };
+-   render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_DESTROY, &destroy, sizeof(destroy));
+-}
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+index ccc2261..f713df1 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
++++ b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+@@ -5,27 +5,15 @@
+ #ifndef VIRGL_HAIKU_DRM_H
+ #define VIRGL_HAIKU_DRM_H
+ 
+-#include <stddef.h>
+-#include <stdint.h>
++#include "virtgpu_haiku.h"
+ 
+-#include "xf86drm.h"
+-
+-int virgl_haiku_drm_ioctl(int fd, unsigned long request, void *arg);
+-drmVersionPtr virgl_haiku_drm_get_version(int fd);
+-void virgl_haiku_drm_free_version(drmVersionPtr version);
+-int virgl_haiku_drm_close_buffer_handle(int fd, uint32_t handle);
+-void *virgl_haiku_drm_mmap(void *addr, size_t length, int prot, int flags,
+-                           int fd, int64_t offset);
+-int virgl_haiku_drm_munmap(void *addr, size_t length);
+-
+-int virgl_haiku_drm_fence_wait(int fd, int fence, int timeout_ms);
+-void virgl_haiku_drm_fence_close(int fd, int fence);
+-
+-#define drmIoctl virgl_haiku_drm_ioctl
+-#define drmGetVersion virgl_haiku_drm_get_version
+-#define drmFreeVersion virgl_haiku_drm_free_version
+-#define drmCloseBufferHandle virgl_haiku_drm_close_buffer_handle
+-#define os_mmap virgl_haiku_drm_mmap
+-#define os_munmap virgl_haiku_drm_munmap
++#define drmIoctl virtgpu_haiku_ioctl
++#define drmGetVersion virtgpu_haiku_get_version
++#define drmFreeVersion virtgpu_haiku_free_version
++#define drmCloseBufferHandle virtgpu_haiku_close_handle
++#undef os_mmap
++#undef os_munmap
++#define os_mmap virtgpu_haiku_mmap
++#define os_munmap virtgpu_haiku_munmap
+ 
+ #endif
+diff --git a/src/meson.build b/src/meson.build
+index c4dece9..64baf36 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -80,6 +80,9 @@ endif
+ if with_virtio_vk
+   subdir('virtio/vulkan')
+ endif
++if with_platform_haiku and (with_virgl_haiku or with_amdgpu_virtio)
++  subdir('virtio/haiku')
++endif
+ if with_vdrm
+   subdir('virtio/vdrm')
+ endif
+diff --git a/src/virtio/haiku/meson.build b/src/virtio/haiku/meson.build
+new file mode 100644
+index 0000000..32d634c
+--- /dev/null
++++ b/src/virtio/haiku/meson.build
+@@ -0,0 +1,17 @@
++# Copyright 2026, RenkuOS contributors.
++# SPDX-License-Identifier: MIT
++
++inc_virtio_haiku = include_directories('.', '../../../include/haiku-libdrm')
++
++libvirtgpu_haiku = static_library(
++  'virtgpu_haiku',
++  files('virtgpu_haiku.c', 'virtgpu_haiku.h'),
++  include_directories : [inc_include, inc_src, inc_virtio_haiku],
++  gnu_symbol_visibility : 'hidden',
++  build_by_default : false,
++)
++
++idep_virtgpu_haiku = declare_dependency(
++  include_directories : inc_virtio_haiku,
++  link_with : libvirtgpu_haiku,
++)
+diff --git a/src/virtio/haiku/virtgpu_haiku.c b/src/virtio/haiku/virtgpu_haiku.c
+new file mode 100644
+index 0000000..476a9da
+--- /dev/null
++++ b/src/virtio/haiku/virtgpu_haiku.c
+@@ -0,0 +1,349 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <time.h>
++#include <unistd.h>
++
++#include "xf86drm.h"
++#include "drm-uapi/drm.h"
++#include "drm-uapi/virtgpu_drm.h"
++#include "virtgpu_render.h"
++
++#include "util/u_sync_provider.h"
++
++#include "virtgpu_haiku.h"
++
++#define VIRTGPU_HAIKU_SYNCOBJ_WAIT_FLAGS \
++   (VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | \
++    VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT | \
++    VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE)
++
++static int
++render_ioctl(int fd, uint32_t op, void *arg, size_t size)
++{
++   return ioctl(fd, op, arg, size) < 0 ? -1 : 0;
++}
++
++static int
++syncobj_wait(int fd, struct drm_syncobj_wait *wait)
++{
++   struct virtgpu_render_syncobj_wait request = {
++      .handles = wait->handles,
++      .timeout_nsec = wait->timeout_nsec,
++      .count_handles = wait->count_handles,
++      .flags = wait->flags & VIRTGPU_HAIKU_SYNCOBJ_WAIT_FLAGS,
++   };
++   if (render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_WAIT, &request, sizeof(request)))
++      return -1;
++   wait->first_signaled = request.first_signaled;
++   return 0;
++}
++
++int
++virtgpu_haiku_ioctl(int fd, unsigned long request, void *arg)
++{
++   switch (request) {
++   case DRM_IOCTL_VIRTGPU_GETPARAM:
++      return render_ioctl(fd, VIRTGPU_RENDER_GETPARAM, arg,
++                          sizeof(struct drm_virtgpu_getparam));
++   case DRM_IOCTL_VIRTGPU_GET_CAPS:
++      return render_ioctl(fd, VIRTGPU_RENDER_GET_CAPS, arg,
++                          sizeof(struct drm_virtgpu_get_caps));
++   case DRM_IOCTL_VIRTGPU_CONTEXT_INIT: {
++      struct virtgpu_render_version version = {
++         .client_version = VIRTGPU_RENDER_IOCTL_VERSION,
++      };
++      if (render_ioctl(fd, VIRTGPU_RENDER_GET_VERSION, &version, sizeof(version)))
++         return -1;
++      return render_ioctl(fd, VIRTGPU_RENDER_CONTEXT_INIT, arg,
++                          sizeof(struct drm_virtgpu_context_init));
++   }
++   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE, arg,
++                          sizeof(struct drm_virtgpu_resource_create));
++   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE_BLOB, arg,
++                          sizeof(struct drm_virtgpu_resource_create_blob));
++   case DRM_IOCTL_VIRTGPU_RESOURCE_INFO:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_INFO, arg,
++                          sizeof(struct drm_virtgpu_resource_info));
++   case DRM_IOCTL_VIRTGPU_EXECBUFFER:
++      return render_ioctl(fd, VIRTGPU_RENDER_EXECBUFFER, arg,
++                          sizeof(struct drm_virtgpu_execbuffer));
++   case DRM_IOCTL_VIRTGPU_WAIT:
++      return render_ioctl(fd, VIRTGPU_RENDER_WAIT, arg,
++                          sizeof(struct drm_virtgpu_3d_wait));
++   case DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST:
++      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_TO_HOST, arg,
++                          sizeof(struct drm_virtgpu_3d_transfer_to_host));
++   case DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST:
++      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_FROM_HOST, arg,
++                          sizeof(struct drm_virtgpu_3d_transfer_from_host));
++   case DRM_IOCTL_VIRTGPU_MAP: {
++      struct drm_virtgpu_map *map = arg;
++      struct virtgpu_render_map request = { .handle = map->handle };
++      if (render_ioctl(fd, VIRTGPU_RENDER_MAP, &request, sizeof(request)))
++         return -1;
++      map->offset = request.address;
++      return 0;
++   }
++   case DRM_IOCTL_GEM_CLOSE: {
++      struct drm_gem_close *gem_close = arg;
++      return virtgpu_haiku_close_handle(fd, gem_close->handle);
++   }
++   case DRM_IOCTL_SYNCOBJ_CREATE:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_CREATE, arg,
++                          sizeof(struct drm_syncobj_create));
++   case DRM_IOCTL_SYNCOBJ_DESTROY:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_DESTROY, arg,
++                          sizeof(struct drm_syncobj_destroy));
++   case DRM_IOCTL_SYNCOBJ_WAIT:
++      return syncobj_wait(fd, arg);
++   case DRM_IOCTL_SYNCOBJ_RESET:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_RESET, arg,
++                          sizeof(struct drm_syncobj_array));
++   case DRM_IOCTL_SYNCOBJ_SIGNAL:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_SIGNAL, arg,
++                          sizeof(struct drm_syncobj_array));
++   case DRM_IOCTL_SYNCOBJ_TRANSFER:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_TRANSFER, arg,
++                          sizeof(struct drm_syncobj_transfer));
++   case DRM_IOCTL_SYNCOBJ_QUERY:
++      return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_QUERY, arg,
++                          sizeof(struct drm_syncobj_timeline_array));
++   default:
++      errno = ENOSYS;
++      return -1;
++   }
++}
++
++drmVersionPtr
++virtgpu_haiku_get_version(int fd)
++{
++   struct virtgpu_render_version version = {
++      .client_version = VIRTGPU_RENDER_IOCTL_VERSION,
++   };
++   if (render_ioctl(fd, VIRTGPU_RENDER_GET_VERSION, &version, sizeof(version)))
++      return NULL;
++   if (version.version < 1)
++      return NULL;
++
++   drmVersionPtr result = calloc(1, sizeof(*result));
++   if (!result)
++      return NULL;
++   result->version_minor = version.version >= 2 ? 1 : 0;
++   result->name = strdup("virtio_gpu");
++   result->name_len = result->name ? strlen(result->name) : 0;
++   return result;
++}
++
++void
++virtgpu_haiku_free_version(drmVersionPtr version)
++{
++   if (!version)
++      return;
++   free(version->name);
++   free(version->date);
++   free(version->desc);
++   free(version);
++}
++
++int
++virtgpu_haiku_close_handle(int fd, uint32_t handle)
++{
++   struct virtgpu_render_close_handle request = { .handle = handle };
++   return render_ioctl(fd, VIRTGPU_RENDER_CLOSE_HANDLE, &request,
++                       sizeof(request));
++}
++
++void *
++virtgpu_haiku_mmap(void *addr, size_t length, int prot, int flags, int fd,
++                   int64_t offset)
++{
++   (void)addr; (void)length; (void)prot; (void)flags; (void)fd;
++   return (void *)(uintptr_t)offset;
++}
++
++int
++virtgpu_haiku_munmap(void *addr, size_t length)
++{
++   (void)addr; (void)length;
++   return 0;
++}
++
++static int64_t
++absolute_timeout_ns(int timeout_ms)
++{
++   if (timeout_ms < 0)
++      return INT64_MAX;
++   struct timespec now;
++   clock_gettime(CLOCK_MONOTONIC, &now);
++   return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec +
++          (int64_t)timeout_ms * 1000000;
++}
++
++int
++virtgpu_haiku_fence_wait(int fd, int fence, int timeout_ms)
++{
++   uint32_t handle = fence;
++   struct virtgpu_render_syncobj_wait wait = {
++      .handles = (uintptr_t)&handle,
++      .count_handles = 1,
++      .flags = VIRTGPU_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
++      .timeout_nsec = absolute_timeout_ns(timeout_ms),
++   };
++   return render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_WAIT, &wait, sizeof(wait));
++}
++
++void
++virtgpu_haiku_fence_close(int fd, int fence)
++{
++   struct virtgpu_render_syncobj_create destroy = { .handle = fence };
++   render_ioctl(fd, VIRTGPU_RENDER_SYNCOBJ_DESTROY, &destroy, sizeof(destroy));
++}
++
++struct virtgpu_haiku_sync_provider {
++   struct util_sync_provider base;
++   int fd;
++};
++
++static int
++sync_fd(struct util_sync_provider *p)
++{
++   return ((struct virtgpu_haiku_sync_provider *)p)->fd;
++}
++
++static int
++sync_result(int ret)
++{
++   if (ret == 0)
++      return 0;
++   if (errno == ETIMEDOUT || errno == EWOULDBLOCK)
++      errno = ETIME;
++   return -1;
++}
++
++static int
++sync_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handle)
++{
++   struct drm_syncobj_create args = { .flags = flags };
++   int ret = virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_CREATE, &args);
++   if (ret == 0)
++      *handle = args.handle;
++   return sync_result(ret);
++}
++
++static int
++sync_destroy(struct util_sync_provider *p, uint32_t handle)
++{
++   struct drm_syncobj_destroy args = { .handle = handle };
++   return sync_result(
++      virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_DESTROY, &args));
++}
++
++static int
++sync_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_handles,
++          int64_t timeout_nsec, unsigned flags, uint32_t *first_signaled)
++{
++   struct drm_syncobj_wait args = {
++      .handles = (uintptr_t)handles,
++      .timeout_nsec = timeout_nsec,
++      .count_handles = num_handles,
++      .flags = flags,
++   };
++   int ret = virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_WAIT, &args);
++   if (ret == 0 && first_signaled)
++      *first_signaled = args.first_signaled;
++   return sync_result(ret);
++}
++
++static int
++sync_reset(struct util_sync_provider *p, const uint32_t *handles, uint32_t handle_count)
++{
++   struct drm_syncobj_array args = {
++      .handles = (uintptr_t)handles,
++      .count_handles = handle_count,
++   };
++   return sync_result(
++      virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_RESET, &args));
++}
++
++static int
++sync_signal(struct util_sync_provider *p, const uint32_t *handles, uint32_t handle_count)
++{
++   struct drm_syncobj_array args = {
++      .handles = (uintptr_t)handles,
++      .count_handles = handle_count,
++   };
++   return sync_result(
++      virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_SIGNAL, &args));
++}
++
++static int
++sync_query(struct util_sync_provider *p, uint32_t *handles, uint64_t *points,
++           uint32_t handle_count, uint32_t flags)
++{
++   struct drm_syncobj_timeline_array args = {
++      .handles = (uintptr_t)handles,
++      .points = (uintptr_t)points,
++      .count_handles = handle_count,
++      .flags = flags,
++   };
++   return sync_result(
++      virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_QUERY, &args));
++}
++
++static int
++sync_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t dst_point,
++              uint32_t src_handle, uint64_t src_point, uint32_t flags)
++{
++   struct drm_syncobj_transfer args = {
++      .src_handle = src_handle,
++      .dst_handle = dst_handle,
++      .src_point = src_point,
++      .dst_point = dst_point,
++      .flags = flags,
++   };
++   return sync_result(
++      virtgpu_haiku_ioctl(sync_fd(p), DRM_IOCTL_SYNCOBJ_TRANSFER, &args));
++}
++
++static void
++sync_finalize(struct util_sync_provider *p)
++{
++   free(p);
++}
++
++static struct util_sync_provider *
++sync_clone(struct util_sync_provider *p)
++{
++   return virtgpu_haiku_sync_provider(sync_fd(p));
++}
++
++struct util_sync_provider *
++virtgpu_haiku_sync_provider(int fd)
++{
++   struct virtgpu_haiku_sync_provider *p = calloc(1, sizeof(*p));
++   if (!p)
++      return NULL;
++
++   p->fd = fd;
++   p->base = (struct util_sync_provider) {
++      .create = sync_create,
++      .destroy = sync_destroy,
++      .wait = sync_wait,
++      .reset = sync_reset,
++      .signal = sync_signal,
++      .query = sync_query,
++      .transfer = sync_transfer,
++      .finalize = sync_finalize,
++      .clone = sync_clone,
++   };
++   return &p->base;
++}
+diff --git a/src/virtio/haiku/virtgpu_haiku.h b/src/virtio/haiku/virtgpu_haiku.h
+new file mode 100644
+index 0000000..610247d
+--- /dev/null
++++ b/src/virtio/haiku/virtgpu_haiku.h
+@@ -0,0 +1,34 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef VIRTGPU_HAIKU_H
++#define VIRTGPU_HAIKU_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "xf86drm.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct util_sync_provider;
++
++int virtgpu_haiku_ioctl(int fd, unsigned long request, void *arg);
++drmVersionPtr virtgpu_haiku_get_version(int fd);
++void virtgpu_haiku_free_version(drmVersionPtr version);
++int virtgpu_haiku_close_handle(int fd, uint32_t handle);
++void *virtgpu_haiku_mmap(void *addr, size_t length, int prot, int flags,
++                         int fd, int64_t offset);
++int virtgpu_haiku_munmap(void *addr, size_t length);
++int virtgpu_haiku_fence_wait(int fd, int fence, int timeout_ms);
++void virtgpu_haiku_fence_close(int fd, int fence);
++struct util_sync_provider *virtgpu_haiku_sync_provider(int fd);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+-- 
+2.56.1
+
+
+From f83b10e5d0dfe1ec70e1f0c2ca11c6663beb5dcc Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:10:47 -0600
+Subject: [PATCH 03/12] util: os_same_file_description() on Haiku
+
+Haiku has neither kcmp() nor F_DUPFD_QUERY. File status flags belong to
+the open file description, so toggle O_NONBLOCK on the first descriptor
+and see whether the second follows, then put the flag back. Descriptors
+whose O_NONBLOCK already differ cannot share a description.
+
+The amdgpu winsys calls this for every screen it opens; it used to warn
+that it could not tell whether two DRM descriptors were the same.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/util/os_file.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/util/os_file.c b/src/util/os_file.c
+index 7d99383..ca9ab73 100644
+--- a/src/util/os_file.c
++++ b/src/util/os_file.c
+@@ -283,6 +283,21 @@ os_same_file_description(int fd1, int fd2)
+       return -1;
+ 
+    return (fd1_kfile < fd2_kfile) | ((fd1_kfile > fd2_kfile) << 1);
++#elif DETECT_OS_HAIKU
++   int flags1 = fcntl(fd1, F_GETFL);
++   int flags2 = fcntl(fd2, F_GETFL);
++   if (flags1 < 0 || flags2 < 0)
++      return -1;
++   if ((flags1 ^ flags2) & O_NONBLOCK)
++      return 1;
++
++   if (fcntl(fd1, F_SETFL, flags1 ^ O_NONBLOCK) < 0)
++      return -1;
++   int toggled = fcntl(fd2, F_GETFL);
++   fcntl(fd1, F_SETFL, flags1);
++   if (toggled < 0)
++      return -1;
++   return ((toggled ^ flags2) & O_NONBLOCK) ? 0 : 1;
+ #elif DETECT_OS_LINUX
+    int efd = epoll_create1(EPOLL_CLOEXEC);
+    if (efd < 0)
+-- 
+2.56.1
+
+
+From c5711488e9ff858ef06e13a5f7367a746fd3372c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:10:47 -0600
+Subject: [PATCH 04/12] vdrm: build on Haiku over the RenkuOS render node
+
+The virtgpu backend goes through libvirtgpu_haiku for its ioctls and
+blob mappings, and waits for and releases EXECBUFFER fences as render
+node sync objects rather than sync files. The vpipe backend needs Unix
+sockets to a host process and is left out.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/virtio/vdrm/meson.build    | 20 +++++++++-----------
+ src/virtio/vdrm/vdrm.c         |  4 ++++
+ src/virtio/vdrm/vdrm.h         |  8 ++++++++
+ src/virtio/vdrm/vdrm_virtgpu.c | 13 +++++++++++++
+ 4 files changed, 34 insertions(+), 11 deletions(-)
+
+diff --git a/src/virtio/vdrm/meson.build b/src/virtio/vdrm/meson.build
+index 6f6a6e5..0d8a44f 100644
+--- a/src/virtio/vdrm/meson.build
++++ b/src/virtio/vdrm/meson.build
+@@ -12,14 +12,16 @@ libvdrm_c_args = [
+ if with_amdgpu_virtio
+   libvdrm_c_args += ['-DENABLE_DRM_AMDGPU']
+ endif
++files_libvdrm = files('vdrm.c', 'vdrm.h', 'vdrm_virtgpu.c')
++deps_libvdrm = [dep_libdrm, dep_valgrind, idep_mesautil]
++if with_platform_haiku
++  deps_libvdrm += idep_virtgpu_haiku
++else
++  files_libvdrm += files('vdrm_vpipe.c')
++endif
+ libvdrm = static_library(
+   'libvdrm',
+-  [
+-    'vdrm.c',
+-    'vdrm.h',
+-    'vdrm_virtgpu.c',
+-    'vdrm_vpipe.c',
+-  ],
++  files_libvdrm,
+   include_directories : [
+     inc_include,
+     inc_src,
+@@ -28,11 +30,7 @@ libvdrm = static_library(
+   ],
+   c_args : libvdrm_c_args,
+   gnu_symbol_visibility: 'hidden',
+-  dependencies: [
+-    dep_libdrm,
+-    dep_valgrind,
+-    idep_mesautil,
+-  ],
++  dependencies: deps_libvdrm,
+   link_with: [
+     _libmesa_util,
+   ],
+diff --git a/src/virtio/vdrm/vdrm.c b/src/virtio/vdrm/vdrm.c
+index d09df9b..ed5f9c1 100644
+--- a/src/virtio/vdrm/vdrm.c
++++ b/src/virtio/vdrm/vdrm.c
+@@ -19,7 +19,11 @@ vdrm_device_connect(int fd, uint32_t context_type)
+    if (fd >= 0) {
+       vdev = vdrm_virtgpu_connect(fd, context_type);
+    } else {
++#ifdef __HAIKU__
++      vdev = NULL;
++#else
+       vdev = vdrm_vpipe_connect(context_type);
++#endif
+    }
+ 
+    if (!vdev)
+diff --git a/src/virtio/vdrm/vdrm.h b/src/virtio/vdrm/vdrm.h
+index fa67689..c2f3daa 100644
+--- a/src/virtio/vdrm/vdrm.h
++++ b/src/virtio/vdrm/vdrm.h
+@@ -163,7 +163,15 @@ vdrm_bo_close(struct vdrm_device *vdev, uint32_t handle)
+  * access to a rendernode:
+  */
+ struct util_sync_provider;
++#ifdef __HAIKU__
++static inline struct util_sync_provider *
++vdrm_vpipe_get_sync(struct vdrm_device *vdrm)
++{
++   return NULL;
++}
++#else
+ struct util_sync_provider *vdrm_vpipe_get_sync(struct vdrm_device *vdrm);
++#endif
+ 
+ #ifdef __cplusplus
+ } /* end of extern "C" */
+diff --git a/src/virtio/vdrm/vdrm_virtgpu.c b/src/virtio/vdrm/vdrm_virtgpu.c
+index bccd4a5..62d865a 100644
+--- a/src/virtio/vdrm/vdrm_virtgpu.c
++++ b/src/virtio/vdrm/vdrm_virtgpu.c
+@@ -15,6 +15,13 @@
+ #include "util/log.h"
+ #include "util/perf/cpu_trace.h"
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#define drmIoctl virtgpu_haiku_ioctl
++#define mmap virtgpu_haiku_mmap
++#define munmap virtgpu_haiku_munmap
++#endif
++
+ 
+ #define SHMEM_SZ 0x4000
+ 
+@@ -102,8 +109,14 @@ virtgpu_wait_fence(struct vdrm_device *vdev, uintptr_t fence)
+ {
+    int fence_fd = fence;
+ 
++#ifdef __HAIKU__
++   int fd = to_virtgpu_device(vdev)->fd;
++   virtgpu_haiku_fence_wait(fd, fence_fd, -1);
++   virtgpu_haiku_fence_close(fd, fence_fd);
++#else
+    sync_wait(fence_fd, -1);
+    close(fence_fd);
++#endif
+ }
+ 
+ static void
+-- 
+2.56.1
+
+
+From 62de3f9f790f31721133d2c2297f313760e68af8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:10:47 -0600
+Subject: [PATCH 05/12] amd: amdgpu native context on RenkuOS
+
+The Haiku ac_drm backend gains a virtio_gpu device: when the render
+node is virtio_gpu, every ac_drm call goes to the amdvgpu_* native
+context code (capset 6) instead of the radeon_hd kernel driver.
+ac_haiku_drm_virtio.c carries the virtio halves of ac_linux_drm.c and
+the parts of libdrm's amdgpu VA manager that the native context code
+uses (amdgpu_va_manager_*, amdgpu_va_range_alloc2/free), on
+util_vma_heap, including the split that reserves half of the VA range
+for the SMEM-with-NULL-PRT workaround and the control bit it reports.
+Without that split the bit was ~0: RADV rendered nothing and the
+host's gfx ring timed out.
+
+The radeon_hd sync provider now also returns -1 with errno set, as
+the Linux one does, rather than a negated errno, which Haiku's negative
+errno values turned into a positive number that callers took for
+success.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/amd/common/haiku/ac_haiku_drm.c          | 154 +++++
+ src/amd/common/haiku/ac_haiku_drm_cs.c       | 105 +--
+ src/amd/common/haiku/ac_haiku_drm_private.h  |  56 ++
+ src/amd/common/haiku/ac_haiku_drm_virtio.c   | 673 +++++++++++++++++++
+ src/amd/common/meson.build                   |   9 +-
+ src/amd/common/virtio/amdgpu_virtio.c        |   9 +
+ src/amd/common/virtio/amdgpu_virtio_bo.c     |   6 +
+ src/amd/common/virtio/amdgpu_virtio_device.c |   9 +
+ 8 files changed, 972 insertions(+), 49 deletions(-)
+ create mode 100644 src/amd/common/haiku/ac_haiku_drm_virtio.c
+
+diff --git a/src/amd/common/haiku/ac_haiku_drm.c b/src/amd/common/haiku/ac_haiku_drm.c
+index 4efa9ea..3f30947 100644
+--- a/src/amd/common/haiku/ac_haiku_drm.c
++++ b/src/amd/common/haiku/ac_haiku_drm.c
+@@ -29,6 +29,10 @@
+ 
+ #include <xf86drm.h>
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++#include "virtgpu_haiku.h"
++#endif
++
+ #include "ac_gpu_info.h"
+ #include "util/macros.h"
+ #include "util/u_math.h"
+@@ -296,7 +300,11 @@ drmGetVersion(int fd)
+ {
+    struct radeon_gpu_info info;
+    if (hk_get_info(fd, &info))
++#ifdef HAVE_AMDGPU_VIRTIO
++      return virtgpu_haiku_get_version(fd);
++#else
+       return NULL;
++#endif
+ 
+    drmVersionPtr version = calloc(1, sizeof(*version));
+    if (!version)
+@@ -331,7 +339,11 @@ ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major_version,
+    int r;
+ 
+    if (is_virtio)
++#ifdef HAVE_AMDGPU_VIRTIO
++      return hkv_device_initialize(fd, major_version, minor_version, device_handle);
++#else
+       return -ENOSYS;
++#endif
+    if (fstat(fd, &st) < 0)
+       return HK_NEG_ERRNO(errno);
+ 
+@@ -424,18 +436,32 @@ fail_unlock:
+ struct util_sync_provider *
+ ac_drm_device_get_sync_provider(ac_drm_device *dev)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_device_get_sync_provider(dev);
++#endif
+    return &dev->sync.base;
+ }
+ 
+ uintptr_t
+ ac_drm_device_get_cookie(ac_drm_device *dev)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_device_get_cookie(dev);
++#endif
+    return (uintptr_t)dev;
+ }
+ 
+ void
+ ac_drm_device_deinitialize(ac_drm_device *dev)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio) {
++      hkv_device_deinitialize(dev);
++      return;
++   }
++#endif
+    simple_mtx_lock(&hk_dev_list_lock);
+    if (--dev->refcount > 0) {
+       simple_mtx_unlock(&hk_dev_list_lock);
+@@ -518,6 +544,10 @@ hk_bo_create(ac_drm_device *dev, uint64_t size, uint64_t alignment, uint32_t dom
+ int
+ ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *request, ac_drm_bo *bo)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_alloc(dev, request, bo);
++#endif
+    uint64_t size = align64(request->alloc_size, HK_PAGE_SIZE);
+    uint64_t alignment = request->phys_alignment;
+    uint32_t heaps = request->preferred_heap;
+@@ -555,6 +585,10 @@ ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *request, ac_
+ int
+ ac_drm_bo_free(ac_drm_device *dev, ac_drm_bo bo)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_free(dev, bo);
++#endif
+    struct amdgpu_bo *abo = bo.abo;
+    struct radeon_gpu_bo_free args = { .handle = abo->handle };
+ 
+@@ -642,6 +676,10 @@ hk_bo_map_for_fence(struct ac_drm_device *dev, struct amdgpu_bo *bo)
+ int
+ ac_drm_bo_cpu_map(ac_drm_device *dev, ac_drm_bo bo, void **cpu)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_cpu_map(dev, bo, cpu);
++#endif
+    struct amdgpu_bo *abo = bo.abo;
+ 
+    if (!abo->cpu) {
+@@ -659,6 +697,10 @@ ac_drm_bo_cpu_map(ac_drm_device *dev, ac_drm_bo bo, void **cpu)
+ int
+ ac_drm_bo_cpu_unmap(ac_drm_device *dev, ac_drm_bo bo)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_cpu_unmap(dev, bo);
++#endif
+    /* The kernel's area stays until the BO is freed. */
+    return 0;
+ }
+@@ -667,6 +709,10 @@ int
+ ac_drm_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_type type,
+                  uint32_t *shared_handle)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_export(dev, bo, type, shared_handle);
++#endif
+    switch (type) {
+    case amdgpu_bo_handle_type_kms:
+    case amdgpu_bo_handle_type_kms_noimport:
+@@ -682,6 +728,10 @@ int
+ ac_drm_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t shared_handle,
+                  struct ac_drm_bo_import_result *output)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_import(dev, type, shared_handle, output);
++#endif
+    /* TODO: needs a kernel BO sharing ioctl. */
+    return -ENOSYS;
+ }
+@@ -689,6 +739,10 @@ ac_drm_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t s
+ int
+ ac_drm_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_drm_bo *bo)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_create_bo_from_user_mem(dev, cpu, size, bo);
++#endif
+    /* TODO: userptr BOs need a kernel ioctl that locks an existing area. */
+    return -ENOSYS;
+ }
+@@ -696,6 +750,10 @@ ac_drm_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_
+ int
+ ac_drm_bo_set_metadata(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_metadata *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_set_metadata(dev, bo_handle, info);
++#endif
+    struct amdgpu_bo *bo = hk_bo_lookup(dev, bo_handle);
+    if (!bo)
+       return -EINVAL;
+@@ -709,6 +767,10 @@ ac_drm_bo_set_metadata(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_
+ int
+ ac_drm_bo_query_info(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_info *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_query_info(dev, bo_handle, info);
++#endif
+    struct amdgpu_bo *bo = hk_bo_lookup(dev, bo_handle);
+    if (!bo)
+       return -EINVAL;
+@@ -725,6 +787,10 @@ ac_drm_bo_query_info(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_in
+ int
+ ac_drm_bo_wait_for_idle(ac_drm_device *dev, ac_drm_bo bo, uint64_t timeout_ns, bool *busy)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_wait_for_idle(dev, bo, timeout_ns, busy);
++#endif
+    /* The kernel has no per-BO fences: wait for this client's last
+     * submission, which is later than any that used the BO. */
+    simple_mtx_lock(&dev->seq_lock);
+@@ -762,6 +828,10 @@ int
+ ac_drm_bo_va_op_raw(ac_drm_device *dev, uint32_t bo_handle, uint64_t offset, uint64_t size,
+                     uint64_t addr, uint64_t flags, uint32_t ops)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_bo_va_op_raw(dev, bo_handle, offset, size, addr, flags, ops);
++#endif
+    size = align64(size, HK_PAGE_SIZE);
+ 
+    switch (ops) {
+@@ -816,6 +886,10 @@ ac_drm_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range va_range_type
+                       uint64_t *va_base_allocated, amdgpu_va_handle *va_range_handle,
+                       uint64_t flags)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_va_range_alloc(dev, va_range_type, size, va_base_alignment, va_base_required, va_base_allocated, va_range_handle, flags);
++#endif
+    if (va_range_type != amdgpu_gpu_va_range_general)
+       return -EINVAL;
+ 
+@@ -870,6 +944,12 @@ ac_drm_va_range_free(amdgpu_va_handle va_range_handle)
+    if (!va_range_handle)
+       return 0;
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (va_range_handle->mgr) {
++      hkv_va_range_free(va_range_handle);
++      return 0;
++   }
++#endif
+    struct ac_drm_device *dev = va_range_handle->dev;
+    simple_mtx_lock(&dev->va_lock);
+    util_vma_heap_free(&dev->va_heap, va_range_handle->address, va_range_handle->size);
+@@ -882,6 +962,10 @@ int
+ ac_drm_va_range_query(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uint64_t *start,
+                       uint64_t *end)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_va_range_query(dev, type, start, end);
++#endif
+    if (type != amdgpu_gpu_va_range_general)
+       return -EINVAL;
+    *start = dev->info.va_start;
+@@ -892,6 +976,10 @@ ac_drm_va_range_query(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uint64_
+ int
+ ac_drm_query_sw_info(ac_drm_device *dev, enum amdgpu_sw_info info, void *value)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_sw_info(dev, info, value);
++#endif
+    switch (info) {
+    case amdgpu_sw_info_address32_hi:
+       /* uint32: high 32 bits of "32-bit" addresses, as libdrm computes it
+@@ -951,6 +1039,10 @@ hk_vram_usage(ac_drm_device *dev)
+ int
+ ac_drm_query_info(ac_drm_device *dev, unsigned info_id, unsigned size, void *value)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_info(dev, info_id, size, value);
++#endif
+    switch (info_id) {
+    case AMDGPU_INFO_DEV_INFO: {
+       struct drm_amdgpu_info_device info;
+@@ -1021,6 +1113,10 @@ int
+ ac_drm_read_mm_registers(ac_drm_device *dev, unsigned dword_offset, unsigned count,
+                          uint32_t instance, uint32_t flags, uint32_t *values)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_read_mm_registers(dev, dword_offset, count, instance, flags, values);
++#endif
+    /* From dev->desc (see hk_load_device_desc). */
+    const struct amdgpu_device *rec = &dev->desc;
+ 
+@@ -1043,6 +1139,10 @@ ac_drm_read_mm_registers(ac_drm_device *dev, unsigned dword_offset, unsigned cou
+ int
+ ac_drm_query_hw_ip_count(ac_drm_device *dev, unsigned type, uint32_t *count)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_hw_ip_count(dev, type, count);
++#endif
+    /* Only gfx ring 0 is available. */
+    *count = type == AMDGPU_HW_IP_GFX ? 1 : 0;
+    return 0;
+@@ -1052,6 +1152,10 @@ int
+ ac_drm_query_hw_ip_info(ac_drm_device *dev, unsigned type, unsigned ip_instance,
+                         struct drm_amdgpu_info_hw_ip *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_hw_ip_info(dev, type, ip_instance, info);
++#endif
+    memset(info, 0, sizeof(*info));
+    if (type == AMDGPU_HW_IP_GFX && ip_instance == 0) {
+       *info = dev->desc.hw_ip_gfx;
+@@ -1064,6 +1168,10 @@ int
+ ac_drm_query_firmware_version(ac_drm_device *dev, unsigned fw_type, unsigned ip_instance,
+                               unsigned index, uint32_t *version, uint32_t *feature)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_firmware_version(dev, fw_type, ip_instance, index, version, feature);
++#endif
+    /* TODO: the versions of the firmware the kernel actually loaded; these
+     * gate radeonsi features (me_fw_feature >= 41/52, pfp_fw_feature < 49). */
+    const struct drm_amdgpu_info_firmware *fw;
+@@ -1090,6 +1198,10 @@ int
+ ac_drm_query_uq_fw_area_info(ac_drm_device *dev, unsigned type, unsigned ip_instance,
+                              struct drm_amdgpu_info_uq_metadata *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_uq_fw_area_info(dev, type, ip_instance, info);
++#endif
+    return -EINVAL;
+ }
+ 
+@@ -1097,6 +1209,10 @@ ac_drm_query_uq_fw_area_info(ac_drm_device *dev, unsigned type, unsigned ip_inst
+ int
+ ac_drm_query_gpu_info(ac_drm_device *dev, struct amdgpu_gpu_info *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_gpu_info(dev, info);
++#endif
+    struct drm_amdgpu_info_device dev_info = {0};
+    int r, i;
+ 
+@@ -1179,6 +1295,10 @@ int
+ ac_drm_query_heap_info(ac_drm_device *dev, uint32_t heap, uint32_t flags,
+                        struct amdgpu_heap_info *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_heap_info(dev, heap, flags, info);
++#endif
+    struct drm_amdgpu_info_vram_gtt vram_gtt_info = {0};
+    int r;
+ 
+@@ -1223,24 +1343,40 @@ ac_drm_query_heap_info(ac_drm_device *dev, uint32_t heap, uint32_t flags,
+ int
+ ac_drm_query_sensor_info(ac_drm_device *dev, unsigned sensor_type, unsigned size, void *value)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_sensor_info(dev, sensor_type, size, value);
++#endif
+    return -ENOSYS; /* TODO: clocks and temperature (SMU) */
+ }
+ 
+ int
+ ac_drm_query_video_caps_info(ac_drm_device *dev, unsigned cap_type, unsigned size, void *value)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_video_caps_info(dev, cap_type, size, value);
++#endif
+    return -ENOSYS; /* no UVD/VCE */
+ }
+ 
+ int
+ ac_drm_query_gpuvm_fault_info(ac_drm_device *dev, unsigned size, void *value)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_gpuvm_fault_info(dev, size, value);
++#endif
+    return -ENOSYS; /* TODO: the IH records VM faults; nothing reports them */
+ }
+ 
+ int
+ ac_drm_vm_reserve_vmid(ac_drm_device *dev, uint32_t flags)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_vm_reserve_vmid(dev, flags);
++#endif
+    /* Every client already has a VMID of its own. */
+    return 0;
+ }
+@@ -1248,12 +1384,20 @@ ac_drm_vm_reserve_vmid(ac_drm_device *dev, uint32_t flags)
+ int
+ ac_drm_vm_unreserve_vmid(ac_drm_device *dev, uint32_t flags)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_vm_unreserve_vmid(dev, flags);
++#endif
+    return 0;
+ }
+ 
+ const char *
+ ac_drm_get_marketing_name(ac_drm_device *dev)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_get_marketing_name(dev);
++#endif
+    /* TODO: libdrm's amdgpu.ids table maps PCI id + revision to a name. */
+    return "AMD Radeon Graphics (Stoney, radeon_hd)";
+ }
+@@ -1261,6 +1405,10 @@ ac_drm_get_marketing_name(ac_drm_device *dev)
+ int
+ ac_drm_query_pci_bus_info(ac_drm_device *dev, struct radeon_info *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_query_pci_bus_info(dev, info);
++#endif
+    /* Without QUERY_INFO there is no PCI location (0:0.0 then); radeonsi only
+     * uses it to tell devices apart and for the device UUID. */
+    info->pci.domain = 0;
+@@ -1280,6 +1428,12 @@ ac_drm_query_pci_bus_info(ac_drm_device *dev, struct radeon_info *info)
+ void
+ ac_drm_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *info)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio) {
++      hkv_query_has_vm_always_valid(dev, info);
++      return;
++   }
++#endif
+    /* Every mapping stays resident: BO lists are ignored anyway. */
+    info->has_vm_always_valid = true;
+ }
+diff --git a/src/amd/common/haiku/ac_haiku_drm_cs.c b/src/amd/common/haiku/ac_haiku_drm_cs.c
+index 131c509..ca2a51b 100644
+--- a/src/amd/common/haiku/ac_haiku_drm_cs.c
++++ b/src/amd/common/haiku/ac_haiku_drm_cs.c
+@@ -99,6 +99,10 @@ hk_rel_ns_to_us(uint64_t ns)
+ int
+ ac_drm_cs_ctx_create2(ac_drm_device *dev, uint32_t priority, uint32_t *ctx_id)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_ctx_create2(dev, priority, ctx_id);
++#endif
+    /* TODO: priorities; the kernel has a single ring. */
+    simple_mtx_lock(&dev->ctx_lock);
+    *ctx_id = dev->next_ctx_id++;
+@@ -109,6 +113,10 @@ ac_drm_cs_ctx_create2(ac_drm_device *dev, uint32_t priority, uint32_t *ctx_id)
+ int
+ ac_drm_cs_ctx_free(ac_drm_device *dev, uint32_t ctx_id)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_ctx_free(dev, ctx_id);
++#endif
+    return 0;
+ }
+ 
+@@ -116,6 +124,10 @@ int
+ ac_drm_cs_ctx_stable_pstate(ac_drm_device *dev, uint32_t ctx_id, uint32_t op, uint32_t flags,
+                             uint32_t *out_flags)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_ctx_stable_pstate(dev, ctx_id, op, flags, out_flags);
++#endif
+    /* TODO: clock control (SMU). */
+    if (out_flags)
+       *out_flags = 0;
+@@ -125,6 +137,10 @@ ac_drm_cs_ctx_stable_pstate(ac_drm_device *dev, uint32_t ctx_id, uint32_t op, ui
+ int
+ ac_drm_cs_query_reset_state2(ac_drm_device *dev, uint32_t ctx_id, uint64_t *flags)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_query_reset_state2(dev, ctx_id, flags);
++#endif
+    bool busy;
+    uint32_t state = 0;
+    int r = hk_wait_seq(dev, 0, 0, false, &busy, &state);
+@@ -145,6 +161,10 @@ ac_drm_cs_query_fence_status(ac_drm_device *dev, uint32_t ctx_id, uint32_t ip_ty
+                              uint32_t ip_instance, uint32_t ring, uint64_t fence_seq_no,
+                              uint64_t timeout_ns, uint64_t flags, uint32_t *expired)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_query_fence_status(dev, ctx_id, ip_type, ip_instance, ring, fence_seq_no, timeout_ns, flags, expired);
++#endif
+    bool busy = true;
+    int r;
+ 
+@@ -164,6 +184,15 @@ ac_drm_cs_query_fence_status(ac_drm_device *dev, uint32_t ctx_id, uint32_t ip_ty
+ 
+ /* --- Syncobjs ---------------------------------------------------------------- */
+ 
++static int
++hk_sync_ret(int r)
++{
++   if (!r)
++      return 0;
++   errno = r == HK_ENOMEM ? ENOMEM : -r;
++   return -1;
++}
++
+ static struct hk_sync_provider *
+ hk_sp(struct util_sync_provider *p)
+ {
+@@ -194,7 +223,7 @@ hk_syncobj_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handle
+       struct hk_syncobj *objs = realloc(sp->objs, n * sizeof(*objs));
+       if (!objs) {
+          simple_mtx_unlock(&sp->lock);
+-         return HK_ENOMEM;
++         return hk_sync_ret(HK_ENOMEM);
+       }
+       memset(objs + sp->num_objs, 0, (n - sp->num_objs) * sizeof(*objs));
+       if (sp->num_objs == 0)
+@@ -224,7 +253,7 @@ hk_syncobj_destroy(struct util_sync_provider *p, uint32_t handle)
+       r = 0;
+    }
+    simple_mtx_unlock(&sp->lock);
+-   return r;
++   return hk_sync_ret(r);
+ }
+ 
+ static int
+@@ -232,32 +261,7 @@ hk_syncobj_not_supported(void)
+ {
+    /* TODO: sharing syncobjs and sync files between teams needs a kernel
+     * object (or a sequence carried in a message). */
+-   return -ENOSYS;
+-}
+-
+-static int
+-hk_syncobj_handle_to_fd(struct util_sync_provider *p, uint32_t handle, int *out_obj_fd)
+-{
+-   return hk_syncobj_not_supported();
+-}
+-
+-static int
+-hk_syncobj_fd_to_handle(struct util_sync_provider *p, int obj_fd, uint32_t *handle)
+-{
+-   return hk_syncobj_not_supported();
+-}
+-
+-static int
+-hk_syncobj_import_sync_file(struct util_sync_provider *p, uint32_t handle, int sync_file_fd)
+-{
+-   return hk_syncobj_not_supported();
+-}
+-
+-static int
+-hk_syncobj_export_sync_file(struct util_sync_provider *p, uint32_t handle,
+-                            int *out_sync_file_fd)
+-{
+-   return hk_syncobj_not_supported();
++   return hk_sync_ret(-ENOSYS);
+ }
+ 
+ static int
+@@ -270,7 +274,7 @@ hk_syncobj_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_ha
+    const int64_t deadline = hk_abs_ns_to_us(timeout_nsec);
+ 
+    if (!num_handles)
+-      return -EINVAL;
++      return hk_sync_ret(-EINVAL);
+ 
+    for (;;) {
+       /* With every syncobj on the one in-order ring: waiting for all is
+@@ -285,12 +289,12 @@ hk_syncobj_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_ha
+          struct hk_syncobj *obj = hk_syncobj_get(sp, handles[i]);
+          if (!obj) {
+             simple_mtx_unlock(&sp->lock);
+-            return -EINVAL;
++            return hk_sync_ret(-EINVAL);
+          }
+          if (!obj->has_fence) {
+             if (!for_submit) {
+                simple_mtx_unlock(&sp->lock);
+-               return -EINVAL;
++               return hk_sync_ret(-EINVAL);
+             }
+             unsubmitted = true;
+             continue;
+@@ -307,7 +311,7 @@ hk_syncobj_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_ha
+        * instead of polling. */
+       if (unsubmitted && (wait_all || seq == UINT64_MAX)) {
+          if (system_time() >= deadline)
+-            return -ETIME;
++            return hk_sync_ret(-ETIME);
+          usleep(100);
+          continue;
+       }
+@@ -316,10 +320,10 @@ hk_syncobj_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_ha
+       if (seq) {
+          int r = hk_wait_seq(sp->dev, seq, deadline, true, &busy, NULL);
+          if (r)
+-            return r;
++            return hk_sync_ret(r);
+       }
+       if (busy)
+-         return -ETIME;
++         return hk_sync_ret(-ETIME);
+       if (first_signaled)
+          *first_signaled = index;
+       return 0;
+@@ -343,7 +347,7 @@ hk_syncobj_reset(struct util_sync_provider *p, const uint32_t *handles, uint32_t
+       obj->seq = 0;
+    }
+    simple_mtx_unlock(&sp->lock);
+-   return r;
++   return hk_sync_ret(r);
+ }
+ 
+ static int
+@@ -363,7 +367,7 @@ hk_syncobj_signal(struct util_sync_provider *p, const uint32_t *handles, uint32_
+       obj->seq = 0;
+    }
+    simple_mtx_unlock(&sp->lock);
+-   return r;
++   return hk_sync_ret(r);
+ }
+ 
+ static int
+@@ -384,7 +388,7 @@ hk_syncobj_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t
+    int r = -EINVAL;
+ 
+    if (dst_point || src_point)
+-      return -EINVAL; /* no timelines */
++      return hk_sync_ret(-EINVAL); /* no timelines */
+ 
+    simple_mtx_lock(&sp->lock);
+    struct hk_syncobj *dst = hk_syncobj_get(sp, dst_handle);
+@@ -395,7 +399,7 @@ hk_syncobj_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t
+       r = 0;
+    }
+    simple_mtx_unlock(&sp->lock);
+-   return r;
++   return hk_sync_ret(r);
+ }
+ 
+ static void
+@@ -415,10 +419,6 @@ hk_sync_provider_init(struct ac_drm_device *dev)
+ 
+    sp->base.create = hk_syncobj_create;
+    sp->base.destroy = hk_syncobj_destroy;
+-   sp->base.handle_to_fd = hk_syncobj_handle_to_fd;
+-   sp->base.fd_to_handle = hk_syncobj_fd_to_handle;
+-   sp->base.import_sync_file = hk_syncobj_import_sync_file;
+-   sp->base.export_sync_file = hk_syncobj_export_sync_file;
+    sp->base.wait = hk_syncobj_wait;
+    sp->base.reset = hk_syncobj_reset;
+    sp->base.signal = hk_syncobj_signal;
+@@ -441,20 +441,23 @@ hk_sync_provider_finish(struct ac_drm_device *dev)
+ int
+ ac_drm_cs_create_syncobj2(ac_drm_device *dev, uint32_t flags, uint32_t *handle)
+ {
+-   return dev->sync.base.create(&dev->sync.base, flags, handle);
++   struct util_sync_provider *p = ac_drm_device_get_sync_provider(dev);
++   return p->create(p, flags, handle);
+ }
+ 
+ int
+ ac_drm_cs_destroy_syncobj(ac_drm_device *dev, uint32_t handle)
+ {
+-   return dev->sync.base.destroy(&dev->sync.base, handle);
++   struct util_sync_provider *p = ac_drm_device_get_sync_provider(dev);
++   return p->destroy(p, handle);
+ }
+ 
+ int
+ ac_drm_cs_syncobj_wait(ac_drm_device *dev, uint32_t *handles, unsigned num_handles,
+                        int64_t timeout_nsec, unsigned flags, uint32_t *first_signaled)
+ {
+-   return dev->sync.base.wait(&dev->sync.base, handles, num_handles, timeout_nsec, flags,
++   struct util_sync_provider *p = ac_drm_device_get_sync_provider(dev);
++   return p->wait(p, handles, num_handles, timeout_nsec, flags,
+                               first_signaled);
+ }
+ 
+@@ -462,7 +465,8 @@ int
+ ac_drm_cs_syncobj_query2(ac_drm_device *dev, uint32_t *handles, uint64_t *points,
+                          unsigned num_handles, uint32_t flags)
+ {
+-   return dev->sync.base.query(&dev->sync.base, handles, points, num_handles, flags);
++   struct util_sync_provider *p = ac_drm_device_get_sync_provider(dev);
++   return p->query(p, handles, points, num_handles, flags);
+ }
+ 
+ int
+@@ -494,7 +498,8 @@ int
+ ac_drm_cs_syncobj_transfer(ac_drm_device *dev, uint32_t dst_handle, uint64_t dst_point,
+                            uint32_t src_handle, uint64_t src_point, uint32_t flags)
+ {
+-   return dev->sync.base.transfer(&dev->sync.base, dst_handle, dst_point, src_handle, src_point,
++   struct util_sync_provider *p = ac_drm_device_get_sync_provider(dev);
++   return p->transfer(p, dst_handle, dst_point, src_handle, src_point,
+                                   flags);
+ }
+ 
+@@ -503,7 +508,7 @@ ac_drm_cs_syncobj_timeline_wait(ac_drm_device *dev, uint32_t *handles, uint64_t
+                                 unsigned num_handles, int64_t timeout_nsec, unsigned flags,
+                                 uint32_t *first_signaled)
+ {
+-   return -ENOSYS; /* not advertised (timeline_wait == NULL) */
++   return hk_sync_ret(-ENOSYS); /* not advertised (timeline_wait == NULL) */
+ }
+ 
+ /* --- Command submission ------------------------------------------------------ */
+@@ -559,6 +564,10 @@ int
+ ac_drm_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list_handle,
+                       int num_chunks, struct drm_amdgpu_cs_chunk *chunks, uint64_t *seq_no)
+ {
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (dev->is_virtio)
++      return hkv_cs_submit_raw2(dev, ctx_id, bo_list_handle, num_chunks, chunks, seq_no);
++#endif
+    struct radeon_gpu_cs_ib ibs[RADEON_GPU_CS_MAX_IBS];
+    struct radeon_gpu_cs_submit submit = {0};
+    const struct drm_amdgpu_cs_chunk_sem *signal = NULL;
+diff --git a/src/amd/common/haiku/ac_haiku_drm_private.h b/src/amd/common/haiku/ac_haiku_drm_private.h
+index e0129d0..5326c5a 100644
+--- a/src/amd/common/haiku/ac_haiku_drm_private.h
++++ b/src/amd/common/haiku/ac_haiku_drm_private.h
+@@ -68,7 +68,17 @@ struct hk_sync_provider {
+    uint32_t num_objs;
+ };
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++#include "../virtio/amdgpu_virtio.h"
++#endif
++
+ struct ac_drm_device {
++   bool is_virtio;
++#ifdef HAVE_AMDGPU_VIRTIO
++   amdvgpu_device_handle vdev;
++   struct util_sync_provider *vsync;
++#endif
++
+    /* Shared by every ac_drm_device_initialize() on the same node in this
+     * team, as libdrm shares amdgpu_device: the render node gives one GPU
+     * address space per open file, and the VA heap must be shared with it. */
+@@ -124,10 +134,56 @@ struct amdgpu_bo {
+ 
+ struct amdgpu_va {
+    struct ac_drm_device *dev;
++   struct amdgpu_va_manager *mgr;
++   struct util_vma_heap *heap;
+    uint64_t address;
+    uint64_t size;
+ };
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++int hkv_query_info(ac_drm_device *dev, unsigned info_id, unsigned size, void *value);
++int hkv_read_mm_registers(ac_drm_device *dev, unsigned dword_offset, unsigned count, uint32_t instance, uint32_t flags, uint32_t *values);
++int hkv_device_initialize(int fd, uint32_t *major_version, uint32_t *minor_version, ac_drm_device **device_handle);
++void hkv_device_deinitialize(ac_drm_device *dev);
++struct util_sync_provider *hkv_device_get_sync_provider(ac_drm_device *dev);
++uintptr_t hkv_device_get_cookie(ac_drm_device *dev);
++int hkv_bo_set_metadata(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_metadata *info);
++int hkv_bo_query_info(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_info *info);
++int hkv_bo_wait_for_idle(ac_drm_device *dev, ac_drm_bo bo, uint64_t timeout_ns, bool *busy);
++int hkv_bo_va_op_raw(ac_drm_device *dev, uint32_t bo_handle, uint64_t offset, uint64_t size, uint64_t addr, uint64_t flags, uint32_t ops);
++int hkv_cs_ctx_create2(ac_drm_device *dev, uint32_t priority, uint32_t *ctx_id);
++int hkv_cs_ctx_free(ac_drm_device *dev, uint32_t ctx_id);
++int hkv_cs_ctx_stable_pstate(ac_drm_device *dev, uint32_t ctx_id, uint32_t op, uint32_t flags, uint32_t *out_flags);
++int hkv_cs_query_reset_state2(ac_drm_device *dev, uint32_t ctx_id, uint64_t *flags);
++int hkv_cs_query_fence_status(ac_drm_device *dev, uint32_t ctx_id, uint32_t ip_type, uint32_t ip_instance, uint32_t ring, uint64_t fence_seq_no, uint64_t timeout_ns, uint64_t flags, uint32_t *expired);
++int hkv_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list_handle, int num_chunks, struct drm_amdgpu_cs_chunk *chunks, uint64_t *seq_no);
++int hkv_query_hw_ip_count(ac_drm_device *dev, unsigned type, uint32_t *count);
++int hkv_query_hw_ip_info(ac_drm_device *dev, unsigned type, unsigned ip_instance, struct drm_amdgpu_info_hw_ip *info);
++int hkv_query_firmware_version(ac_drm_device *dev, unsigned fw_type, unsigned ip_instance, unsigned index, uint32_t *version, uint32_t *feature);
++int hkv_query_uq_fw_area_info(ac_drm_device *dev, unsigned type, unsigned ip_instance, struct drm_amdgpu_info_uq_metadata *info);
++int hkv_query_gpu_info(ac_drm_device *dev, struct amdgpu_gpu_info *info);
++int hkv_query_heap_info(ac_drm_device *dev, uint32_t heap, uint32_t flags, struct amdgpu_heap_info *info);
++int hkv_query_sensor_info(ac_drm_device *dev, unsigned sensor_type, unsigned size, void *value);
++int hkv_query_video_caps_info(ac_drm_device *dev, unsigned cap_type, unsigned size, void *value);
++int hkv_query_gpuvm_fault_info(ac_drm_device *dev, unsigned size, void *value);
++int hkv_vm_reserve_vmid(ac_drm_device *dev, uint32_t flags);
++int hkv_vm_unreserve_vmid(ac_drm_device *dev, uint32_t flags);
++const char *hkv_get_marketing_name(ac_drm_device *dev);
++int hkv_query_sw_info(ac_drm_device *dev, enum amdgpu_sw_info info, void *value);
++int hkv_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *request, ac_drm_bo *bo);
++int hkv_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_type type, uint32_t *shared_handle);
++int hkv_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t shared_handle, struct ac_drm_bo_import_result *output);
++int hkv_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_drm_bo *bo);
++int hkv_bo_free(ac_drm_device *dev, ac_drm_bo bo);
++int hkv_bo_cpu_map(ac_drm_device *dev, ac_drm_bo bo, void **cpu);
++int hkv_bo_cpu_unmap(ac_drm_device *dev, ac_drm_bo bo);
++int hkv_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range va_range_type, uint64_t size, uint64_t va_base_alignment, uint64_t va_base_required, uint64_t *va_base_allocated, amdgpu_va_handle *va_range_handle, uint64_t flags);
++int hkv_va_range_query(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uint64_t *start, uint64_t *end);
++int hkv_query_pci_bus_info(ac_drm_device *dev, struct radeon_info *info);
++void hkv_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *info);
++void hkv_va_range_free(amdgpu_va_handle va);
++#endif
++
+ /* ac_haiku_drm.c */
+ struct amdgpu_bo *hk_bo_lookup(struct ac_drm_device *dev, uint32_t handle);
+ int hk_bo_map_for_fence(struct ac_drm_device *dev, struct amdgpu_bo *bo);
+diff --git a/src/amd/common/haiku/ac_haiku_drm_virtio.c b/src/amd/common/haiku/ac_haiku_drm_virtio.c
+new file mode 100644
+index 0000000..9528531
+--- /dev/null
++++ b/src/amd/common/haiku/ac_haiku_drm_virtio.c
+@@ -0,0 +1,673 @@
++/*
++ * Copyright 2024 Advanced Micro Devices, Inc.
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "ac_haiku_drm_private.h"
++
++#include <assert.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#include "ac_gpu_info.h"
++#include "util/bitscan.h"
++#include "util/u_math.h"
++#include "../virtio/amdgpu_virtio.h"
++
++static uint64_t
++hkv_calculate_timeout(uint64_t timeout)
++{
++   if (timeout != AMDGPU_TIMEOUT_INFINITE) {
++      struct timespec current;
++      if (clock_gettime(CLOCK_MONOTONIC, &current))
++         return AMDGPU_TIMEOUT_INFINITE;
++
++      uint64_t current_ns = ((uint64_t)current.tv_sec) * 1000000000ull + current.tv_nsec;
++      timeout += current_ns;
++      if (timeout < current_ns)
++         timeout = AMDGPU_TIMEOUT_INFINITE;
++   }
++   return timeout;
++}
++
++int
++hkv_query_info(ac_drm_device *dev, unsigned info_id, unsigned size, void *value)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)value,
++      .return_size = size,
++      .query = info_id,
++   };
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_read_mm_registers(ac_drm_device *dev, unsigned dword_offset, unsigned count,
++                      uint32_t instance, uint32_t flags, uint32_t *values)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)values,
++      .return_size = count * sizeof(uint32_t),
++      .query = AMDGPU_INFO_READ_MMR_REG,
++   };
++   request.read_mmr_reg.dword_offset = dword_offset;
++   request.read_mmr_reg.count = count;
++   request.read_mmr_reg.instance = instance;
++   request.read_mmr_reg.flags = flags;
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_device_initialize(int fd, uint32_t *major_version, uint32_t *minor_version,
++                      ac_drm_device **device_handle)
++{
++   ac_drm_device *dev = calloc(1, sizeof(*dev));
++   if (!dev)
++      return HK_ENOMEM;
++
++   int r = amdvgpu_device_initialize(fd, major_version, minor_version, &dev->vdev,
++                                     &dev->vsync);
++   if (r) {
++      free(dev);
++      return r;
++   }
++
++   dev->is_virtio = true;
++   dev->fd = amdvgpu_device_get_fd(dev->vdev);
++   *device_handle = dev;
++   return 0;
++}
++
++void
++hkv_device_deinitialize(ac_drm_device *dev)
++{
++   if (dev->vsync)
++      dev->vsync->finalize(dev->vsync);
++   amdvgpu_device_deinitialize(dev->vdev);
++   free(dev);
++}
++
++struct util_sync_provider *
++hkv_device_get_sync_provider(ac_drm_device *dev)
++{
++   return dev->vsync;
++}
++
++uintptr_t
++hkv_device_get_cookie(ac_drm_device *dev)
++{
++   return (uintptr_t)dev->vdev;
++}
++
++int
++hkv_bo_set_metadata(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_metadata *info)
++{
++   return amdvgpu_bo_set_metadata(dev->vdev, bo_handle, info);
++}
++
++int
++hkv_bo_query_info(ac_drm_device *dev, uint32_t bo_handle, struct amdgpu_bo_info *info)
++{
++   return amdvgpu_bo_query_info(dev->vdev, bo_handle, info);
++}
++
++int
++hkv_bo_wait_for_idle(ac_drm_device *dev, ac_drm_bo bo, uint64_t timeout_ns, bool *busy)
++{
++   int r = amdvgpu_bo_wait_for_idle(dev->vdev, bo.vbo, hkv_calculate_timeout(timeout_ns));
++   if (r == 0)
++      *busy = false;
++   return r;
++}
++
++int
++hkv_bo_va_op_raw(ac_drm_device *dev, uint32_t bo_handle, uint64_t offset, uint64_t size,
++                 uint64_t addr, uint64_t flags, uint32_t ops)
++{
++   if (ops != AMDGPU_VA_OP_MAP && ops != AMDGPU_VA_OP_UNMAP && ops != AMDGPU_VA_OP_REPLACE &&
++       ops != AMDGPU_VA_OP_CLEAR)
++      return -EINVAL;
++   return amdvgpu_bo_va_op_raw(dev->vdev, bo_handle, offset, size, addr, flags, ops);
++}
++
++int
++hkv_cs_ctx_create2(ac_drm_device *dev, uint32_t priority, uint32_t *ctx_id)
++{
++   return amdvgpu_cs_ctx_create2(dev->vdev, priority, ctx_id);
++}
++
++int
++hkv_cs_ctx_free(ac_drm_device *dev, uint32_t ctx_id)
++{
++   return amdvgpu_cs_ctx_free(dev->vdev, ctx_id);
++}
++
++int
++hkv_cs_ctx_stable_pstate(ac_drm_device *dev, uint32_t ctx_id, uint32_t op, uint32_t flags,
++                         uint32_t *out_flags)
++{
++   return amdvgpu_cs_ctx_stable_pstate(dev->vdev, ctx_id, op, flags, out_flags);
++}
++
++int
++hkv_cs_query_reset_state2(ac_drm_device *dev, uint32_t ctx_id, uint64_t *flags)
++{
++   return amdvgpu_cs_query_reset_state2(dev->vdev, ctx_id, flags);
++}
++
++int
++hkv_cs_query_fence_status(ac_drm_device *dev, uint32_t ctx_id, uint32_t ip_type,
++                          uint32_t ip_instance, uint32_t ring, uint64_t fence_seq_no,
++                          uint64_t timeout_ns, uint64_t flags, uint32_t *expired)
++{
++   if (!fence_seq_no) {
++      *expired = true;
++      return 0;
++   }
++   *expired = false;
++   return amdvgpu_cs_query_fence_status(dev->vdev, ctx_id, ip_type, ip_instance, ring,
++                                        fence_seq_no, timeout_ns, flags, expired);
++}
++
++int
++hkv_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list_handle,
++                   int num_chunks, struct drm_amdgpu_cs_chunk *chunks, uint64_t *seq_no)
++{
++   return amdvgpu_cs_submit_raw2(dev->vdev, ctx_id, bo_list_handle, num_chunks, chunks, seq_no);
++}
++
++int
++hkv_query_hw_ip_count(ac_drm_device *dev, unsigned type, uint32_t *count)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)count,
++      .return_size = sizeof(*count),
++      .query = AMDGPU_INFO_HW_IP_COUNT,
++   };
++   request.query_hw_ip.type = type;
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_query_hw_ip_info(ac_drm_device *dev, unsigned type, unsigned ip_instance,
++                     struct drm_amdgpu_info_hw_ip *info)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)info,
++      .return_size = sizeof(*info),
++      .query = AMDGPU_INFO_HW_IP_INFO,
++   };
++   request.query_hw_ip.type = type;
++   request.query_hw_ip.ip_instance = ip_instance;
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_query_firmware_version(ac_drm_device *dev, unsigned fw_type, unsigned ip_instance,
++                           unsigned index, uint32_t *version, uint32_t *feature)
++{
++   struct drm_amdgpu_info_firmware firmware = {0};
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)&firmware,
++      .return_size = sizeof(firmware),
++      .query = AMDGPU_INFO_FW_VERSION,
++   };
++   request.query_fw.fw_type = fw_type;
++   request.query_fw.ip_instance = ip_instance;
++   request.query_fw.index = index;
++
++   int r = amdvgpu_query_info(dev->vdev, &request);
++   if (r)
++      return r;
++   *version = firmware.ver;
++   *feature = firmware.feature;
++   return 0;
++}
++
++int
++hkv_query_uq_fw_area_info(ac_drm_device *dev, unsigned type, unsigned ip_instance,
++                          struct drm_amdgpu_info_uq_metadata *info)
++{
++   return -EINVAL;
++}
++
++int
++hkv_query_gpu_info(ac_drm_device *dev, struct amdgpu_gpu_info *info)
++{
++   struct drm_amdgpu_info_device dev_info = {0};
++   int r, i;
++
++   r = hkv_query_info(dev, AMDGPU_INFO_DEV_INFO, sizeof(dev_info), &dev_info);
++   if (r)
++      return r;
++
++   memset(info, 0, sizeof(*info));
++   info->asic_id = dev_info.device_id;
++   info->chip_rev = dev_info.chip_rev;
++   info->chip_external_rev = dev_info.external_rev;
++   info->family_id = dev_info.family;
++   info->max_engine_clk = dev_info.max_engine_clock;
++   info->max_memory_clk = dev_info.max_memory_clock;
++   info->gpu_counter_freq = dev_info.gpu_counter_freq;
++   info->enabled_rb_pipes_mask = dev_info.enabled_rb_pipes_mask;
++   info->rb_pipes = dev_info.num_rb_pipes;
++   info->ids_flags = dev_info.ids_flags;
++   info->num_hw_gfx_contexts = dev_info.num_hw_gfx_contexts;
++   info->num_shader_engines = dev_info.num_shader_engines;
++   info->num_shader_arrays_per_engine = dev_info.num_shader_arrays_per_engine;
++   info->vram_type = dev_info.vram_type;
++   info->vram_bit_width = dev_info.vram_bit_width;
++   info->ce_ram_size = dev_info.ce_ram_size;
++   info->vce_harvest_config = dev_info.vce_harvest_config;
++   info->pci_rev_id = dev_info.pci_rev;
++
++   if (info->family_id < AMDGPU_FAMILY_AI) {
++      for (i = 0; i < (int)info->num_shader_engines; i++) {
++         unsigned instance = (i << AMDGPU_INFO_MMR_SE_INDEX_SHIFT) |
++                             (AMDGPU_INFO_MMR_SH_INDEX_MASK << AMDGPU_INFO_MMR_SH_INDEX_SHIFT);
++
++         r = hkv_read_mm_registers(dev, 0x263d, 1, instance, 0, &info->backend_disable[i]);
++         if (r)
++            return r;
++         info->backend_disable[i] = (info->backend_disable[i] >> 16) & 0xff;
++
++         r =
++            hkv_read_mm_registers(dev, 0xa0d4, 1, instance, 0, &info->pa_sc_raster_cfg[i]);
++         if (r)
++            return r;
++
++         if (info->family_id >= AMDGPU_FAMILY_CI) {
++            r = hkv_read_mm_registers(dev, 0xa0d5, 1, instance, 0,
++                                         &info->pa_sc_raster_cfg1[i]);
++            if (r)
++               return r;
++         }
++      }
++   }
++
++   r = hkv_read_mm_registers(dev, 0x263e, 1, 0xffffffff, 0, &info->gb_addr_cfg);
++   if (r)
++      return r;
++
++   if (info->family_id < AMDGPU_FAMILY_AI) {
++      r = hkv_read_mm_registers(dev, 0x2644, 32, 0xffffffff, 0, info->gb_tile_mode);
++      if (r)
++         return r;
++
++      if (info->family_id >= AMDGPU_FAMILY_CI) {
++         r = hkv_read_mm_registers(dev, 0x2664, 16, 0xffffffff, 0,
++                                      info->gb_macro_tile_mode);
++         if (r)
++            return r;
++      }
++
++      r = hkv_read_mm_registers(dev, 0x9d8, 1, 0xffffffff, 0, &info->mc_arb_ramcfg);
++      if (r)
++         return r;
++   }
++
++   info->cu_active_number = dev_info.cu_active_number;
++   info->cu_ao_mask = dev_info.cu_ao_mask;
++   memcpy(&info->cu_bitmap[0][0], &dev_info.cu_bitmap[0][0], sizeof(info->cu_bitmap));
++   return 0;
++}
++
++int
++hkv_query_heap_info(ac_drm_device *dev, uint32_t heap, uint32_t flags,
++                           struct amdgpu_heap_info *info)
++{
++   struct drm_amdgpu_info_vram_gtt vram_gtt_info = {};
++   int r;
++
++   r = hkv_query_info(dev, AMDGPU_INFO_VRAM_GTT, sizeof(vram_gtt_info), &vram_gtt_info);
++   if (r)
++      return r;
++
++   /* Get heap information */
++   switch (heap) {
++   case AMDGPU_GEM_DOMAIN_VRAM:
++      /* query visible only vram heap */
++      if (flags & AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED)
++         info->heap_size = vram_gtt_info.vram_cpu_accessible_size;
++      else /* query total vram heap */
++         info->heap_size = vram_gtt_info.vram_size;
++
++      info->max_allocation = vram_gtt_info.vram_cpu_accessible_size;
++
++      if (flags & AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED)
++         r = hkv_query_info(dev, AMDGPU_INFO_VIS_VRAM_USAGE, sizeof(info->heap_usage),
++                               &info->heap_usage);
++      else
++         r = hkv_query_info(dev, AMDGPU_INFO_VRAM_USAGE, sizeof(info->heap_usage),
++                               &info->heap_usage);
++      if (r)
++         return r;
++      break;
++   case AMDGPU_GEM_DOMAIN_GTT:
++      info->heap_size = vram_gtt_info.gtt_size;
++      info->max_allocation = vram_gtt_info.vram_cpu_accessible_size;
++
++      r = hkv_query_info(dev, AMDGPU_INFO_GTT_USAGE, sizeof(info->heap_usage),
++                            &info->heap_usage);
++      if (r)
++         return r;
++      break;
++   default:
++      return -EINVAL;
++   }
++
++   return 0;
++}
++
++int
++hkv_query_sensor_info(ac_drm_device *dev, unsigned sensor_type, unsigned size, void *value)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)value,
++      .return_size = size,
++      .query = AMDGPU_INFO_SENSOR,
++   };
++   request.sensor_info.type = sensor_type;
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_query_video_caps_info(ac_drm_device *dev, unsigned cap_type, unsigned size, void *value)
++{
++   struct drm_amdgpu_info request = {
++      .return_pointer = (uintptr_t)value,
++      .return_size = size,
++      .query = AMDGPU_INFO_VIDEO_CAPS,
++   };
++   request.sensor_info.type = cap_type;
++   return amdvgpu_query_info(dev->vdev, &request);
++}
++
++int
++hkv_query_gpuvm_fault_info(ac_drm_device *dev, unsigned size, void *value)
++{
++   return hkv_query_info(dev, AMDGPU_INFO_GPUVM_FAULT, size, value);
++}
++
++int
++hkv_vm_reserve_vmid(ac_drm_device *dev, uint32_t flags)
++{
++   assert(flags == 0);
++   return amdvgpu_vm_reserve_vmid(dev->vdev, 1);
++}
++
++int
++hkv_vm_unreserve_vmid(ac_drm_device *dev, uint32_t flags)
++{
++   assert(flags == 0);
++   return amdvgpu_vm_reserve_vmid(dev->vdev, 0);
++}
++
++const char *
++hkv_get_marketing_name(ac_drm_device *dev)
++{
++   return amdvgpu_get_marketing_name(dev->vdev);
++}
++
++int
++hkv_query_sw_info(ac_drm_device *dev, enum amdgpu_sw_info info, void *value)
++{
++   return amdvgpu_query_sw_info(dev->vdev, info, value);
++}
++
++int
++hkv_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *request, ac_drm_bo *bo)
++{
++   return amdvgpu_bo_alloc(dev->vdev, request, &bo->vbo);
++}
++
++int
++hkv_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_type type,
++              uint32_t *shared_handle)
++{
++   return amdvgpu_bo_export(dev->vdev, bo.vbo, type, shared_handle);
++}
++
++int
++hkv_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t shared_handle,
++              struct ac_drm_bo_import_result *output)
++{
++   struct amdvgpu_bo_import_result result;
++   int r = amdvgpu_bo_import(dev->vdev, type, shared_handle, &result);
++   if (r == 0) {
++      output->bo.vbo = result.buf_handle;
++      output->alloc_size = result.alloc_size;
++   }
++   return r;
++}
++
++int
++hkv_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_drm_bo *bo)
++{
++   return -EINVAL;
++}
++
++int
++hkv_bo_free(ac_drm_device *dev, ac_drm_bo bo)
++{
++   return amdvgpu_bo_free(dev->vdev, bo.vbo);
++}
++
++int
++hkv_bo_cpu_map(ac_drm_device *dev, ac_drm_bo bo, void **cpu)
++{
++   return amdvgpu_bo_cpu_map(dev->vdev, bo.vbo, cpu);
++}
++
++int
++hkv_bo_cpu_unmap(ac_drm_device *dev, ac_drm_bo bo)
++{
++   return amdvgpu_bo_cpu_unmap(dev->vdev, bo.vbo);
++}
++
++int
++hkv_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range va_range_type, uint64_t size,
++                   uint64_t va_base_alignment, uint64_t va_base_required,
++                   uint64_t *va_base_allocated, amdgpu_va_handle *va_range_handle,
++                   uint64_t flags)
++{
++   return amdvgpu_va_range_alloc(dev->vdev, va_range_type, size, va_base_alignment,
++                                 va_base_required, va_base_allocated, va_range_handle, flags);
++}
++
++int
++hkv_va_range_query(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uint64_t *start,
++                   uint64_t *end)
++{
++   struct drm_amdgpu_info_device dev_info = {0};
++
++   if (type != amdgpu_gpu_va_range_general)
++      return -EINVAL;
++
++   int r = hkv_query_info(dev, AMDGPU_INFO_DEV_INFO, sizeof(dev_info), &dev_info);
++   if (r)
++      return r;
++   *start = dev_info.virtual_address_offset;
++   *end = dev_info.virtual_address_max;
++   return 0;
++}
++
++int
++hkv_query_pci_bus_info(ac_drm_device *dev, struct radeon_info *info)
++{
++   info->pci.domain = 0;
++   info->pci.bus = 0;
++   info->pci.dev = 0;
++   info->pci.func = 0;
++   info->pci.valid = true;
++   return 0;
++}
++
++void
++hkv_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *info)
++{
++   info->has_vm_always_valid = amdvgpu_has_vm_always_valid(dev->vdev);
++}
++
++struct amdgpu_va_manager {
++   simple_mtx_t lock;
++   struct util_vma_heap heaps[4];
++   uint64_t alignment;
++   uint32_t prt_wa_control_bit;
++   uint64_t high_32_max;
++};
++
++enum {
++   HKV_HEAP_32,
++   HKV_HEAP_LOW,
++   HKV_HEAP_HIGH_32,
++   HKV_HEAP_HIGH,
++};
++
++amdgpu_va_manager_handle
++amdgpu_va_manager_alloc(void)
++{
++   return calloc(1, sizeof(struct amdgpu_va_manager));
++}
++
++static void
++hkv_heap_init(struct util_vma_heap *heap, uint64_t start, uint64_t end)
++{
++   util_vma_heap_init(heap, start, end > start ? end - start : 0);
++}
++
++void
++amdgpu_va_manager_init2(struct amdgpu_va_manager *va_mgr, uint64_t low_va_offset,
++                        uint64_t low_va_max, uint64_t high_va_offset, uint64_t high_va_max,
++                        uint32_t virtual_address_alignment, uint32_t flags)
++{
++   uint64_t start, max;
++
++   simple_mtx_init(&va_mgr->lock, mtx_plain);
++   va_mgr->alignment = MAX2(virtual_address_alignment, 4096);
++   va_mgr->prt_wa_control_bit = ~0u;
++
++   start = MAX2(low_va_offset, va_mgr->alignment);
++   max = MIN2(low_va_max, 0x100000000ull);
++   hkv_heap_init(&va_mgr->heaps[HKV_HEAP_32], start, max);
++
++   start = max;
++   if ((flags & AMDGPU_VA_MGR_RESERVE_HALF_VA_FOR_PRT) && !high_va_max) {
++      va_mgr->prt_wa_control_bit = util_last_bit64(low_va_offset ^ low_va_max) - 1;
++      max = low_va_max ^ (1ull << va_mgr->prt_wa_control_bit);
++   } else {
++      max = MAX2(low_va_max, 0x100000000ull);
++   }
++   hkv_heap_init(&va_mgr->heaps[HKV_HEAP_LOW], start, max);
++
++   start = high_va_offset;
++   max = MIN2(high_va_max, (start & ~0xffffffffull) + 0x100000000ull);
++   hkv_heap_init(&va_mgr->heaps[HKV_HEAP_HIGH_32], start, max);
++   va_mgr->high_32_max = max;
++
++   start = max;
++   if ((flags & AMDGPU_VA_MGR_RESERVE_HALF_VA_FOR_PRT) && high_va_max) {
++      va_mgr->prt_wa_control_bit = util_last_bit64(high_va_offset ^ high_va_max) - 1;
++      max = high_va_max ^ (1ull << va_mgr->prt_wa_control_bit);
++   } else {
++      max = MAX2(high_va_max, (start & ~0xffffffffull) + 0x100000000ull);
++   }
++   hkv_heap_init(&va_mgr->heaps[HKV_HEAP_HIGH], start, max);
++}
++
++void
++amdgpu_va_manager_deinit(amdgpu_va_manager_handle va_mgr)
++{
++   if (!va_mgr)
++      return;
++   for (unsigned i = 0; i < ARRAY_SIZE(va_mgr->heaps); i++)
++      util_vma_heap_finish(&va_mgr->heaps[i]);
++   simple_mtx_destroy(&va_mgr->lock);
++   free(va_mgr);
++}
++
++int
++amdgpu_va_manager_query_sw_info(struct amdgpu_va_manager *va_mgr,
++                                enum amdgpu_va_manager_sw_info info, void *value)
++{
++   if (info != amdgpu_va_manager_sw_info_address_prt_wa_control_bit)
++      return -EINVAL;
++   *(uint32_t *)value = va_mgr->prt_wa_control_bit;
++   return 0;
++}
++
++static uint64_t
++hkv_heap_alloc(struct util_vma_heap *heap, uint64_t size, uint64_t alignment,
++               uint64_t required, bool from_top)
++{
++   if (required)
++      return util_vma_heap_alloc_addr(heap, required, size) ? required : 0;
++   heap->alloc_high = from_top;
++   return util_vma_heap_alloc(heap, size, alignment);
++}
++
++int
++amdgpu_va_range_alloc2(amdgpu_va_manager_handle va_mgr,
++                       enum amdgpu_gpu_va_range va_range_type, uint64_t size,
++                       uint64_t va_base_alignment, uint64_t va_base_required,
++                       uint64_t *va_base_allocated, amdgpu_va_handle *va_range_handle,
++                       uint64_t flags)
++{
++   bool high = flags & AMDGPU_VA_RANGE_HIGH;
++   bool only_32bit = flags & AMDGPU_VA_RANGE_32_BIT;
++   bool from_top = flags & AMDGPU_VA_RANGE_REPLAYABLE;
++
++   if (va_range_type != amdgpu_gpu_va_range_general)
++      return -EINVAL;
++
++   if (high && !va_mgr->high_32_max)
++      high = false;
++
++   unsigned heap32 = high ? HKV_HEAP_HIGH_32 : HKV_HEAP_32;
++   unsigned heap = only_32bit ? heap32 : (high ? HKV_HEAP_HIGH : HKV_HEAP_LOW);
++
++   uint64_t alignment = MAX2(va_base_alignment, va_mgr->alignment);
++   size = align64(size, va_mgr->alignment);
++
++   struct amdgpu_va *va = calloc(1, sizeof(*va));
++   if (!va)
++      return HK_ENOMEM;
++
++   simple_mtx_lock(&va_mgr->lock);
++   uint64_t address = hkv_heap_alloc(&va_mgr->heaps[heap], size, alignment,
++                                     va_base_required, from_top);
++   if (!address && !only_32bit) {
++      heap = heap32;
++      address = hkv_heap_alloc(&va_mgr->heaps[heap], size, alignment,
++                               va_base_required, from_top);
++   }
++   simple_mtx_unlock(&va_mgr->lock);
++
++   if (!address) {
++      free(va);
++      return HK_ENOMEM;
++   }
++
++   va->mgr = va_mgr;
++   va->heap = &va_mgr->heaps[heap];
++   va->address = address;
++   va->size = size;
++   *va_base_allocated = address;
++   *va_range_handle = va;
++   return 0;
++}
++
++void
++hkv_va_range_free(amdgpu_va_handle va)
++{
++   struct amdgpu_va_manager *va_mgr = va->mgr;
++
++   simple_mtx_lock(&va_mgr->lock);
++   util_vma_heap_free(va->heap, va->address, va->size);
++   simple_mtx_unlock(&va_mgr->lock);
++   free(va);
++}
+diff --git a/src/amd/common/meson.build b/src/amd/common/meson.build
+index 69e614f..206799b 100644
+--- a/src/amd/common/meson.build
++++ b/src/amd/common/meson.build
+@@ -218,6 +218,7 @@ endif
+ 
+ link_with = [ libamdgpu_addrlib ]
+ c_args = ['-DADDR_FASTCALL=']
++deps_amd_common = []
+ if with_amdgpu_virtio
+   c_args += ['-DHAVE_AMDGPU_VIRTIO', '-DENABLE_DRM_AMDGPU']
+   amd_common_files += files(
+@@ -227,6 +228,12 @@ if with_amdgpu_virtio
+     'virtio/amdgpu_virtio_private.h',
+     'virtio/amdgpu_virtio_proto.h')
+   link_with += libvdrm
++  if with_amdgpu_haiku
++    amd_common_files += files('haiku/ac_haiku_drm_virtio.c')
++    deps_amd_common += idep_virtgpu_haiku
++    deps_amd_common += declare_dependency(
++      include_directories : include_directories('../../../include/drm-uapi'))
++  endif
+ endif
+ 
+ if with_amdgpu_haiku and not dep_elf.found()
+@@ -254,7 +261,7 @@ libamd_common = static_library(
+   dependencies : [dep_llvm.partial_dependency(compile_args: true, includes: true)] + [
+     dep_thread, dep_elf, dep_libdrm_amdgpu, dep_valgrind, dep_zstd,
+     idep_mesautil, idep_nir_headers, idep_nir, idep_amd_generated_headers
+-  ],
++  ] + deps_amd_common,
+   link_with: [ link_with ],
+   gnu_symbol_visibility : 'hidden',
+   c_args : c_args
+diff --git a/src/amd/common/virtio/amdgpu_virtio.c b/src/amd/common/virtio/amdgpu_virtio.c
+index 00494d6..7a9ef3e 100644
+--- a/src/amd/common/virtio/amdgpu_virtio.c
++++ b/src/amd/common/virtio/amdgpu_virtio.c
+@@ -21,6 +21,10 @@
+ #include "util/log.h"
+ #include "util/u_math.h"
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#endif
++
+ int
+ amdvgpu_query_info(amdvgpu_device_handle dev, struct drm_amdgpu_info *info)
+ {
+@@ -413,8 +417,13 @@ amdvgpu_cs_submit_raw2(amdvgpu_device_handle dev, uint32_t ctx_id,
+ 
+    if (ret == 0 && fence_fd_ptr) {
+       /* Sync execution */
++#ifdef __HAIKU__
++      virtgpu_haiku_fence_wait(dev->fd, *fence_fd_ptr, -1);
++      virtgpu_haiku_fence_close(dev->fd, *fence_fd_ptr);
++#else
+       sync_wait(*fence_fd_ptr, -1);
+       close(*fence_fd_ptr);
++#endif
+       vdrm_host_sync(dev->vdev, &req->hdr);
+    }
+ 
+diff --git a/src/amd/common/virtio/amdgpu_virtio_bo.c b/src/amd/common/virtio/amdgpu_virtio_bo.c
+index 9d4e40d..2b2fdfe 100644
+--- a/src/amd/common/virtio/amdgpu_virtio_bo.c
++++ b/src/amd/common/virtio/amdgpu_virtio_bo.c
+@@ -15,6 +15,12 @@
+ #include <string.h>
+ #include <fcntl.h>
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#undef os_munmap
++#define os_munmap virtgpu_haiku_munmap
++#endif
++
+ struct amdvgpu_host_blob {
+    /* virtgpu properties */
+    uint32_t handle;
+diff --git a/src/amd/common/virtio/amdgpu_virtio_device.c b/src/amd/common/virtio/amdgpu_virtio_device.c
+index eecfd6a..d4823a8 100644
+--- a/src/amd/common/virtio/amdgpu_virtio_device.c
++++ b/src/amd/common/virtio/amdgpu_virtio_device.c
+@@ -14,6 +14,10 @@
+ 
+ #include <xf86drm.h>
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#endif
++
+ /* amdvgpu_device manage the virtual GPU.
+  *
+  * It owns a vdrm_device instance, the rings and manage seqno.
+@@ -124,6 +128,7 @@ int amdvgpu_device_initialize(int fd, uint32_t *drm_major, uint32_t *drm_minor,
+    struct vdrm_device *vdev = vdrm_device_connect(fd, VIRTGPU_DRM_CONTEXT_AMDGPU);
+    if (vdev == NULL) {
+       mesa_loge("vdrm_device_connect failed\n");
++      close(fd);
+       simple_mtx_unlock(&dev_mutex);
+       return -1;
+    }
+@@ -199,7 +204,11 @@ int amdvgpu_device_initialize(int fd, uint32_t *drm_major, uint32_t *drm_minor,
+ init_sync_provider:
+    *p = vdrm_vpipe_get_sync(dev->vdev);
+    if (!(*p))
++#ifdef __HAIKU__
++      *p = virtgpu_haiku_sync_provider(dev->fd);
++#else
+       *p = util_sync_provider_drm(dev->fd);
++#endif
+ 
+    return 0;
+ }
+-- 
+2.56.1
+
+
+From 2930335432d9d2e21e50695a2f992cec47b8a29a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:11:03 -0600
+Subject: [PATCH 06/12] egl/haiku: radeonsi over a virtio_gpu amdgpu native
+ context
+
+With no radeon_hd device, haiku_radeonsi_open() falls back to the
+virtio_gpu render node when its capability set 6 is an amdgpu DRM
+native context, and radeonsi takes the amdgpu virtio path from there:
+GL_RENDERER is the host's GPU, not virgl. RENKU_RADEONSI=0 still
+selects virgl.
+
+On renkuos-nctx (Radeon Pro W7600 on the host), glwin draws 916-1059
+fps against 340-369 fps for virgl from the same build, and gltest's
+clear+readback round trip is 0.3 ms against 0.5 ms.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/egl/drivers/haiku/haiku_radeonsi.c | 49 +++++++++++++++++++++++++-
+ src/egl/meson.build                    |  5 +++
+ 2 files changed, 53 insertions(+), 1 deletion(-)
+
+diff --git a/src/egl/drivers/haiku/haiku_radeonsi.c b/src/egl/drivers/haiku/haiku_radeonsi.c
+index 43fd1fc..ea64f03 100644
+--- a/src/egl/drivers/haiku/haiku_radeonsi.c
++++ b/src/egl/drivers/haiku/haiku_radeonsi.c
+@@ -22,6 +22,12 @@
+ #include "util/macros.h"
+ #include "util/xmlconfig.h"
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++#include "drm-uapi/virtgpu_drm.h"
++#include "virtio-gpu/drm_hw.h"
++#include "virtgpu_haiku.h"
++#endif
++
+ static const driOptionDescription haiku_radeonsi_driconf[] = {
+ #include "pipe-loader/driinfo_gallium.h"
+ #include "radeonsi/driinfo_radeonsi.h"
+@@ -30,11 +36,52 @@ static const driOptionDescription haiku_radeonsi_driconf[] = {
+ static driOptionCache haiku_radeonsi_option_info;
+ static driOptionCache haiku_radeonsi_option_cache;
+ 
++#ifdef HAVE_AMDGPU_VIRTIO
++static bool
++haiku_radeonsi_virtio_has_amdgpu(int fd)
++{
++   uint64_t capsets = 0;
++   struct drm_virtgpu_getparam param = {
++      .param = VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs,
++      .value = (uintptr_t)&capsets,
++   };
++   if (virtgpu_haiku_ioctl(fd, DRM_IOCTL_VIRTGPU_GETPARAM, &param) ||
++       !(capsets & (1ull << VIRTGPU_DRM_CAPSET_DRM)))
++      return false;
++
++   struct virgl_renderer_capset_drm caps = {0};
++   struct drm_virtgpu_get_caps args = {
++      .cap_set_id = VIRTGPU_DRM_CAPSET_DRM,
++      .addr = (uintptr_t)&caps,
++      .size = sizeof(caps),
++   };
++   return !virtgpu_haiku_ioctl(fd, DRM_IOCTL_VIRTGPU_GET_CAPS, &args) &&
++          caps.context_type == VIRTGPU_DRM_CONTEXT_AMDGPU;
++}
++#endif
++
++static int
++haiku_radeonsi_open(void)
++{
++   int fd = open("/dev/gpu/radeon_hd/0", O_RDWR | O_CLOEXEC);
++#ifdef HAVE_AMDGPU_VIRTIO
++   if (fd < 0 && errno == ENOENT) {
++      fd = open("/dev/gpu/virtio_gpu/0", O_RDWR | O_CLOEXEC);
++      if (fd >= 0 && !haiku_radeonsi_virtio_has_amdgpu(fd)) {
++         close(fd);
++         fd = -1;
++         errno = ENOENT;
++      }
++   }
++#endif
++   return fd;
++}
++
+ struct pipe_screen *
+ haiku_radeonsi_screen_create(void)
+ {
+    /* TODO: more than one GPU. */
+-   int fd = open("/dev/gpu/radeon_hd/0", O_RDWR | O_CLOEXEC);
++   int fd = haiku_radeonsi_open();
+    if (fd < 0) {
+       /* No such GPU is the usual case: stay quiet about it. */
+       if (errno != ENOENT)
+diff --git a/src/egl/meson.build b/src/egl/meson.build
+index 124e833..c480463 100644
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -141,6 +141,11 @@ elif with_platform_haiku
+     incs_for_egl += [inc_gallium_aux, include_directories('../gallium/auxiliary/pipe-loader')]
+     deps_for_egl += [driver_radeonsi, idep_xmlconfig]
+     link_for_egl += [libgalliumvl]
++    if with_amdgpu_virtio
++      c_args_for_egl += '-DHAVE_AMDGPU_VIRTIO'
++      incs_for_egl += [include_directories('../virtio')]
++      deps_for_egl += idep_virtgpu_haiku
++    endif
+   endif
+   if with_virgl_haiku and with_gallium_virgl
+     files_egl += files('drivers/haiku/haiku_virgl.c')
+-- 
+2.56.1
+
+
+From 30c293c114b4aeb29d9c3169c3e0802cf331b7cf Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:11:03 -0600
+Subject: [PATCH 07/12] vulkan/runtime: DRM sync objects without sync files
+
+A util_sync_provider can lack sync-file and fd export, as the RenkuOS
+render node's does. The vk_sync type then offers neither, so no
+external semaphore or fence handle types are advertised that cannot be
+honoured, and the paths that used sync files manage without them:
+
+- sync_has_sync_file() goes straight to the zero-timeout
+  WAIT_FOR_SUBMIT wait.
+- Copying payloads for an empty submission transfers the single wait
+  into each signal, as with timelines, and with several waits waits
+  for them on the CPU and signals.
+
+The single-wait case is what a WSI present without a blit does, and it
+failed with VK_ERROR_UNKNOWN before.
+
+vk_drm_syncobj.c is built on Haiku for RADV.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/vulkan/runtime/meson.build      |  3 ++
+ src/vulkan/runtime/vk_drm_syncobj.c | 62 ++++++++++++++++++++++++-----
+ 2 files changed, 55 insertions(+), 10 deletions(-)
+
+diff --git a/src/vulkan/runtime/meson.build b/src/vulkan/runtime/meson.build
+index 0ac4d48..36427f1 100644
+--- a/src/vulkan/runtime/meson.build
++++ b/src/vulkan/runtime/meson.build
+@@ -58,6 +58,9 @@ vulkan_lite_runtime_deps = [
+ if dep_libdrm.found()
+   vulkan_lite_runtime_files += files('vk_drm_syncobj.c')
+   vulkan_lite_runtime_deps += dep_libdrm
++elif with_platform_haiku and with_amd_vk
++  vulkan_lite_runtime_files += files('vk_drm_syncobj.c')
++  vulkan_lite_runtime_deps += dep_libdrm_amdgpu
+ endif
+ 
+ if with_platform_android
+diff --git a/src/vulkan/runtime/vk_drm_syncobj.c b/src/vulkan/runtime/vk_drm_syncobj.c
+index 57de98e..4f23ece 100644
+--- a/src/vulkan/runtime/vk_drm_syncobj.c
++++ b/src/vulkan/runtime/vk_drm_syncobj.c
+@@ -212,12 +212,15 @@ static VkResult
+ sync_has_sync_file(struct vk_device *device, struct vk_sync *sync)
+ {
+    uint32_t handle = to_drm_syncobj(sync)->syncobj;
++   int err;
+ 
+-   int fd = -1;
+-   int err = device->sync->export_sync_file(device->sync, handle, &fd);
+-   if (!err) {
+-      close(fd);
+-      return VK_SUCCESS;
++   if (device->sync->export_sync_file) {
++      int fd = -1;
++      err = device->sync->export_sync_file(device->sync, handle, &fd);
++      if (!err) {
++         close(fd);
++         return VK_SUCCESS;
++      }
+    }
+ 
+    /* On the off chance the sync_file export repeatedly fails for some
+@@ -528,6 +531,35 @@ fail:
+    return result;
+ }
+ 
++static VkResult
++vk_drm_syncobj_wait_and_signal_payloads(struct vk_device *device,
++                                        uint32_t wait_count,
++                                        const struct vk_sync_wait *waits,
++                                        uint32_t signal_count,
++                                        const struct vk_sync_signal *signals)
++{
++   STACK_ARRAY(uint32_t, handles, wait_count);
++   if (!handles)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++
++   for (uint32_t i = 0; i < wait_count; i++) {
++      assert(!(waits[i].sync->flags & VK_SYNC_IS_TIMELINE));
++      handles[i] = to_drm_syncobj(waits[i].sync)->syncobj;
++   }
++
++   int err = device->sync->wait(device->sync, handles, wait_count, INT64_MAX,
++                                DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL |
++                                DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,
++                                NULL /* first_signaled */);
++   STACK_ARRAY_FINISH(handles);
++   if (err) {
++      return vk_errorf(device, VK_ERROR_UNKNOWN,
++                       "DRM_IOCTL_SYNCOBJ_WAIT failed: %m");
++   }
++
++   return vk_drm_syncobj_signal_many(device, signal_count, signals);
++}
++
+ static VkResult
+ vk_drm_syncobj_transfer_payloads(struct vk_device *device,
+                                  uint32_t wait_count,
+@@ -646,9 +678,13 @@ vk_drm_syncobj_copy_payloads(struct vk_device *device,
+    if (wait_count == 0)
+       return vk_drm_syncobj_signal_many(device, signal_count, signals);
+ 
+-   if (vk_device_has_timeline_syncobj(device)) {
++   if (vk_device_has_timeline_syncobj(device) ||
++       (wait_count == 1 && !device->sync->export_sync_file)) {
+       return vk_drm_syncobj_transfer_payloads(device, wait_count, waits,
+                                               signal_count, signals);
++   } else if (!device->sync->export_sync_file) {
++      return vk_drm_syncobj_wait_and_signal_payloads(device, wait_count, waits,
++                                                     signal_count, signals);
+    } else {
+       return vk_drm_copy_sync_file_payloads(device, wait_count, waits,
+                                             signal_count, signals);
+@@ -678,12 +714,18 @@ vk_drm_syncobj_get_type_from_provider(struct util_sync_provider *sync)
+       .reset = vk_drm_syncobj_reset,
+       .reset_many = vk_drm_syncobj_reset_many,
+       .move = vk_drm_syncobj_move,
+-      .import_opaque_fd = vk_drm_syncobj_import_opaque_fd,
+-      .export_opaque_fd = vk_drm_syncobj_export_opaque_fd,
+-      .import_sync_file = vk_drm_syncobj_import_sync_file,
+-      .export_sync_file = vk_drm_syncobj_export_sync_file,
+    };
+ 
++   if (sync->fd_to_handle && sync->handle_to_fd) {
++      type.import_opaque_fd = vk_drm_syncobj_import_opaque_fd;
++      type.export_opaque_fd = vk_drm_syncobj_export_opaque_fd;
++   }
++
++   if (sync->import_sync_file && sync->export_sync_file) {
++      type.import_sync_file = vk_drm_syncobj_import_sync_file;
++      type.export_sync_file = vk_drm_syncobj_export_sync_file;
++   }
++
+    err = sync->wait(sync, &syncobj, 1, 0,
+                     DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
+                     NULL /* first_signaled */);
+-- 
+2.56.1
+
+
+From 08b8d35becdd9a5ddaab6a7003b086bd251324a5 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:11:16 -0600
+Subject: [PATCH 08/12] radv: RenkuOS over a virtio_gpu amdgpu native context
+
+- Enumeration: with no drmGetDevices2(), a physical-device enumerate
+  hook offers /dev/gpu/virtio_gpu/0 as a virtio device when its
+  capability set 6 is amdgpu; the device opens that path again for its
+  winsys instead of looking the node up by devid.
+- VK_RENKU_surface through the common WSI.
+- Timeline semaphores, and so present wait, are reported when the
+  device emulates them, not only with kernel timeline sync objects;
+  the WSI asserted that present wait came with timelines.
+- Empty submissions without sync files: wait for the binary waits on
+  the CPU and transfer the queue's sync object into each signal. They
+  used to treat the refused sync-file export as success and leave the
+  signals unsignalled, so vkDeviceWaitIdle() never returned.
+- major()/minor() and DRM_BUS_PLATFORM for the Haiku libdrm headers.
+
+vktri on renkuos-nctx (W7600 on the host): AMD Radeon Pro W7600
+(RADV NAVI33), the triangle's pixels check out, a draw and copy
+submitted and waited for takes 0.21-0.25 ms, and the window presents
+at 60 fps with FIFO and 700-800 fps with IMMEDIATE.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ include/haiku-libdrm/xf86drm.h                |  2 +
+ src/amd/vulkan/radv_device.c                  |  9 ++-
+ src/amd/vulkan/radv_instance.c                |  6 ++
+ src/amd/vulkan/radv_physical_device.c         | 68 +++++++++++++++++--
+ src/amd/vulkan/radv_physical_device.h         |  7 ++
+ src/amd/vulkan/radv_wsi.h                     |  2 +-
+ src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c | 18 +++++
+ .../vulkan/winsys/amdgpu/radv_amdgpu_winsys.c |  3 +-
+ .../vulkan/winsys/amdgpu/radv_amdgpu_winsys.h |  1 +
+ 9 files changed, 107 insertions(+), 9 deletions(-)
+
+diff --git a/include/haiku-libdrm/xf86drm.h b/include/haiku-libdrm/xf86drm.h
+index 599eeba..ee4255f 100644
+--- a/include/haiku-libdrm/xf86drm.h
++++ b/include/haiku-libdrm/xf86drm.h
+@@ -44,6 +44,8 @@ extern "C" {
+ #define DRM_NODE_MAX		3
+ 
+ #define DRM_BUS_PCI			0
++#define DRM_BUS_USB			1
++#define DRM_BUS_PLATFORM	2
+ 
+ typedef struct _drmVersion {
+ 	int version_major;
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index da2a20c..f86bf55 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1346,13 +1346,15 @@ radv_create_winsys(struct radv_device *device)
+ #else
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+    const struct radv_instance *instance = radv_physical_device_instance(pdev);
+-   drmDevicePtr drm_device;
+    VkResult result;
+    int fd = -1;
+-   int r;
+ 
+    if (pdev->drm_device_type == RADV_DRM_DEVICE_AMDGPU || pdev->drm_device_type == RADV_DRM_DEVICE_VIRTIO) {
+-      r = drmGetDeviceFromDevId(pdev->render_devid, 0, &drm_device);
++#ifdef __HAIKU__
++      fd = open(pdev->render_path, O_RDWR | O_CLOEXEC);
++#else
++      drmDevicePtr drm_device;
++      int r = drmGetDeviceFromDevId(pdev->render_devid, 0, &drm_device);
+       if (r)
+          return VK_ERROR_INITIALIZATION_FAILED;
+ 
+@@ -1360,6 +1362,7 @@ radv_create_winsys(struct radv_device *device)
+ 
+       fd = open(path, O_RDWR | O_CLOEXEC);
+       drmFreeDevice(&drm_device);
++#endif
+       if (fd < 0)
+          return VK_ERROR_INITIALIZATION_FAILED;
+    }
+diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
+index ea450f1..4b93bec 100644
+--- a/src/amd/vulkan/radv_instance.c
++++ b/src/amd/vulkan/radv_instance.c
+@@ -219,6 +219,9 @@ static const struct vk_instance_extension_table radv_instance_extensions_support
+ #ifdef VK_USE_PLATFORM_XLIB_XRANDR_EXT
+    .EXT_acquire_xlib_display = true,
+ #endif
++#ifdef VK_USE_PLATFORM_RENKU
++   .RENKU_surface = true,
++#endif
+ #ifdef VK_USE_PLATFORM_DISPLAY_KHR
+    .KHR_display = true,
+    .KHR_get_display_properties2 = true,
+@@ -322,6 +325,9 @@ radv_CreateInstance(const VkInstanceCreateInfo *pCreateInfo, const VkAllocationC
+    }
+ 
+    instance->vk.physical_devices.try_create_for_drm = create_drm_physical_device;
++#ifdef __HAIKU__
++   instance->vk.physical_devices.enumerate = radv_haiku_enumerate_physical_devices;
++#endif
+    instance->vk.physical_devices.destroy = radv_physical_device_destroy;
+ 
+    if (RADV_DEBUG(instance, STARTUP))
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index 56d2e23..ffb9bf8 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -17,6 +17,14 @@
+ #include <sys/sysmacros.h>
+ #endif
+ 
++#ifdef __HAIKU__
++#include <unistd.h>
++#ifndef major
++#define major(dev) (((dev) >> 8) & 0xfff)
++#define minor(dev) ((dev) & 0xff)
++#endif
++#endif
++
+ #include "vk_drm_syncobj.h"
+ #include "vk_log.h"
+ #include "vk_shader_module.h"
+@@ -682,6 +690,12 @@ radv_msrtss_enabled(const struct radv_physical_device *pdev)
+    return DETECT_OS_ANDROID || (instance->experimental_flags & RADV_EXPERIMENTAL_MSRTSS);
+ }
+ 
++static bool
++radv_has_timeline_semaphore(const struct radv_physical_device *pdev)
++{
++   return pdev->info.has_timeline_syncobj || pdev->emulated_timeline_sync_type.sync.features;
++}
++
+ static void
+ radv_physical_device_get_supported_extensions(const struct radv_physical_device *pdev,
+                                               struct vk_device_extension_table *out_ext)
+@@ -752,7 +766,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+ #ifdef RADV_USE_WSI_PLATFORM
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
+-      .KHR_present_wait = pdev->info.has_timeline_syncobj,
++      .KHR_present_wait = radv_has_timeline_semaphore(pdev),
+       .KHR_present_wait2 = true,
+ #endif
+       .KHR_push_descriptor = true,
+@@ -794,7 +808,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+       .KHR_swapchain_mutable_format = true,
+ #endif
+       .KHR_synchronization2 = true,
+-      .KHR_timeline_semaphore = pdev->info.has_timeline_syncobj,
++      .KHR_timeline_semaphore = radv_has_timeline_semaphore(pdev),
+       .KHR_unified_image_layouts = pdev->info.gfx_level >= GFX11,
+       .KHR_uniform_buffer_standard_layout = true,
+       .KHR_variable_pointers = true,
+@@ -1106,7 +1120,7 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
+       .shaderSubgroupExtendedTypes = true,
+       .separateDepthStencilLayouts = true,
+       .hostQueryReset = true,
+-      .timelineSemaphore = pdev->info.has_timeline_syncobj,
++      .timelineSemaphore = radv_has_timeline_semaphore(pdev),
+       .bufferDeviceAddress = true,
+       .bufferDeviceAddressCaptureReplay = true,
+       .bufferDeviceAddressMultiDevice = false,
+@@ -2888,6 +2902,9 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+       goto fail;
+    }
+    pdev->render_devid = render_stat.st_rdev;
++#ifdef __HAIKU__
++   snprintf(pdev->render_path, sizeof(pdev->render_path), "%s", drm_device->nodes[DRM_NODE_RENDER]);
++#endif
+ 
+    if (radv_device_get_cache_uuid(pdev, pdev->cache_uuid)) {
+       result = vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "cannot generate UUID");
+@@ -2958,6 +2975,45 @@ fail_fd:
+ #endif
+ }
+ 
++#ifdef __HAIKU__
++VkResult
++radv_haiku_enumerate_physical_devices(struct vk_instance *vk_instance)
++{
++   static const char *const paths[] = {
++      "/dev/gpu/virtio_gpu/0",
++   };
++   VkResult result = VK_SUCCESS;
++
++   for (unsigned i = 0; i < ARRAY_SIZE(paths); i++) {
++      if (access(paths[i], R_OK | W_OK) != 0)
++         continue;
++
++      char *nodes[DRM_NODE_MAX] = {0};
++      nodes[DRM_NODE_RENDER] = (char *)paths[i];
++      drmPciBusInfo bus_info = {0};
++      drmDevice device = {
++         .nodes = nodes,
++         .available_nodes = 1 << DRM_NODE_RENDER,
++         .bustype = DRM_BUS_PCI,
++         .businfo.pci = &bus_info,
++      };
++
++      struct radv_physical_device *pdev;
++      result = radv_physical_device_try_create((struct radv_instance *)vk_instance, &device, &pdev);
++      if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
++         result = VK_SUCCESS;
++         continue;
++      }
++      if (result != VK_SUCCESS)
++         break;
++
++      list_addtail(&pdev->vk.link, &vk_instance->physical_devices.list);
++   }
++
++   return result;
++}
++#endif
++
+ VkResult
+ create_drm_physical_device(struct vk_instance *vk_instance, struct _drmDevice *device, struct vk_physical_device **out)
+ {
+@@ -3230,12 +3286,15 @@ radv_create_drm_device_locked(struct radv_physical_device *pdev)
+       return;
+ 
+    UNUSED uint32_t drm_major, drm_minor;
+-   drmDevicePtr drm_device;
+    ac_drm_device *dev;
+    int fd = -1;
+    int r;
+ 
+    if (pdev->drm_device_type == RADV_DRM_DEVICE_AMDGPU || pdev->drm_device_type == RADV_DRM_DEVICE_VIRTIO) {
++#ifdef __HAIKU__
++      fd = open(pdev->render_path, O_RDWR | O_CLOEXEC);
++#else
++      drmDevicePtr drm_device;
+       r = drmGetDeviceFromDevId(pdev->render_devid, 0, &drm_device);
+       if (r)
+          return;
+@@ -3244,6 +3303,7 @@ radv_create_drm_device_locked(struct radv_physical_device *pdev)
+ 
+       fd = open(path, O_RDWR | O_CLOEXEC);
+       drmFreeDevice(&drm_device);
++#endif
+       if (fd < 0)
+          return;
+    }
+diff --git a/src/amd/vulkan/radv_physical_device.h b/src/amd/vulkan/radv_physical_device.h
+index 00c3992..149dd5c 100644
+--- a/src/amd/vulkan/radv_physical_device.h
++++ b/src/amd/vulkan/radv_physical_device.h
+@@ -166,6 +166,9 @@ struct radv_physical_device {
+    dev_t primary_devid;
+    dev_t render_devid;
+ #endif
++#ifdef __HAIKU__
++   char render_path[64];
++#endif
+ 
+    enum radv_queue_family vk_queue_to_radv[RADV_MAX_QUEUE_FAMILIES];
+    uint32_t num_queues;
+@@ -280,6 +283,10 @@ bool radv_is_dcc_disabled(const struct radv_physical_device *pdev);
+ VkResult create_drm_physical_device(struct vk_instance *vk_instance, struct _drmDevice *device,
+                                     struct vk_physical_device **out);
+ 
++#ifdef __HAIKU__
++VkResult radv_haiku_enumerate_physical_devices(struct vk_instance *vk_instance);
++#endif
++
+ void radv_physical_device_destroy(struct vk_physical_device *vk_pdev);
+ 
+ bool radv_graphics_queue_enabled(const struct radv_physical_device *pdev);
+diff --git a/src/amd/vulkan/radv_wsi.h b/src/amd/vulkan/radv_wsi.h
+index 2ab3107..5202322 100644
+--- a/src/amd/vulkan/radv_wsi.h
++++ b/src/amd/vulkan/radv_wsi.h
+@@ -14,7 +14,7 @@
+ #include "radv_physical_device.h"
+ 
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_XLIB_KHR) ||   \
+-   defined(VK_USE_PLATFORM_DISPLAY_KHR)
++   defined(VK_USE_PLATFORM_DISPLAY_KHR) || defined(VK_USE_PLATFORM_RENKU)
+ #define RADV_USE_WSI_PLATFORM
+ #endif
+ 
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+index 7c01a41..82722aa 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+@@ -1189,6 +1189,24 @@ radv_amdgpu_cs_submit_zero(struct radv_amdgpu_ctx *ctx, enum amd_ip_type ip_type
+    if (!queue_syncobj)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++   if (!ctx->ws->has_sync_file) {
++      assert(!sem_info->wait.timeline_syncobj_count && !sem_info->signal.timeline_syncobj_count);
++
++      if (sem_info->wait.syncobj_count) {
++         ret = ac_drm_cs_syncobj_wait(ctx->ws->dev, sem_info->wait.syncobj, sem_info->wait.syncobj_count, INT64_MAX,
++                                      DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL);
++         if (ret < 0)
++            return VK_ERROR_DEVICE_LOST;
++      }
++
++      for (unsigned i = 0; i < sem_info->signal.syncobj_count; ++i) {
++         ret = ac_drm_cs_syncobj_transfer(ctx->ws->dev, sem_info->signal.syncobj[i], 0, queue_syncobj, 0, 0);
++         if (ret < 0)
++            return VK_ERROR_DEVICE_LOST;
++      }
++      return VK_SUCCESS;
++   }
++
+    if (sem_info->wait.syncobj_count || sem_info->wait.timeline_syncobj_count) {
+       int fd;
+       ret = ac_drm_cs_syncobj_export_sync_file(ctx->ws->dev, queue_syncobj, &fd);
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
+index 8d06821..54e0034 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
+@@ -269,6 +269,7 @@ radv_amdgpu_winsys_create(int fd, const struct radeon_info *info, const BITSET_W
+ 
+    ws->perftest = perftest_flags;
+    ws->debug_vm = BITSET_TEST(debug_flags, RADV_DEBUG_VM);
++   ws->has_sync_file = ac_drm_device_get_sync_provider(dev)->export_sync_file != NULL;
+    u_rwlock_init(&ws->global_bo_list.lock);
+    list_inithead(&ws->log_bo_list);
+    u_rwlock_init(&ws->log_bo_list_lock);
+@@ -357,7 +358,7 @@ radv_amdgpu_winsys_query_info(int fd, const BITSET_WORD *debug_flags, bool is_vi
+    info->base.ip[AMD_IP_SDMA].num_queues = MIN2(info->base.ip[AMD_IP_SDMA].num_queues, MAX_RINGS_PER_TYPE);
+    info->base.ip[AMD_IP_COMPUTE].num_queues = MIN2(info->base.ip[AMD_IP_COMPUTE].num_queues, MAX_RINGS_PER_TYPE);
+ 
+-   info->syncobj_sync_type = vk_drm_syncobj_get_type(fd);
++   info->syncobj_sync_type = vk_drm_syncobj_get_type_from_provider(ac_drm_device_get_sync_provider(dev));
+ 
+    /* Determine which context priorities are supported. */
+    for (uint32_t p = RADEON_CTX_PRIORITY_LOW; p <= RADEON_CTX_PRIORITY_REALTIME; p++) {
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h
+index bf1236b..33953d0 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.h
+@@ -50,6 +50,7 @@ struct radv_amdgpu_winsys {
+    FILE *bo_history_logfile;
+    bool chain_ib;
+    bool debug_vm;
++   bool has_sync_file;
+    uint64_t perftest;
+ 
+    struct radv_amdgpu_alloc_tracker *alloc_tracker;
+-- 
+2.56.1
+
+
+From 0e8d09064d46a33a7a0b63501f0d8ae66d742e0a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:11:16 -0600
+Subject: [PATCH 09/12] vulkan/wsi/renku: wait for the GPU before copying a
+ presented image
+
+Only software drivers had the common code wait for the image's fence
+before the back end read it. A GPU driver's image could still be being
+written when the present copied it into the BBitmap, so wait for the
+image's present fence first when the device is not a software one.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/vulkan/wsi/wsi_common_renku.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/vulkan/wsi/wsi_common_renku.cpp b/src/vulkan/wsi/wsi_common_renku.cpp
+index 79aac38..fe8e961 100644
+--- a/src/vulkan/wsi/wsi_common_renku.cpp
++++ b/src/vulkan/wsi/wsi_common_renku.cpp
+@@ -488,6 +488,16 @@ wsi_renku_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    assert(image_index < chain->base.image_count);
+ 
++   if (!chain->base.wsi->sw) {
++      VkResult wait = chain->base.wsi->WaitForFences(chain->base.device, 1,
++                                                     &chain->base.fences[image_index],
++                                                     VK_TRUE, UINT64_MAX);
++      if (wait != VK_SUCCESS) {
++         wsi_renku_release_image(chain, image_index);
++         return wait;
++      }
++   }
++
+    BBitmap *bitmap = wsi_renku_fill_bitmap(chain, image);
+ 
+    /* The image is copied out: the application may have it back. */
+-- 
+2.56.1
+
+
+From a676b27021424451f736754baa582f9f0ac5babf Mon Sep 17 00:00:00 2001
+From: anonymix007 <48598263+anonymix007@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 02:20:32 +0300
+Subject: [PATCH 10/12] radv: Enable threaded submit on device if needed
+
+In a case separate SPARSE queue is created, radv_queue_init calls
+vk_queue_enable_submit_thread without first calling
+vk_device_enable_threaded_submit despite comment saying this being
+required. This works on Linux because of drm syncobj limitations,
+but is actually necessary on Windows, i.e. Zink triggers an assert
+
+Reviewed-by: Samuel Pitoiset <samuel.pitoiset@gmail.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47405>
+Link: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47405
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/amd/vulkan/radv_device.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index f86bf55..95ddc6f 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1565,6 +1565,9 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
+       goto fail;
+    }
+ 
++   /* No-op for AMDGPU, but required for Windows */
++   vk_device_enable_threaded_submit(&device->vk);
++
+    device->overallocation_disallowed = overallocation_disallowed;
+    mtx_init(&device->overallocation_mutex, mtx_plain);
+ 
+-- 
+2.56.1
+
+
+From 1da172aa0ff4b5aa21497b95f9d84f04aa6be475 Mon Sep 17 00:00:00 2001
+From: Julia Zhang <julia.zhang@amd.com>
+Date: Fri, 20 Nov 2026 18:01:05 +0800
+Subject: [PATCH 11/12] radv: return early from vkQueueSubmit before virtio
+ host sync
+
+Let all the queues on virtio driver use the runtime submit thread to
+wait for the virtio host sync and return early from vkQueueSubmit to
+improve performance.
+
+signed-off-by: Julia Zhang <Julia.Zhang@amd.com>
+
+Reviewed-by: Samuel Pitoiset <samuel.pitoiset@gmail.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47405>
+Link: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47405
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/amd/vulkan/radv_queue.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/src/amd/vulkan/radv_queue.c b/src/amd/vulkan/radv_queue.c
+index 80cfc66..160fe2b 100644
+--- a/src/amd/vulkan/radv_queue.c
++++ b/src/amd/vulkan/radv_queue.c
+@@ -1988,11 +1988,16 @@ radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
+          goto fail;
+    }
+ 
+-   if (queue->state.qf == RADV_QUEUE_SPARSE) {
++   if (queue->state.qf == RADV_QUEUE_SPARSE)
+       queue->vk.driver_submit = radv_queue_sparse_submit;
+-      vk_queue_enable_submit_thread(&queue->vk);
+-   } else {
++   else
+       queue->vk.driver_submit = radv_queue_submit;
++
++   /* Enable submit_thread for virtio to let vkQueueSubmit return early */
++   if (queue->state.qf == RADV_QUEUE_SPARSE || pdev->info.is_virtio) {
++      result = vk_queue_enable_submit_thread(&queue->vk);
++      if (result != VK_SUCCESS)
++         goto fail;
+    }
+ 
+    if (device->utrace.context) {
+-- 
+2.56.1
+
+
+From 73977123969bb1e62d56873ed8e1c66cc4f1d0a9 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 16:28:41 -0600
+Subject: [PATCH 12/12] radv: only tear down RGP tracing when it was set up
+
+radv_device_finish_rgp() called radv_sqtt_finish() for every device,
+also when RADV_TRACE_MODE_RGP is off and radv_sqtt_init() never ran.
+radv_sqtt_finish() then locks the queue info and SQTT mutexes that
+were never initialized. With futex-based simple_mtx a zeroed mutex is
+unlocked, so this goes unnoticed; on Haiku simple_mtx is a pthread
+mutex, and locking a zeroed one stops in the debugger ("mutex->owner
+== -1"), so vkDestroyDevice() crashed, for example in vulkaninfo.
+
+Return early when RGP tracing is not enabled, as
+radv_device_init_rgp() does.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/amd/vulkan/radv_device.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index 95ddc6f..cfd80a2 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -584,6 +584,12 @@ radv_device_init_rgp(struct radv_device *device)
+ static void
+ radv_device_finish_rgp(struct radv_device *device)
+ {
++   const struct radv_physical_device *pdev = radv_device_physical(device);
++   const struct radv_instance *instance = radv_physical_device_instance(pdev);
++
++   if (!(instance->vk.trace_mode & RADV_TRACE_MODE_RGP))
++      return;
++
+    radv_sqtt_finish(device);
+    radv_spm_finish(device);
+ }
+-- 
+2.56.1
+
