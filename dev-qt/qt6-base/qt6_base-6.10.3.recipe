@@ -189,7 +189,7 @@ INSTALL()
 
 	# build platform plugins
 	PATH=$PATH:$binDir:$libDir/Qt6
-	LIBRARY_PATH=$LIBRARY_PATH:$libDir
+	export LIBRARY_PATH=$LIBRARY_PATH:$libDir
 	mkdir -p $sourceDir2/build
 	cd $sourceDir2/build
 	qmake6 ../src
