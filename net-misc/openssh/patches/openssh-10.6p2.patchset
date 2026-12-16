@@ -1274,3 +1274,58 @@ index da2aba9..70071aa 100644
 -- 
 2.56.1
 
+From e7e00c64020da96cde11d399dd07e9c296b40e79 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:41:40 -0600
+Subject: [PATCH] sshd: wait for the privilege separation user at startup on
+ Haiku
+
+On the first boot of a new installation net_server can start sshd
+before package_daemon's first boot processing has added the sshd user
+of the package. sshd then exits with "Privilege separation user sshd
+does not exist" (to stderr, which is /dev/null there), and nothing
+starts it again. Wait for the user for at most five minutes.
+---
+ sshd.c | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/sshd.c b/sshd.c
+index 70071aa..7e8766e 100644
+--- a/sshd.c
++++ b/sshd.c
+@@ -1600,6 +1600,32 @@ main(int ac, char **av)
+ 	if (do_dump_cfg)
+ 		print_config(&connection_info);
+ 
++#ifdef __HAIKU__
++	/*
++	 * Haiku's net_server starts sshd at boot. On the first boot that can
++	 * be before package_daemon's first boot processing has added the
++	 * privilege separation user of the package, and nothing starts sshd
++	 * again later. Wait for it (for at most five minutes) rather than
++	 * exit with "Privilege separation user sshd does not exist".
++	 */
++	if (!test_flag && !do_dump_cfg && (getuid() == 0 || geteuid() == 0)) {
++		int waited;
++
++		for (waited = 0; waited < 300; waited++) {
++			struct passwd *privsepUser = getpwnam(SSH_PRIVSEP_USER);
++
++			endpwent();
++			if (privsepUser != NULL)
++				break;
++			if (waited == 0) {
++				logit("Waiting for the privilege separation "
++				    "user %s", SSH_PRIVSEP_USER);
++			}
++			sleep(1);
++		}
++	}
++#endif
++
+ #if defined(__HAIKU__) && defined(_PATH_SSH_KEYGEN)
+ 	/*
+ 	 * Haiku starts sshd at boot. On the first boot that can be before
+-- 
+2.56.1
+
