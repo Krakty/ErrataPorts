@@ -1,0 +1,133 @@
+SUMMARY="A QtWebEngine browser"
+DESCRIPTION="Falkon is a KDE web browser using QtWebEngine rendering engine, \
+previously known as QupZilla. It aims to be a lightweight web browser available \
+through all major platforms."
+HOMEPAGE="https://falkon.org/"
+COPYRIGHT="2009-2025 Falkon Browser Team"
+LICENSE="GNU GPL v3"
+REVISION="1"
+SOURCE_URI="https://download.kde.org/stable/release-service/$portVersion/src/falkon-$portVersion.tar.xz"
+CHECKSUM_SHA256="151782eb7b7a926eb5031b716325b44bf2f5777a25afca3a86ea65786e0b8288"
+SOURCE_DIR="falkon-$portVersion"
+PATCHES="falkon-$portVersion.patchset"
+ADDITIONAL_FILES="
+	falkon.rdef.in
+	icons.zip
+	"
+
+ARCHITECTURES="!all x86_64"
+
+PROVIDES="
+	falkon$secondaryArchSuffix = $portVersion
+	app:Falkon$secondaryArchSuffix = $portVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	lib:libcrypto$secondaryArchSuffix >= 3
+	lib:libKF6Archive$secondaryArchSuffix
+	lib:libKF6I18n$secondaryArchSuffix
+	lib:libQt6Core$secondaryArchSuffix
+	lib:libQt6Gui$secondaryArchSuffix
+	lib:libQt6Network$secondaryArchSuffix
+	lib:libQt6PrintSupport$secondaryArchSuffix
+	lib:libQt6Qml$secondaryArchSuffix
+	lib:libQt6QmlModels$secondaryArchSuffix
+	lib:libQt6Quick$secondaryArchSuffix
+	lib:libQt6QuickWidgets$secondaryArchSuffix
+	lib:libQt6Sql$secondaryArchSuffix
+	lib:libQt6WebChannel$secondaryArchSuffix
+	lib:libQt6WebEngineCore$secondaryArchSuffix
+	lib:libQt6WebEngineWidgets$secondaryArchSuffix
+	lib:libQt6Widgets$secondaryArchSuffix
+	lib:libssl$secondaryArchSuffix >= 3
+	lib:libstdc++$secondaryArchSuffix
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	devel:libssl$secondaryArchSuffix >= 3
+	extra_cmake_modules$secondaryArchSuffix >= 6
+	devel:libKF6Archive$secondaryArchSuffix
+	devel:libKF6I18n$secondaryArchSuffix
+	devel:libQt6Core$secondaryArchSuffix
+	devel:libQt6Gui$secondaryArchSuffix
+	devel:libQt6Network$secondaryArchSuffix
+	devel:libQt6PrintSupport$secondaryArchSuffix
+	devel:libQt6Qml$secondaryArchSuffix
+	devel:libQt6QmlModels$secondaryArchSuffix
+	devel:libQt6Quick$secondaryArchSuffix
+	devel:libQt6QuickWidgets$secondaryArchSuffix
+	devel:libQt6Sql$secondaryArchSuffix
+	devel:libQt6WebChannel$secondaryArchSuffix
+	devel:libQt6WebEngineCore$secondaryArchSuffix
+	devel:libQt6WebEngineWidgets$secondaryArchSuffix
+	devel:libQt6Widgets$secondaryArchSuffix
+	"
+BUILD_PREREQUIRES="
+	cmd:cmake
+	cmd:g++$secondaryArchSuffix
+	cmd:msgfmt
+	cmd:msgmerge
+	cmd:ninja
+	cmd:pkg_config$secondaryArchSuffix
+	cmd:sed
+	"
+
+defineDebugInfoPackage falkon$secondaryArchSuffix \
+	"$appsDir"/Falkon/Falkon \
+	"$appsDir"/Falkon/lib/libFalkonPrivate.so.$portVersion \
+	"$addOnsDir"/Qt6/falkon/AutoScroll.so \
+	"$addOnsDir"/Qt6/falkon/FlashCookieManager.so \
+	"$addOnsDir"/Qt6/falkon/GreaseMonkey.so \
+	"$addOnsDir"/Qt6/falkon/MouseGestures.so \
+	"$addOnsDir"/Qt6/falkon/PIM.so \
+	"$addOnsDir"/Qt6/falkon/StatusBarIcons.so \
+	"$addOnsDir"/Qt6/falkon/TabManager.so \
+	"$addOnsDir"/Qt6/falkon/VerticalTabs.so
+
+PATCH()
+{
+	unzip -o $sourceDir/../../additional-files/icons.zip -d $sourceDir
+}
+
+BUILD()
+{
+	cmake -S . -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX:PATH="$appsDir/Falkon" \
+		-DCMAKE_INSTALL_DATAROOTDIR:PATH="$dataDir" \
+		-DKDE_INSTALL_PLUGINDIR=$addOnsDir/Qt6 \
+		-DECM_DIR=/system/data/cmake/Modules/ECM/cmake \
+		-DBUILD_TESTING=OFF \
+		-DDISABLE_DBUS=ON
+	ninja -Cbuild $jobArgs
+}
+
+INSTALL()
+{
+	ninja -Cbuild install
+
+	mv $appsDir/Falkon/bin/falkon \
+		$appsDir/Falkon/Falkon
+	
+	rm -rf $appsDir/Falkon/bin
+
+	# cleanup
+	rm -rf $dataDir/{applications,icons,metainfo}
+
+	local APP_SIGNATURE="application/x-vnd.falkon"
+	local MAJOR="`echo "$portVersion" | cut -d. -f1`"
+	local MIDDLE="`echo "$portVersion" | cut -d. -f2`"
+	local MINOR="`echo "$portVersion" | cut -d. -f3`"
+	sed \
+		-e "s|@APP_SIGNATURE@|$APP_SIGNATURE|" \
+		-e "s|@MAJOR@|$MAJOR|" \
+		-e "s|@MIDDLE@|$MIDDLE|" \
+		-e "s|@MINOR@|$MINOR|" \
+		$portDir/additional-files/falkon.rdef.in > falkon.rdef
+
+	addResourcesToBinaries falkon.rdef \
+		$appsDir/Falkon/Falkon
+
+	addAppDeskbarSymlink $appsDir/Falkon/Falkon "Falkon"
+}
