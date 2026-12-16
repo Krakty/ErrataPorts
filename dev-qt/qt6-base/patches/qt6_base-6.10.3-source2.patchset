@@ -350,3 +350,123 @@ index 124e294..4b5910d 100644
 -- 
 2.56.1
 
+From 6050c6f9af088b4dc7bb5d40a3b023fdd9235d14 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:48:52 -0600
+Subject: [PATCH] Offscreen surfaces for OpenGL
+
+QHaikuOffscreenSurface existed but the integration never created it,
+so every QOffscreenSurface (Qt Quick's RHI asks for one) became a hidden
+QWindow and BWindow. Creating that window flushes the window system
+events, so other windows repainted through the RHI while Qt Quick was
+still setting up its context, and llvmpipe crashed in
+lp_rast_shade_quads_mask_sample (Falkon, QQuickWidget with QtWebEngine).
+
+Create offscreen surfaces with a buffer of at least 1x1 pixels and
+make them current at that size.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/platform/qhaikuglcontext.cpp        |  6 ++++--
+ src/platform/qhaikuintegration.cpp      | 15 +++++++++++++++
+ src/platform/qhaikuintegration.h        |  1 +
+ src/platform/qhaikuoffscreensurface.cpp |  6 ++++--
+ src/platform/qhaikuoffscreensurface.h   |  2 ++
+ 5 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/src/platform/qhaikuglcontext.cpp b/src/platform/qhaikuglcontext.cpp
+index f039ebd..f92214d 100644
+--- a/src/platform/qhaikuglcontext.cpp
++++ b/src/platform/qhaikuglcontext.cpp
+@@ -147,12 +147,14 @@ bool QHaikuGLContext::makeCurrent(QPlatformSurface *surface)
+ 
+ 	if (surfaceClass == QSurface::Window) {
+ 		QHaikuWindow *window = dynamic_cast<QHaikuWindow *>(surface);
+-		if (window->makeCurrent())
++		if (window && window->makeCurrent())
+ 			pixelBuffer = window->openGLBuffer();
+ 	} else {
+ 		QHaikuOffscreenSurface *offscreenSurface = dynamic_cast<QHaikuOffscreenSurface *>(surface);
+-		if (offscreenSurface->isValid())
++		if (offscreenSurface && offscreenSurface->isValid()) {
+ 			pixelBuffer = offscreenSurface->openGLBuffer();
++			size = offscreenSurface->bufferSize();
++		}
+ 	}
+ 
+ 	if (pixelBuffer == NULL)
+diff --git a/src/platform/qhaikuintegration.cpp b/src/platform/qhaikuintegration.cpp
+index d47b38f..8b4736e 100644
+--- a/src/platform/qhaikuintegration.cpp
++++ b/src/platform/qhaikuintegration.cpp
+@@ -336,6 +336,21 @@ QPlatformOpenGLContext *QHaikuIntegration::createPlatformOpenGLContext(QOpenGLCo
+ 	return nullptr;
+ }
+ 
++// Without this, QOffscreenSurface falls back to a hidden QWindow, and so a
++// BWindow whose creation flushes the window system events: Qt Quick then
++// repaints other windows in the middle of setting up its own context.
++QPlatformOffscreenSurface *QHaikuIntegration::createPlatformOffscreenSurface(QOffscreenSurface *surface) const
++{
++	if (!m_openGlEnabled)
++		return nullptr;
++	QHaikuOffscreenSurface *offscreenSurface = new QHaikuOffscreenSurface(surface);
++	if (!offscreenSurface->isValid()) {
++		delete offscreenSurface;
++		return nullptr;
++	}
++	return offscreenSurface;
++}
++
+ QAbstractEventDispatcher *QHaikuIntegration::createEventDispatcher() const
+ {
+     return createUnixEventDispatcher();
+diff --git a/src/platform/qhaikuintegration.h b/src/platform/qhaikuintegration.h
+index 1d4a8c2..057af86 100644
+--- a/src/platform/qhaikuintegration.h
++++ b/src/platform/qhaikuintegration.h
+@@ -78,6 +78,7 @@ public:
+     QPlatformWindow *createPlatformWindow(QWindow *window) const override;
+     QPlatformBackingStore *createPlatformBackingStore(QWindow *window) const override;
+     QPlatformOpenGLContext *createPlatformOpenGLContext(QOpenGLContext *context) const override;
++    QPlatformOffscreenSurface *createPlatformOffscreenSurface(QOffscreenSurface *surface) const override;
+     
+     QPlatformClipboard *clipboard() const override;
+ 
+diff --git a/src/platform/qhaikuoffscreensurface.cpp b/src/platform/qhaikuoffscreensurface.cpp
+index 3409e62..75752c7 100644
+--- a/src/platform/qhaikuoffscreensurface.cpp
++++ b/src/platform/qhaikuoffscreensurface.cpp
+@@ -45,8 +45,10 @@ QT_BEGIN_NAMESPACE
+ QHaikuOffscreenSurface::QHaikuOffscreenSurface(QOffscreenSurface *offscreenSurface)
+ 	: QPlatformOffscreenSurface(offscreenSurface)
+ {
+-	QSize size = offscreenSurface->size();
+-	m_offscreenBuffer = malloc(size.width() * size.height() * 4);
++	// An offscreen surface is usually only made current to work on
++	// framebuffer objects, so its size is often empty.
++	m_bufferSize = offscreenSurface->size().expandedTo(QSize(1, 1));
++	m_offscreenBuffer = malloc(m_bufferSize.width() * m_bufferSize.height() * 4);
+ }
+ 
+ QHaikuOffscreenSurface::~QHaikuOffscreenSurface()
+diff --git a/src/platform/qhaikuoffscreensurface.h b/src/platform/qhaikuoffscreensurface.h
+index fd86f40..7c75bfe 100644
+--- a/src/platform/qhaikuoffscreensurface.h
++++ b/src/platform/qhaikuoffscreensurface.h
+@@ -58,9 +58,11 @@ public:
+     bool isValid() const override { return m_offscreenBuffer != NULL; }
+ 
+ 	void *openGLBuffer() { return m_offscreenBuffer; }
++	QSize bufferSize() const { return m_bufferSize; }
+ 
+ private:
+ 	void* m_offscreenBuffer;
++	QSize m_bufferSize;
+ };
+ 
+ QT_END_NAMESPACE
+-- 
+2.56.1
+
