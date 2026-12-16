@@ -1,7 +1,7 @@
 From 491cd08f93cb1bf7661f4e3383261c99203a0070 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 15 Dec 2026 23:15:43 -0600
-Subject: [PATCH 1/8] Apply FreeBSD ports www/qt6-webengine patches
+Subject: [PATCH 1/9] Apply FreeBSD ports www/qt6-webengine patches
 
 Base for the Haiku port: FreeBSD ports commit fbb8b4880d68 (Qt 6.10.2,
 1037 patch files). 1034 applied as-is. Dropped: patch-security-rollup
@@ -30576,7 +30576,7 @@ index a318051eae..17acc15f43 100644
 From b6707a0b230bcb3acd277ff0c98cd3e31a81e8cc Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:23 -0600
-Subject: [PATCH 2/8] Haiku: Qt CMake and GN platform plumbing
+Subject: [PATCH 2/9] Haiku: Qt CMake and GN platform plumbing
 
 HAIKU joins the LINUX OR FREEBSD conditions, get_gn_os maps it to haiku,
 GCC is accepted, Vulkan and D-Bus are off, and the host toolchain template
@@ -30813,7 +30813,7 @@ index 17acc15f43..7db7b76a01 100644
 From 7e4d8894f39f8145f3a889ac4bfb08c8c38c9ce8 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:24 -0600
-Subject: [PATCH 3/8] Haiku: Chromium build configuration and build-time tools
+Subject: [PATCH 3/9] Haiku: Chromium build configuration and build-time tools
 
 current_os haiku sets is_linux, is_bsd and is_haiku. Adds the haiku compat
 include dir (pthread_np.h, sys/syscall.h, sys/sysmacros.h), links
@@ -31205,7 +31205,7 @@ index 6428021a61..4502857272 100644
 From 12be56df4b52e331f8d1a226233b541d8fd787fb Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:25 -0600
-Subject: [PATCH 4/8] Haiku: base, PartitionAlloc, abseil, perfetto and crypto
+Subject: [PATCH 4/9] Haiku: base, PartitionAlloc, abseil, perfetto and crypto
 
 Poll-only message pump with a pipe wakeup, Haiku process, metrics and
 sys_info backends, image_info for FILE_EXE, team_info for BeingDebugged,
@@ -32292,7 +32292,7 @@ index d0de29f3d8..3d54bc4988 100644
 From cc2458703c366b70f3caac84018b7ade61f40186 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:27 -0600
-Subject: [PATCH 5/8] Haiku: V8 platform port
+Subject: [PATCH 5/9] Haiku: V8 platform port
 
 V8_OS_HAIKU, platform-haiku.cc (image_info shared libraries), sampler
 register extraction from struct vregs, no WebAssembly trap handler, and
@@ -32472,7 +32472,7 @@ index 88884faabe..77cd4eab07 100644
 From 61976d1735b2d0d11eb33f02ccba284ce9ed206a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:28 -0600
-Subject: [PATCH 6/8] Haiku: media and graphics third-party libraries
+Subject: [PATCH 6/9] Haiku: media and graphics third-party libraries
 
 ffmpeg haiku/x64 configs (Linux ones without getauxval and
 sched_getaffinity), dav1d without CPU affinity, openh264 CPU count and
@@ -40530,7 +40530,7 @@ index be1b08a365..c5662e495e 100644
 From a91983344296f6cfd554b873ddbe472b140a3bda Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:30 -0600
-Subject: [PATCH 7/8] Haiku: content, services, net, media, sandbox and UI
+Subject: [PATCH 7/9] Haiku: content, services, net, media, sandbox and UI
 
 Haiku reuses the FreeBSD no-op SandboxLinux; network and multicast socket
 options map to what Haiku provides; no V4L2 capture, native fence sync,
@@ -41184,7 +41184,7 @@ index 0ca9e02955..8f511919d1 100644
 From fbb7f654ba6401945452f1680f88f2b0d94c11a7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:31 -0600
-Subject: [PATCH 8/8] Haiku: run without the Chromium sandbox
+Subject: [PATCH 8/9] Haiku: run without the Chromium sandbox
 
 Haiku has no seccomp, namespaces or setuid sandbox helper.
 
@@ -41209,6 +41209,47 @@ index edd2a74804..64812344cc 100644
      if (!disable_sandbox) {
  #if defined(Q_OS_LINUX)
          parsedCommandLine.AppendSwitch(sandbox::policy::switches::kDisableSetuidSandbox);
+-- 
+2.56.1
+
+
+From 50fe997eaf9a1879ad082c0bcaa107d8b846562b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:33:55 -0600
+Subject: [PATCH 9/9] Haiku: GPU rasterization with software compositing
+
+Haiku has no dma-buf, so Qt's scene graph cannot import the frames the
+GPU thread composites; the view stayed blank. Ask Chromium for software
+compositing on Haiku. Rasterization, canvas and WebGL still run on the
+GPU (ANGLE on the system EGL).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/core/web_engine_context.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/core/web_engine_context.cpp b/src/core/web_engine_context.cpp
+index 64812344cc..6507923467 100644
+--- a/src/core/web_engine_context.cpp
++++ b/src/core/web_engine_context.cpp
+@@ -959,7 +959,16 @@ WebEngineContext::WebEngineContext()
+     if (QQuickWindow::graphicsApi() == QSGRendererInterface::OpenGL && usingSupportedSGBackend()) {
+         const bool disableGpu = parsedCommandLine.HasSwitch(switches::kDisableGpu);
+         const bool usingVulkan = isFeatureEnabled(features::kVulkan.name, parsedCommandLine);
++#if defined(Q_OS_HAIKU)
++        // Haiku has no dma-buf, so the scene graph cannot import Chromium's GPU
++        // frames. Keep GPU rasterization and WebGL, and composite in software.
++        if (!disableGpu && !parsedCommandLine.HasSwitch(switches::kDisableGpuCompositing))
++            parsedCommandLine.AppendSwitch(switches::kDisableGpuCompositing);
++        Q_UNUSED(usingVulkan);
++        if (false) {
++#else
+         if (!disableGpu && !usingVulkan && !isGbmSupported()) {
++#endif
+ #if QT_CONFIG(webengine_vulkan)
+             QVulkanInstance vulkanInstance;
+             vulkanInstance.setApiVersion(QVersionNumber(1, 1));
 -- 
 2.56.1
 

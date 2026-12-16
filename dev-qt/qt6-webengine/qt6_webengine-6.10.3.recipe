@@ -20,8 +20,6 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
-ADDITIONAL_FILES="madvfix.c"
-
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -108,11 +106,7 @@ BUILD_PREREQUIRES="
 
 BUILD()
 {
-	# Only the build-time node needs this (see madvfix.c).
-	gcc -shared -fPIC -O2 -o $sourceDir/libmadvfix.so \
-		$portDir/additional-files/madvfix.c
-
-	export LD_PRELOAD=$sourceDir/libmadvfix.so
+	# The build-time node needs a libroot whose posix_madvise() takes MADV_FREE.
 	export NODEJS_EXECUTABLE=$(finddir B_SYSTEM_BIN_DIRECTORY)/node
 	export GN_EXECUTABLE=$PWD/build/install/bin/gn
 
@@ -145,7 +139,6 @@ BUILD()
 
 INSTALL()
 {
-	unset LD_PRELOAD
 	ninja -C build install
 
 	prepareInstalledDevelLibs \
