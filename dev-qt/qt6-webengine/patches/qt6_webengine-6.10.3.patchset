@@ -1,7 +1,7 @@
 From 491cd08f93cb1bf7661f4e3383261c99203a0070 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 15 Dec 2026 23:15:43 -0600
-Subject: [PATCH 01/12] Apply FreeBSD ports www/qt6-webengine patches
+Subject: [PATCH 01/13] Apply FreeBSD ports www/qt6-webengine patches
 
 Base for the Haiku port: FreeBSD ports commit fbb8b4880d68 (Qt 6.10.2,
 1037 patch files). 1034 applied as-is. Dropped: patch-security-rollup
@@ -30576,7 +30576,7 @@ index a318051eae..17acc15f43 100644
 From b6707a0b230bcb3acd277ff0c98cd3e31a81e8cc Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:23 -0600
-Subject: [PATCH 02/12] Haiku: Qt CMake and GN platform plumbing
+Subject: [PATCH 02/13] Haiku: Qt CMake and GN platform plumbing
 
 HAIKU joins the LINUX OR FREEBSD conditions, get_gn_os maps it to haiku,
 GCC is accepted, Vulkan and D-Bus are off, and the host toolchain template
@@ -30813,7 +30813,7 @@ index 17acc15f43..7db7b76a01 100644
 From 7e4d8894f39f8145f3a889ac4bfb08c8c38c9ce8 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:24 -0600
-Subject: [PATCH 03/12] Haiku: Chromium build configuration and build-time
+Subject: [PATCH 03/13] Haiku: Chromium build configuration and build-time
  tools
 
 current_os haiku sets is_linux, is_bsd and is_haiku. Adds the haiku compat
@@ -31206,7 +31206,7 @@ index 6428021a61..4502857272 100644
 From 12be56df4b52e331f8d1a226233b541d8fd787fb Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:25 -0600
-Subject: [PATCH 04/12] Haiku: base, PartitionAlloc, abseil, perfetto and
+Subject: [PATCH 04/13] Haiku: base, PartitionAlloc, abseil, perfetto and
  crypto
 
 Poll-only message pump with a pipe wakeup, Haiku process, metrics and
@@ -32294,7 +32294,7 @@ index d0de29f3d8..3d54bc4988 100644
 From cc2458703c366b70f3caac84018b7ade61f40186 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:27 -0600
-Subject: [PATCH 05/12] Haiku: V8 platform port
+Subject: [PATCH 05/13] Haiku: V8 platform port
 
 V8_OS_HAIKU, platform-haiku.cc (image_info shared libraries), sampler
 register extraction from struct vregs, no WebAssembly trap handler, and
@@ -32474,7 +32474,7 @@ index 88884faabe..77cd4eab07 100644
 From 61976d1735b2d0d11eb33f02ccba284ce9ed206a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:28 -0600
-Subject: [PATCH 06/12] Haiku: media and graphics third-party libraries
+Subject: [PATCH 06/13] Haiku: media and graphics third-party libraries
 
 ffmpeg haiku/x64 configs (Linux ones without getauxval and
 sched_getaffinity), dav1d without CPU affinity, openh264 CPU count and
@@ -40532,7 +40532,7 @@ index be1b08a365..c5662e495e 100644
 From a91983344296f6cfd554b873ddbe472b140a3bda Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:30 -0600
-Subject: [PATCH 07/12] Haiku: content, services, net, media, sandbox and UI
+Subject: [PATCH 07/13] Haiku: content, services, net, media, sandbox and UI
 
 Haiku reuses the FreeBSD no-op SandboxLinux; network and multicast socket
 options map to what Haiku provides; no V4L2 capture, native fence sync,
@@ -41186,7 +41186,7 @@ index 0ca9e02955..8f511919d1 100644
 From fbb7f654ba6401945452f1680f88f2b0d94c11a7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:31 -0600
-Subject: [PATCH 08/12] Haiku: run without the Chromium sandbox
+Subject: [PATCH 08/13] Haiku: run without the Chromium sandbox
 
 Haiku has no seccomp, namespaces or setuid sandbox helper.
 
@@ -41218,7 +41218,7 @@ index edd2a74804..64812344cc 100644
 From 50fe997eaf9a1879ad082c0bcaa107d8b846562b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 09:33:55 -0600
-Subject: [PATCH 09/12] Haiku: GPU rasterization with software compositing
+Subject: [PATCH 09/13] Haiku: GPU rasterization with software compositing
 
 Haiku has no dma-buf, so Qt's scene graph cannot import the frames the
 GPU thread composites; the view stayed blank. Ask Chromium for software
@@ -41259,7 +41259,7 @@ index 64812344cc..6507923467 100644
 From 8b388c2f2b1859b11c345e197921905cb3ccf6ad Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 12:56:08 -0600
-Subject: [PATCH 10/12] Haiku: GPU compositing through EGLImages
+Subject: [PATCH 10/13] Haiku: GPU compositing through EGLImages
 
 Haiku has no dma-buf for the scene graph to import Chromium's frames.
 When Qt runs on EGL, Chromium uses the same native EGL instead of ANGLE;
@@ -41472,7 +41472,7 @@ index 6507923467..8edb735381 100644
 From 2dff491b77ab46eda0207a815a4a645a651dfd4e Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 13:19:54 -0600
-Subject: [PATCH 11/12] Haiku: Chromium on Qt's EGL display
+Subject: [PATCH 11/13] Haiku: Chromium on Qt's EGL display
 
 An EGLImage only goes between contexts of one display, and the surfaceless
 platform display is a separate one, with its own screen. Use the default
@@ -41508,7 +41508,7 @@ index db6b76c2cf..bbc3b1f4db 100644
 From 32c73b8435988161707bb56b6676ede33186bd87 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 14:11:07 -0600
-Subject: [PATCH 12/12] Haiku: position-independent executables again
+Subject: [PATCH 12/13] Haiku: position-independent executables again
 
 runtime_loader now has static TLS for a PIE and the libraries it
 references with initial-exec TLS, so Chromium's executables link with
@@ -41540,6 +41540,51 @@ index 7d13b0898a..53e7f4c07b 100644
    if (is_android) {
      ldflags += [
        "-Bdynamic",
+-- 
+2.56.1
+
+
+From fe2b686f27bb7b3ed934d247444759809b9ea184 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:08:38 -0600
+Subject: [PATCH 13/13] Haiku: drop the terser worker-count workaround
+
+node's os.cpus() reports the CPUs on Haiku now (libuv), so the terser
+plugin's worker pool no longer needs a fallback.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ .../src/node_modules/@rollup/plugin-terser/dist/cjs/index.js    | 2 +-
+ .../src/node_modules/@rollup/plugin-terser/dist/es/index.js     | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/cjs/index.js b/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/cjs/index.js
+index 2db2094053..599b4b0cb6 100644
+--- a/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/cjs/index.js
++++ b/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/cjs/index.js
+@@ -70,7 +70,7 @@ class WorkerPool extends events.EventEmitter {
+         this.tasks = [];
+         this.workers = [];
+         this.freeWorkers = [];
+-        this.maxInstances = options.maxWorkers || os.cpus().length || 1;
++        this.maxInstances = options.maxWorkers || os.cpus().length;
+         this.filePath = options.filePath;
+         this.on(freeWorker, () => {
+             if (this.tasks.length > 0) {
+diff --git a/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/es/index.js b/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/es/index.js
+index 18e085c7f3..7296e677e6 100644
+--- a/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/es/index.js
++++ b/src/3rdparty/chromium/third_party/devtools-frontend/src/node_modules/@rollup/plugin-terser/dist/es/index.js
+@@ -65,7 +65,7 @@ class WorkerPool extends EventEmitter {
+         this.tasks = [];
+         this.workers = [];
+         this.freeWorkers = [];
+-        this.maxInstances = options.maxWorkers || cpus().length || 1;
++        this.maxInstances = options.maxWorkers || cpus().length;
+         this.filePath = options.filePath;
+         this.on(freeWorker, () => {
+             if (this.tasks.length > 0) {
 -- 
 2.56.1
 
