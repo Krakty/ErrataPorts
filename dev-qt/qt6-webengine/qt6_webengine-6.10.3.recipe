@@ -14,7 +14,7 @@ LICENSE="GNU LGPL v3
 	GNU GPL v2
 	GNU GPL v3
 	BSD (3-clause)"
-REVISION="1"
+REVISION="2"
 QT_MIRROR_URI="https://ftp.fau.de/qtproject/archive"
 SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebengine-everywhere-src-$portVersion.tar.xz"
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
