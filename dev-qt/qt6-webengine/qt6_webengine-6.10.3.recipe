@@ -109,6 +109,8 @@ BUILD()
 	# The build-time node needs a libroot whose posix_madvise() takes MADV_FREE.
 	export NODEJS_EXECUTABLE=$(finddir B_SYSTEM_BIN_DIRECTORY)/node
 	export GN_EXECUTABLE=$PWD/build/install/bin/gn
+	# Qt runs Chromium's ninja itself; give it haikuporter's job count.
+	export NINJAFLAGS="$jobArgs"
 
 	cmake -B build -S $sourceDir -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -132,7 +134,7 @@ BUILD()
 		-DFEATURE_webengine_system_icu=OFF \
 		-Wno-dev
 
-	find -name cmake_install.cmake -exec sed -i "s|set(CMAKE_INSTALL_PREFIX.*|set(CMAKE_INSTALL_PREFIX \"$prefix\")|" {} \;
+	find build -name cmake_install.cmake -exec sed -i "s|set(CMAKE_INSTALL_PREFIX.*|set(CMAKE_INSTALL_PREFIX \"$prefix\")|" {} \;
 
 	ninja -C build $jobArgs
 }
