@@ -31,6 +31,7 @@ GLOBAL_WRITABLE_FILES="
 	settings/ssh directory keep-old
 	settings/ssh/ssh_config keep-old
 	settings/ssh/sshd_config keep-old
+	var/run directory keep-old
 	"
 USER_SETTINGS_FILES="
 	settings/ssh directory
@@ -112,6 +113,8 @@ BUILD()
 INSTALL()
 {
 	make install-nokeys
+	# for the sshd pid file: Haiku has no var/run of its own
+	mkdir -p $prefix/var/run
 	mkdir -p $postInstallDir
 	cp -f $portDir/additional-files/sshd_keymaker.sh $postInstallDir
 	cp -f $portDir/additional-files/fix_openssh_config_paths.sh $postInstallDir
