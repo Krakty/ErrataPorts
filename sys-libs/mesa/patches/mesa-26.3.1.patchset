@@ -8332,3 +8332,60 @@ index 8ffa675..c8562b8 100644
 -- 
 2.56.1
 
+From 88ee9c767fd9cc39ad9f94ca836720f10ae22b80 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:40:37 -0600
+Subject: [PATCH] hgl: plain memory for display targets without an app_server
+ connection
+
+The software winsys made every display target a BBitmap, which needs a
+BApplication's app_server connection; libbe stopped the process with
+"You need to have a valid app_server connection first!" when a program
+without one made an EGL pbuffer or surfaceless context current on
+softpipe or llvmpipe. Such a program has no window to show the target
+in, so plain memory is enough.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp b/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
+index db026df..36e7ce0 100644
+--- a/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
++++ b/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
+@@ -39,6 +39,7 @@
+ 
+ #include "hgl_sw_winsys.h"
+ 
++#include <Application.h>
+ #include <Bitmap.h>
+ #include <OS.h>
+ 
+@@ -128,7 +129,10 @@ hgl_winsys_displaytarget_create(struct sw_winsys* winsys,
+ 	haikuDisplayTarget->stride = align(formatStride, alignment);
+ 	haikuDisplayTarget->size = haikuDisplayTarget->stride * blockSize;
+ 
+-	if (textureUsage & PIPE_BIND_DISPLAY_TARGET) {
++	// A BBitmap needs an app_server connection, which only a BApplication
++	// has. Without one there is no window to show the target in either
++	// (EGL pbuffers and surfaceless contexts), so plain memory will do.
++	if ((textureUsage & PIPE_BIND_DISPLAY_TARGET) != 0 && be_app != NULL) {
+ 		haikuDisplayTarget->data = NULL;
+ 		haikuDisplayTarget->bitmap = new BBitmap(
+ 			BRect(0, 0, width - 1, height - 1),
+@@ -222,6 +226,9 @@ hgl_winsys_displaytarget_display(struct sw_winsys* winsys,
+ 	struct haiku_displaytarget* haikuDisplayTarget
+ 		= hgl_sw_displaytarget(displayTarget);
+ 
++	if (haikuDisplayTarget->bitmap == NULL)
++		return;
++
+ 	BitmapHook *context = (BitmapHook*)contextPrivate;
+ 	context->SetBitmap(haikuDisplayTarget->bitmap);
+ }
+-- 
+2.56.1
+
