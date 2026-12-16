@@ -249,3 +249,72 @@ index 22c1659..60bed64 100644
 -- 
 2.56.1
 
+From cbea2768fdb9c52ed4fb568da3d53a73b072f1aa Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 15:16:36 -0600
+Subject: [PATCH] Haiku: let the test suite finish
+
+uv_fs_event_start() is not implemented on Haiku (UV_ENOSYS), so the
+fs_event and fork_fs_events tests are skipped with NO_FS_EVENTS as on
+the other platforms without file system watching.
+
+A test that crashes or aborts on Haiku is stopped by the debug_server,
+which waits for the user. SIGTERM is not acted upon while the team is
+stopped, so the runner waited for such a test forever after its
+timeout. Use SIGKILL on Haiku.
+---
+ test/runner-unix.c | 14 ++++++++++++++
+ test/task.h        |  3 ++-
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/test/runner-unix.c b/test/runner-unix.c
+index 3d14cb6..7e04c55 100644
+--- a/test/runner-unix.c
++++ b/test/runner-unix.c
+@@ -334,7 +334,15 @@ int process_wait(process_info_t* vec, int n, int timeout) {
+     /* Timeout. Kill all the children. */
+     for (i = 0; i < n; i++) {
+       p = &vec[i];
++#if defined(__HAIKU__)
++      /* A child that crashed or aborted is stopped by the debug_server,
++       * which waits for the user to decide what to do with it. SIGTERM is
++       * not acted upon until the team runs again, so the runner would wait
++       * for it forever. */
++      kill(p->pid, SIGKILL);
++#else
+       kill(p->pid, SIGTERM);
++#endif
+     }
+     retval = -2;
+   }
+@@ -426,7 +434,13 @@ char* process_get_name(process_info_t *p) {
+ 
+ /* Terminate process `p`. */
+ int process_terminate(process_info_t *p) {
++#if defined(__HAIKU__)
++  /* See process_wait(): SIGTERM does not end a team stopped in the
++   * debug_server. */
++  return kill(p->pid, SIGKILL);
++#else
+   return kill(p->pid, SIGTERM);
++#endif
+ }
+ 
+ 
+diff --git a/test/task.h b/test/task.h
+index 45674ff..c67657d 100644
+--- a/test/task.h
++++ b/test/task.h
+@@ -385,7 +385,8 @@ UNUSED static int can_ipv6(void) {
+   return supported;
+ }
+ 
+-#if defined(__CYGWIN__) || defined(__MSYS__) || defined(__PASE__) || defined(__QNX__)
++#if defined(__CYGWIN__) || defined(__MSYS__) || defined(__PASE__) || defined(__QNX__) || \
++    defined(__HAIKU__)
+ # define NO_FS_EVENTS "Filesystem watching not supported on this platform."
+ #endif
+ 
+-- 
+2.56.1
+
