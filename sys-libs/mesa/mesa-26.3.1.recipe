@@ -6,7 +6,7 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="6"
+REVISION="7"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 PATCHES="mesa-$portVersion.patchset"
@@ -110,8 +110,8 @@ BUILD()
 	# compiles shaders with ACO; LLVM stays for llvmpipe and lavapipe.
 	local galliumDrivers=llvmpipe amdOptions=
 	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
-		galliumDrivers=llvmpipe,radeonsi
-		amdOptions="-Damdgpu-haiku=true -Damd-use-llvm=false"
+		galliumDrivers=llvmpipe,radeonsi,virgl
+		amdOptions="-Damdgpu-haiku=true -Damd-use-llvm=false -Dvirgl-haiku=true"
 	fi
 
 	meson build \
