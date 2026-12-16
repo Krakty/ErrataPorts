@@ -1210,3 +1210,67 @@ index b43b1b3..4629f1f 100644
 -- 
 2.56.0
 
+From 7070e1bf7feb37d2380c13b4de5eee0076671ab7 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 13:40:17 -0600
+Subject: [PATCH] sshd: make missing default host keys at startup on Haiku
+
+Haiku starts sshd at boot. On the first boot of a new installation
+that is before the post-install script sshd_keymaker.sh has made the
+host keys (package_daemon runs post-install scripts after the first
+boot processing of all packages), sshd exits without host keys, and
+nothing starts it again. Run ssh-keygen -A first if a default host key
+is missing.
+---
+ Makefile.in |  1 +
+ sshd.c      | 22 ++++++++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/Makefile.in b/Makefile.in
+index ffc13e0..e278705 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -41,6 +41,7 @@ PATHS= -DSSHDIR=\"$(sysconfdir)\" \
+ 	-D_PATH_SFTP_SERVER=\"$(SFTP_SERVER)\" \
+ 	-D_PATH_SSH_KEY_SIGN=\"$(SSH_KEYSIGN)\" \
+ 	-D_PATH_SSHD_SESSION=\"$(SSHD_SESSION)\" \
++	-D_PATH_SSH_KEYGEN=\"$(bindir)/ssh-keygen$(EXEEXT)\" \
+ 	-D_PATH_SSHD_AUTH=\"$(SSHD_AUTH)\" \
+ 	-D_PATH_SSH_PKCS11_HELPER=\"$(SSH_PKCS11_HELPER)\" \
+ 	-D_PATH_SSH_SK_HELPER=\"$(SSH_SK_HELPER)\" \
+diff --git a/sshd.c b/sshd.c
+index da2aba9..70071aa 100644
+--- a/sshd.c
++++ b/sshd.c
+@@ -1600,6 +1600,28 @@ main(int ac, char **av)
+ 	if (do_dump_cfg)
+ 		print_config(&connection_info);
+ 
++#if defined(__HAIKU__) && defined(_PATH_SSH_KEYGEN)
++	/*
++	 * Haiku starts sshd at boot. On the first boot that can be before
++	 * the package's post-install script has made the host keys, and
++	 * nothing starts sshd again later. Make the missing default host
++	 * keys here, as that script does with "ssh-keygen -A".
++	 */
++	if (!test_flag && !do_dump_cfg) {
++		for (i = 0; i < options.num_host_key_files; i++) {
++			if (options.host_key_files[i] != NULL &&
++			    !options.host_key_file_userprovided[i] &&
++			    access(options.host_key_files[i], F_OK) != 0)
++				break;
++		}
++		if (i < options.num_host_key_files) {
++			logit("Generating missing host keys");
++			if (system(_PATH_SSH_KEYGEN " -A") != 0)
++				error("%s -A failed", _PATH_SSH_KEYGEN);
++		}
++	}
++#endif
++
+ 	/* load host keys */
+ 	sensitive_data.host_keys = xcalloc(options.num_host_key_files,
+ 	    sizeof(struct sshkey *));
+-- 
+2.56.1
+
