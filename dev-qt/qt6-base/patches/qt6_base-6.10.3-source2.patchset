@@ -960,3 +960,59 @@ index dfbd9b7..11a629b 100644
 -- 
 2.56.1
 
+From a1736a660f0d79cf508a1c57cd959153d79efb2c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:06:57 -0600
+Subject: [PATCH] System tray: no icon for hidden tray icons, no duplicate
+ icons
+
+updateIcon() installed the Deskbar replicant even when it was called
+before init() (a QSystemTrayIcon that is never shown, or hidden):
+QMPlay2 with the tray icon turned off still got a Deskbar icon, and
+since the looper did not exist yet it had no messenger, so it had no
+menu and ignored clicks. Only remember the icon until init() ran.
+
+After five missed 'LIVE' heartbeats the 'PULS' handler forgot the
+replicant id and installed a new replicant without removing the old
+one; when the heartbeats were only late, a second icon appeared.
+Remove the old replicant first. (HaikuPorts #13601)
+---
+ src/platform/qhaikusystemtrayicon.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/platform/qhaikusystemtrayicon.cpp b/src/platform/qhaikusystemtrayicon.cpp
+index bc90328..710aa78 100644
+--- a/src/platform/qhaikusystemtrayicon.cpp
++++ b/src/platform/qhaikusystemtrayicon.cpp
+@@ -169,6 +169,14 @@ QHaikuSystemTrayIcon::updateIcon(const QIcon &qicon)
+ 
+     currentIcon = qicon;
+ 
++	// Qt calls updateIcon() also for a tray icon that is not shown (before
++	// init(), or after cleanup()). Only remember the icon then: installing
++	// the replicant here put an icon without a messenger (no menu, no
++	// clicks) into the Deskbar for hidden tray icons. init() is followed by
++	// another updateIcon() that installs it.
++	if (looper == NULL)
++		return;
++
+ 	BDeskbar deskbar;
+ 	QSize trayIconSize = QSize(deskbar.MaxItemHeight(), deskbar.MaxItemHeight());
+     QSize size = qicon.actualSize(trayIconSize);
+@@ -272,6 +280,13 @@ QHaikuSystemTrayIcon::haikuEvents(BMessage *message)
+ 		liveFactor--;
+ 		if(liveFactor < -5) {		//Reinstallation time
+ 			liveFactor = 0;
++			// Remove the old replicant before installing a new one: when
++			// the heartbeats were only late (a busy Deskbar), it is still
++			// there and a second icon appeared next to it.
++			if (replicantId > 0) {
++				BDeskbar deskbar;
++				deskbar.RemoveItem(replicantId);
++			}
+ 			replicantId = -1;
+ 			installIcon();
+ 			liveFactor = 0;
+-- 
+2.56.1
+
