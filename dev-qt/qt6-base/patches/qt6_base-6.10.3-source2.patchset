@@ -250,3 +250,43 @@ index 0744ff9..1c388f9 100644
 -- 
 2.56.0
 
+From 2bea5bbddee7e3703cebc8bf38b8ea189a3afd92 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:14:32 -0600
+Subject: [PATCH] Key events follow the keyboard layout
+
+The Qt key of a key event came from a scan code table of the US layout,
+so with another keymap shortcuts were bound to the US positions: with
+Dvorak, Ctrl+Z (Alt+Z on Haiku) fired on the physical Z key, which types
+';', and not on the key that types 'z' (HaikuPorts #15116). For keys that
+type a printable ASCII character, use the character the active keymap
+gives the key without modifiers (raw_char).
+---
+ src/platform/qhaikuwindow.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/platform/qhaikuwindow.cpp b/src/platform/qhaikuwindow.cpp
+index 65365a9..79115ac 100644
+--- a/src/platform/qhaikuwindow.cpp
++++ b/src/platform/qhaikuwindow.cpp
+@@ -176,6 +176,17 @@ void QtHaikuWindow::DispatchMessage(BMessage *msg, BHandler *handler)
+ 				if(msg->FindString("bytes", &bytes) == B_OK)
+ 					text = QString::fromUtf8(bytes);
+ 				uint32 qt_keycode = translateKeyCode(key);
++				// The scan code table describes the US layout. For keys that
++				// type a character, take the key from the character the
++				// active keymap gives the key without modifiers, so that
++				// shortcuts like Ctrl+Z follow the keyboard layout.
++				int32 rawChar;
++				if (qt_keycode > Qt::Key_Space && qt_keycode <= Qt::Key_AsciiTilde
++					&& msg->FindInt32("raw_char", &rawChar) == B_OK
++					&& rawChar > ' ' && rawChar <= '~') {
++					qt_keycode = rawChar >= 'a' && rawChar <= 'z'
++						? rawChar - 'a' + 'A' : rawChar;
++				}
+ 				if (qt_keycode == Qt::Key_Print)
+ 					break;
+ 				if (qt_keycode == Qt::Key_Tab && modifiers & B_CONTROL_KEY)
+-- 
+2.56.1
+
