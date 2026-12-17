@@ -171,6 +171,7 @@ INSTALL()
 	# Spellcheck dictionary (Chromium's .bdic format) from myspell's en_US.
 	mkdir -p $dataDir/Qt6/qtwebengine_dictionaries
 	LIBRARY_PATH="$libDir:${LIBRARY_PATH:-%A/lib:/boot/system/non-packaged/lib:/boot/system/lib}" \
+	QT_WEBENGINE_ICU_DATA_DIR=$dataDir/Qt6/resources \
 		$libDir/Qt6/qwebengine_convert_dict \
 		$(finddir B_SYSTEM_DATA_DIRECTORY)/hunspell/en_US.dic \
 		$dataDir/Qt6/qtwebengine_dictionaries/en-US.bdic
