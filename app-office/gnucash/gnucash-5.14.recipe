@@ -3,7 +3,7 @@ DESCRIPTION="Allows you to track bank accounts, stocks, income and expenses."
 HOMEPAGE="https://www.gnucash.org"
 COPYRIGHT="2001–2024 The GnuCash Project"
 LICENSE="GNU GPL v2"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://sourceforge.net/projects/gnucash/files/gnucash%20(stable)/$portVersion/gnucash-$portVersion.tar.bz2"
 CHECKSUM_SHA256="0c6fd20214da86a9a0443359f7b62d9a2bd4ed802fd680853da4b757a371ac91"
 PATCHES="gnucash-$portVersion.patchset"
@@ -145,6 +145,16 @@ INSTALL()
 {
 	cd build
 	GUILE_EXTENSIONS_PATH=$PWD/lib:$PWD/lib/gnucash ninja install
+
+	# The environment file sets XDG_DATA_DIRS to {GNC_HOME}/share and the
+	# Linux directories: on Haiku that hides the data directories from GLib
+	# and GTK, GSettings finds no schema and GnuCash crashed at start in
+	# g_settings_schema_unref(NULL), then in GTK's icon loading.
+	local dataDirs="/boot/home/config/non-packaged/data;/boot/home/config/data"
+	dataDirs+=";/boot/system/non-packaged/data;/boot/system/data"
+	sed -i "s|^XDG_DATA_DIRS=.*|XDG_DATA_DIRS={GNC_HOME}/data;{XDG_DATA_DIRS};$dataDirs|" \
+		$settingsDir/gnucash/environment
+	grep -q "^XDG_DATA_DIRS=.*;/boot/system/data$" $settingsDir/gnucash/environment
 
 	mkdir -p $appsDir
 	mv $prefix/bin/gnucash $appsDir/GnuCash
