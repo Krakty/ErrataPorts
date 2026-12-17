@@ -13,7 +13,7 @@ use behind a firewall with shared NFS home directories."
 HOMEPAGE="https://freedesktop.org/wiki/Software/dbus/"
 COPYRIGHT="2014 Red Hat, Inc."
 LICENSE="GNU GPL v2"
-REVISION="8"
+REVISION="9"
 SOURCE_URI="https://dbus.freedesktop.org/releases/dbus/dbus-$portVersion.tar.xz"
 CHECKSUM_SHA256="0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2"
 PATCHES="dbus-$portVersion.patchset"
@@ -21,6 +21,17 @@ ADDITIONAL_FILES="
 	systemlaunch.in
 	userlaunch.in
 	"
+
+# The buses' sockets and the machine id live in the writable
+# /boot/system/var (the package's own var/ is read-only). The launch jobs
+# create the directories and the machine id before they start the daemons,
+# so this doesn't depend on a post-install script having run. Clients find
+# the session bus at a fixed path: Haiku has no login session that could
+# pass DBUS_SESSION_BUS_ADDRESS on, and "autolaunch:" needs X11.
+dbusStateDir="/boot/system/var"
+dbusRunDir="$dbusStateDir/run/dbus"
+dbusMachineIdDir="$dbusStateDir/lib/dbus"
+dbusSessionBusAddress="unix:path=$dbusRunDir/session_bus_socket"
 
 ARCHITECTURES="all ?x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -56,10 +67,6 @@ REQUIRES="
 	haiku$secondaryArchSuffix
 	lib:libexecinfo$secondaryArchSuffix
 	lib:libexpat$secondaryArchSuffix
-	lib:libffi$secondaryArchSuffix
-	lib:libglib_2.0$secondaryArchSuffix
-	lib:libiconv$secondaryArchSuffix
-	lib:libz$secondaryArchSuffix
 	"
 
 PROVIDES_devel="
@@ -114,6 +121,10 @@ BUILD()
 		$cmakeDirArgs \
 		-DCMAKE_INSTALL_BINDIR=$prefix/bin \
 		-DDBUS_RELOCATABLE=OFF \
+		-DCMAKE_INSTALL_LOCALSTATEDIR=$dbusStateDir \
+		-DCMAKE_INSTALL_RUNSTATEDIR=$dbusStateDir/run \
+		-DDBUS_SESSION_BUS_LISTEN_ADDRESS=$dbusSessionBusAddress \
+		-DDBUS_SESSION_BUS_CONNECT_ADDRESS=$dbusSessionBusAddress \
 		-DCMAKE_INSTALL_DOCDIR=$documentationDir/packages/dbus \
 		-DDocBookXSL_DIR=/system/data/xml/docbook/xsl-stylesheets-1.79.2
 
@@ -122,7 +133,13 @@ BUILD()
 
 INSTALL()
 {
-	make -C build install
+	# The state directories are outside the package: install into a
+	# staging dir and take only the package's own files from there.
+	make -C build install DESTDIR=$sourceDir/destdir
+	cp -a $sourceDir/destdir$prefix/. $prefix
+	mkdir -p $sysconfDir
+	cp -a $sourceDir/destdir$sysconfDir/. $sysconfDir
+	rm -rf $sourceDir/destdir
 
 	prepareInstalledDevelLib \
 		libdbus-1
@@ -141,10 +158,14 @@ INSTALL()
 	sed \
 		-e "s|@APP@|dbus-system|" \
 		-e "s|@BIN@|/bin/dbus-daemon$secondaryArchSuffix|" \
+		-e "s|@UUIDGEN@|/bin/dbus-uuidgen$secondaryArchSuffix|" \
+		-e "s|@RUN_DIR@|$dbusRunDir|g" \
+		-e "s|@MACHINE_ID_DIR@|$dbusMachineIdDir|g" \
 		$portDir/additional-files/systemlaunch.in > $dataDir/launch/dbus
 	sed \
 		-e "s|@APP@|dbus-user|" \
 		-e "s|@BIN@|/bin/dbus-daemon$secondaryArchSuffix|" \
+		-e "s|@RUN_DIR@|$dbusRunDir|g" \
 		$portDir/additional-files/userlaunch.in > $dataDir/user_launch/dbus
 	sed -i \
 		-e 's|user="root"|user="baron"|g' \

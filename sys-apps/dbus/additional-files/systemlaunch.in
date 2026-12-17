@@ -1,5 +1,5 @@
 job x-vnd.@APP@ {
-	launch @BIN@ --system --nofork --nopidfile --syslog-only
+	launch /bin/sh -c "mkdir -p @RUN_DIR@ @MACHINE_ID_DIR@ && @UUIDGEN@ --ensure && exec @BIN@ --system --nofork --nopidfile --syslog-only"
 	no_safemode
 	legacy
 	on {
