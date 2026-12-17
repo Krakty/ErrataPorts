@@ -189,7 +189,8 @@ INSTALL()
 
 	# build platform plugins
 	PATH=$PATH:$binDir:$libDir/Qt6
-	export LIBRARY_PATH=$LIBRARY_PATH:$libDir
+	# the freshly installed qmake6 needs the freshly installed Qt libraries
+	export LIBRARY_PATH="$libDir:${LIBRARY_PATH:-%A/lib:/boot/system/non-packaged/lib:/boot/system/lib}"
 	mkdir -p $sourceDir2/build
 	cd $sourceDir2/build
 	qmake6 ../src

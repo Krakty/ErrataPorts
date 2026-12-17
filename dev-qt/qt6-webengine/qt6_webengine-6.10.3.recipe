@@ -123,6 +123,9 @@ PATCH()
 		--strip-components=1 -C $sourceDir
 	patch -p1 -d $sourceDir \
 		< $portBaseDir/additional-files/swiftshader-third_party-haiku.patch
+	# The source tree's .gitignore hides these; add them so haikuporter's
+	# patch-function commit records them.
+	git -C $sourceDir add -f src/3rdparty/chromium/third_party/swiftshader/third_party
 }
 
 BUILD()
