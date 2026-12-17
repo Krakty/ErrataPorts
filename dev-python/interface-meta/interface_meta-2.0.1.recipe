@@ -1,0 +1,51 @@
+SUMMARY="Convenience metaclass for well-documented extensible interfaces"
+DESCRIPTION="interface_meta provides a convenient way to expose an extensible API with \
+enforced method signatures and consistent documentation. It is used by formulaic."
+HOMEPAGE="https://github.com/matthewwardrop/interface_meta"
+COPYRIGHT="2019-2025 Matthew Wardrop"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portVersionedName-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="f38016bef9a4429b6d0792d809be7b65e9781820c674bf7f463999086b6e6323"
+
+ARCHITECTURES="any"
+DISABLE_SOURCE_PACKAGE="yes"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix $portName-$portVersion-*-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}
