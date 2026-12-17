@@ -65,8 +65,10 @@ REQUIRES="
 	lib:libsqlite3$secondaryArchSuffix
 	lib:libssl$secondaryArchSuffix
 	lib:libstdc++$secondaryArchSuffix
-	lib:libvulkan$secondaryArchSuffix
-		# not linked: QtGui loads the Vulkan loader at runtime (QVulkanInstance)
+	vulkan_loader$secondaryArchSuffix
+		# by package name: nothing links libvulkan, QtGui loads the Vulkan
+		# loader at runtime (QVulkanInstance), so a lib:libvulkan requirement
+		# fails the strict packaging policy (requirement not used)
 	lib:libz$secondaryArchSuffix
 	lib:libzstd$secondaryArchSuffix
 	"
