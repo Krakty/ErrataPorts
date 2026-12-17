@@ -187,3 +187,41 @@ index 6e46500..3909c17 100644
 -- 
 2.50.1
 
+
+From 2159b47c4714269cebb5b81a79ae8c4fd35bfc65 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 14:02:56 -0600
+Subject: [PATCH] Haiku: find socketpair() in libnetwork
+
+The configure check looked for socketpair() in libroot only, so
+HAVE_SOCKETPAIR was not defined on Haiku and _dbus_socketpair() always
+failed with "not implemented on this OS": dbus-daemon --session exits
+at startup ("Unable to create reload pipe") and dbus-launch and
+dbus-run-session can't work.
+---
+ cmake/ConfigureChecks.cmake | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/cmake/ConfigureChecks.cmake b/cmake/ConfigureChecks.cmake
+index b7f3702..75af1a8 100644
+--- a/cmake/ConfigureChecks.cmake
++++ b/cmake/ConfigureChecks.cmake
+@@ -69,7 +69,15 @@ check_symbol_exists(setlocale    "locale.h"         HAVE_SETLOCALE)          #
+ check_symbol_exists(setresuid    "unistd.h"                  HAVE_SETRESUID)
+ check_symbol_exists(setrlimit    "sys/resource.h"   HAVE_SETRLIMIT)          #  dbus-sysdeps.c, dbus-sysdeps-win.c, test/test-segfault.c
+ check_symbol_exists(setrlimit    "sys/resource.h;sys/time.h" HAVE_SETRLIMIT)
++# socketpair() is in libnetwork on Haiku
++if(HAIKU)
++    set(CMAKE_REQUIRED_LIBRARIES_SAVE ${CMAKE_REQUIRED_LIBRARIES})
++    list(APPEND CMAKE_REQUIRED_LIBRARIES network)
++endif()
+ check_symbol_exists(socketpair   "sys/socket.h"     HAVE_SOCKETPAIR)         #  dbus-sysdeps.c
++if(HAIKU)
++    set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_REQUIRED_LIBRARIES_SAVE})
++endif()
+ check_symbol_exists(unsetenv     "stdlib.h"         HAVE_UNSETENV)           #  dbus-sysdeps.c
+ check_symbol_exists(writev       "sys/uio.h"        HAVE_WRITEV)             #  dbus-sysdeps.c, dbus-sysdeps-win.c
+ 
+-- 
+2.56.1
+
