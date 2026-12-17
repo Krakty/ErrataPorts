@@ -24,14 +24,15 @@ PROVIDES="
 REQUIRES="
 	haiku$secondaryArchSuffix
 	lib:libcrypto$secondaryArchSuffix >= 3
+	lib:libGL$secondaryArchSuffix
+	lib:libintl$secondaryArchSuffix
 	lib:libKF6Archive$secondaryArchSuffix
-	lib:libKF6I18n$secondaryArchSuffix
 	lib:libQt6Core$secondaryArchSuffix
 	lib:libQt6Gui$secondaryArchSuffix
 	lib:libQt6Network$secondaryArchSuffix
+	lib:libQt6Positioning$secondaryArchSuffix
 	lib:libQt6PrintSupport$secondaryArchSuffix
 	lib:libQt6Qml$secondaryArchSuffix
-	lib:libQt6QmlModels$secondaryArchSuffix
 	lib:libQt6Quick$secondaryArchSuffix
 	lib:libQt6QuickWidgets$secondaryArchSuffix
 	lib:libQt6Sql$secondaryArchSuffix
@@ -39,7 +40,6 @@ REQUIRES="
 	lib:libQt6WebEngineCore$secondaryArchSuffix
 	lib:libQt6WebEngineWidgets$secondaryArchSuffix
 	lib:libQt6Widgets$secondaryArchSuffix
-	lib:libssl$secondaryArchSuffix >= 3
 	lib:libstdc++$secondaryArchSuffix
 	"
 
