@@ -1,0 +1,37 @@
+From 7d9f6536c9c8d73129ce7e61876f99c7aa01ee73 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:22:06 -0600
+Subject: [PATCH] Copy the provider name before unloading the plugin
+
+ProviderManager::unloadAll() kept the provider's name() and logged it
+after deleting the ProviderItem, which unloads the plugin. Providers
+return QStringLiteral names, so the QString pointed into the unmapped
+plugin and QString::arg() crashed at application exit on Haiku (Psi+).
+Detach the string first.
+
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/qca_plugin.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/qca_plugin.cpp b/src/qca_plugin.cpp
+index 9341866..f028048 100644
+--- a/src/qca_plugin.cpp
++++ b/src/qca_plugin.cpp
+@@ -490,8 +490,11 @@ void ProviderManager::unloadAll()
+     }
+ 
+     while (!providerItemList.isEmpty()) {
+-        ProviderItem *i    = providerItemList.first();
+-        const QString name = i->p->name();
++        ProviderItem *i = providerItemList.first();
++        // The name is usually a QStringLiteral, whose characters live in the
++        // plugin; take a copy before deleting the item unloads the plugin.
++        QString name = i->p->name();
++        name.detach();
+         delete i;
+         providerItemList.removeFirst();
+         providerList.removeFirst();
+-- 
+2.56.1
+
