@@ -240,3 +240,67 @@ index 21ec195..bb2fd1f 100644
 -- 
 2.27.0
 
+From 73cba619acac284965b0134da53e010e7e174f31 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:37:34 -0600
+Subject: Don't free a NULL evdns base on session close
+
+evdns_base_new() returns NULL when it cannot read the resolver
+configuration (on Haiku libevent looked for the missing /etc/resolv.conf),
+and evdns_base_free(NULL) crashes, so Transmission crashed on quit.
+---
+ libtransmission/session.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/libtransmission/session.c b/libtransmission/session.c
+index 398ce7d..e08329f 100644
+--- a/libtransmission/session.c
++++ b/libtransmission/session.c
+@@ -1992,8 +1992,13 @@ static void sessionCloseImplFinish(tr_session* session)
+     session->saveTimer = NULL;
+ 
+     /* we had to wait until UDP trackers were closed before closing these: */
+-    evdns_base_free(session->evdns_base, 0);
+-    session->evdns_base = NULL;
++    /* evdns_base_new() returns NULL when it cannot read the resolver
++       configuration, and evdns_base_free() does not accept NULL */
++    if (session->evdns_base != NULL)
++    {
++        evdns_base_free(session->evdns_base, 0);
++        session->evdns_base = NULL;
++    }
+     tr_tracker_udp_close(session);
+     tr_udpUninit(session);
+ 
+-- 
+2.56.1
+
+From adac272759b63b6886a8e1c54188f9164a71923b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:29:50 -0600
+Subject: Declare valloc() on Haiku
+
+Haiku declares valloc() in <malloc.h>. Without the declaration GCC 14+
+stops with an implicit declaration error, and older compilers truncated
+the returned pointer to int on 64-bit.
+---
+ libtransmission/utils.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/libtransmission/utils.c b/libtransmission/utils.c
+index 182bc64..ef2263c 100644
+--- a/libtransmission/utils.c
++++ b/libtransmission/utils.c
+@@ -33,6 +33,9 @@
+ #else
+ #include <sys/time.h>
+ #include <unistd.h> /* getpagesize() */
++#ifdef __HAIKU__
++#include <malloc.h> /* valloc() */
++#endif
+ #endif
+ 
+ #ifdef HAVE_ICONV
+-- 
+2.56.1
+
