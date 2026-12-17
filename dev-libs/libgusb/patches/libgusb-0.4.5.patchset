@@ -1,0 +1,89 @@
+From 959f97170af6c25d683d0a373361787aca8df234 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:24:25 -0600
+Subject: Release idle_events and its mutex in finalize, not
+ dispose
+
+GObject may run dispose more than once (g_object_run_dispose(), reference
+cycles).  g_usb_context_dispose() cleared idle_events_mutex every time;
+GLib's g_mutex_clear() frees the mutex on platforms without futexes, such
+as Haiku, so the second dispose freed it again and the process aborted
+with "double free" (haikuports/haikuports#14937).
+---
+ gusb/gusb-context.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/gusb/gusb-context.c b/gusb/gusb-context.c
+index eeac93e..0e6f172 100644
+--- a/gusb/gusb-context.c
++++ b/gusb/gusb-context.c
+@@ -139,10 +139,22 @@ g_usb_context_dispose(GObject *object)
+ 	g_clear_pointer(&priv->dict_usb_ids, g_hash_table_unref);
+ 	g_clear_pointer(&priv->dict_replug, g_hash_table_unref);
+ 	g_clear_pointer(&priv->ctx, libusb_exit);
++
++	G_OBJECT_CLASS(g_usb_context_parent_class)->dispose(object);
++}
++
++static void
++g_usb_context_finalize(GObject *object)
++{
++	GUsbContext *self = G_USB_CONTEXT(object);
++	GUsbContextPrivate *priv = GET_PRIVATE(self);
++
++	/* dispose may run more than once, so release the mutex only here:
++	 * g_mutex_clear() frees the mutex on non-futex platforms (Haiku) */
+ 	g_clear_pointer(&priv->idle_events, g_ptr_array_unref);
+ 	g_mutex_clear(&priv->idle_events_mutex);
+ 
+-	G_OBJECT_CLASS(g_usb_context_parent_class)->dispose(object);
++	G_OBJECT_CLASS(g_usb_context_parent_class)->finalize(object);
+ }
+ 
+ static void
+@@ -191,6 +203,7 @@ g_usb_context_class_init(GUsbContextClass *klass)
+ 	GObjectClass *object_class = G_OBJECT_CLASS(klass);
+ 
+ 	object_class->dispose = g_usb_context_dispose;
++	object_class->finalize = g_usb_context_finalize;
+ 	object_class->get_property = g_usb_context_get_property;
+ 	object_class->set_property = g_usb_context_set_property;
+ 
+-- 
+2.56.1
+
+
+From b84f197df7e37a97aeda12a46ae9c389df879612 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:27:18 -0600
+Subject: generate-version-script.py: do not depend on
+ pkg_resources
+
+pkg_resources is no longer shipped with current setuptools, so building
+the gusb-exported-api test failed with ModuleNotFoundError. The versions
+compared are plain dotted integers; compare them as integer tuples.
+---
+ contrib/generate-version-script.py | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/contrib/generate-version-script.py b/contrib/generate-version-script.py
+index ad8463b..7481703 100644
+--- a/contrib/generate-version-script.py
++++ b/contrib/generate-version-script.py
+@@ -7,7 +7,12 @@
+ import sys
+ import xml.etree.ElementTree as ET
+ 
+-from pkg_resources import parse_version
++
++
++def parse_version(version):
++    # pkg_resources is gone from current setuptools; versions here are
++    # plain dotted integers such as "0.3.10"
++    return tuple(int(part) for part in version.split("."))
+ 
+ XMLNS = '{http://www.gtk.org/introspection/core/1.0}'
+ XMLNS_C = '{http://www.gtk.org/introspection/c/1.0}'
+-- 
+2.56.1
+
