@@ -1,0 +1,91 @@
+SUMMARY="A WebSocket library in C"
+DESCRIPTION="Wslay is a WebSocket library written in C. It implements the \
+protocol version 13 described in RFC 6455. It provides an event-based API and \
+a frame-based low-level API, and it does no I/O itself: the application \
+supplies callbacks to send and receive data, so it works with any event loop.
+
+It is used, for example, by aria2 for its WebSocket RPC interface."
+HOMEPAGE="https://tatsuhiro-t.github.io/wslay/"
+COPYRIGHT="2011-2015 Tatsuhiro Tsujikawa"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://github.com/tatsuhiro-t/wslay/releases/download/release-$portVersion/wslay-$portVersion.tar.xz"
+CHECKSUM_SHA256="166cfa9e3971f868470057ed924ae1b53f428db061b361b9a17c0508719d2cb5"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+# LT_CURRENT 1, LT_REVISION 1, LT_AGE 1
+libVersion="0.1.1"
+libVersionCompat="$libVersion compat >= ${libVersion%%.*}"
+
+PROVIDES="
+	wslay$secondaryArchSuffix = $portVersion
+	lib:libwslay$secondaryArchSuffix = $libVersionCompat
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	"
+
+PROVIDES_devel="
+	wslay${secondaryArchSuffix}_devel = $portVersion
+	devel:libwslay$secondaryArchSuffix = $libVersionCompat
+	"
+REQUIRES_devel="
+	wslay$secondaryArchSuffix == $portVersion base
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	cmd:pkg_config$secondaryArchSuffix
+	"
+
+TEST_REQUIRES="
+	devel:libbcunit$secondaryArchSuffix
+	"
+
+defineDebugInfoPackage wslay$secondaryArchSuffix \
+	"$libDir"/libwslay.so.$libVersion
+
+BUILD()
+{
+	# The test suite needs CUnit; HaikuPorts has its fork BCUnit, which keeps
+	# the CUnit API under other names. TEST() builds the suite against it.
+	runConfigure ./configure --disable-static
+	make $jobArgs
+}
+
+INSTALL()
+{
+	make install
+
+	rm -f "$libDir"/libwslay.la
+
+	prepareInstalledDevelLib libwslay
+	fixPkgconfig
+
+	packageEntries devel \
+		"$developDir"
+}
+
+TEST()
+{
+	# Build the CUnit test suite against BCUnit through a small shim: the
+	# CUnit headers map to BCUnit's, and -lcunit to -lbcunit.
+	mkdir -p cunit-shim/include/CUnit cunit-shim/lib
+	for header in CUnit Basic; do
+		echo "#include <BCUnit/$header.h>" \
+			> cunit-shim/include/CUnit/$header.h
+	done
+	ln -sf "$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/lib$secondaryArchSubDir/libbcunit.so" \
+		cunit-shim/lib/libcunit.so
+
+	runConfigure ./configure --disable-static \
+		CPPFLAGS="-I$PWD/cunit-shim/include" LDFLAGS="-L$PWD/cunit-shim/lib"
+	grep -q "^HAVE_CUNIT_TRUE = $" tests/Makefile
+	make $jobArgs check
+}
