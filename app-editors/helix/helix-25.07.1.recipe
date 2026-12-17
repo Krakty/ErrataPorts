@@ -11,7 +11,8 @@ Features include:
 HOMEPAGE="https://helix-editor.com/"
 COPYRIGHT="2020-2025 Blaž Hrastnik and contributors"
 LICENSE="MPL v2.0"
-REVISION="1"
+REVISION="2"
+ADDITIONAL_FILES="test-hx-input.py"
 SOURCE_URI="https://github.com/helix-editor/helix/releases/download/$portVersion/helix-$portVersion-source.tar.xz"
 CHECKSUM_SHA256="2d0cf264ac77f8c25386a636e2b3a09a23dec555568cc9a5b2927f84322f544e"
 SOURCE_DIR=""
@@ -952,11 +953,29 @@ REQUIRES="
 BUILD_REQUIRES="
 	haiku_devel
 	"
+TEST_REQUIRES="
+	cmd:python3
+	"
 BUILD_PREREQUIRES="
 	cmd:cargo
 	cmd:gcc
 	cmd:git
 	"
+
+PATCH()
+{
+	# HaikuPorts #15109: read terminal input through crossterm's poll(2)
+	# based /dev/tty event source, as on macOS. mio's poll(2) backend, which
+	# Haiku gets, emulates edge triggering by dropping the interest that
+	# fired until an IoSource reports WouldBlock; crossterm's mio event
+	# source reads the tty through a raw fd, so the tty was never polled
+	# again after the first input and hx stopped reacting to keys.
+	# (A patchset can't be used: the source tarball is a git checkout,
+	# which haikuporter does not tag ORIGIN.)
+	sed -i "s/^\[target.'cfg(target_os = \"macos\")'.dependencies\]$/[target.'cfg(any(target_os = \"macos\", target_os = \"haiku\"))'.dependencies]/" \
+		helix-term/Cargo.toml
+	grep -q 'target_os = "haiku"' helix-term/Cargo.toml
+}
 
 BUILD()
 {
@@ -1014,4 +1033,11 @@ INSTALL()
 		"$dataDir"/bash-completion/completions/hx
 
 	install -m 644 README.md CHANGELOG.md "$docDir"
+}
+
+TEST()
+{
+	# HaikuPorts #15109: hx stopped reading terminal input after the first
+	# keys. Drive it on a pseudo terminal and check that it saves and quits.
+	python3 $portDir/additional-files/test-hx-input.py target/opt/hx
 }
