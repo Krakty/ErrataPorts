@@ -371,3 +371,43 @@ index 2705b57..364ec1c 100644
 -- 
 2.54.0
 
+From 676474036ec9ca77127bc15204b5bbe5ec36721d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 14:43:43 -0600
+Subject: [PATCH] bio: keep the sign of Haiku's errno in BIO_err_is_non_fatal()
+
+Haiku's errno values are negative (EAGAIN is 0x8000000b). ERR_raise() of a
+system error keeps only the low 31 bits, so BIO_err_is_non_fatal() asked
+BIO_sock_non_fatal_error() about 11 instead of EAGAIN and called every
+would-block read of a non-blocking datagram socket fatal. A QUIC connection
+then ends with "network BIO I/O error" the first time the UDP socket has
+nothing to read.
+---
+ crypto/bio/bio_err.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/crypto/bio/bio_err.c b/crypto/bio/bio_err.c
+index 5883c9b..981aba4 100644
+--- a/crypto/bio/bio_err.c
++++ b/crypto/bio/bio_err.c
+@@ -102,9 +102,14 @@ int ossl_err_load_BIO_strings(void)
+ 
+ int BIO_err_is_non_fatal(unsigned int errcode)
+ {
+-    if (ERR_SYSTEM_ERROR(errcode))
+-        return BIO_sock_non_fatal_error(ERR_GET_REASON(errcode));
+-    else if (ERR_GET_LIB(errcode) == ERR_LIB_BIO
++    if (ERR_SYSTEM_ERROR(errcode)) {
++        int err = ERR_GET_REASON(errcode);
++# ifdef __HAIKU__
++        /* Haiku's errno values are negative; packing dropped the sign bit */
++        err = (int)((unsigned int)err | ERR_SYSTEM_FLAG);
++# endif
++        return BIO_sock_non_fatal_error(err);
++    } else if (ERR_GET_LIB(errcode) == ERR_LIB_BIO
+         && ERR_GET_REASON(errcode) == BIO_R_NON_FATAL)
+         return 1;
+     else
+-- 
+2.56.1
+
