@@ -22,7 +22,7 @@ HOMEPAGE="https://www.gnu.org/software/binutils/"
 COPYRIGHT="1984-2026 Free Software Foundation, Inc."
 LICENSE="GNU GPL v3
 	GNU LGPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://ftpmirror.gnu.org//binutils/binutils-$portVersion.tar.xz
 	https://ftp.gnu.org/gnu/binutils/binutils-$portVersion.tar.xz"
 SOURCE_DIR="binutils-$portVersion"
@@ -50,8 +50,6 @@ PROVIDES="
 	cmd:size$secondaryArchSuffix = $portVersion compat >= $portVersion
 	cmd:strings$secondaryArchSuffix = $portVersion compat >= $portVersion
 	cmd:strip$secondaryArchSuffix = $portVersion compat >= $portVersion
-	lib:libbfd_$binutilsVersion$secondaryArchSuffix = $portVersion compat >= $portVersion
-	lib:libopcodes_$binutilsVersion$secondaryArchSuffix = $portVersion compat >= $portVersion
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
@@ -103,7 +101,8 @@ BUILD()
 		--docdir=$docDir --enable-host-shared --enable-largefile=yes \
 		--disable-libtool-lock --disable-nls --enable-plugins --enable-64-bit-bfd \
 		--enable-ld=default --enable-targets=$binUtilsTargets \
-		--with-sysroot=/ --enable-default-execstack=no
+		--with-sysroot=/ --enable-default-execstack=no \
+		--enable-default-hash-style=both
 		# Note: The sysroot option is normally superfluous. We have to specify
 		# it, however, since these binutils may be used by the bootstrap-gcc,
 		# which passes --sysroot=<path> to ld.
