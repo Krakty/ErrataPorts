@@ -3,7 +3,7 @@ DESCRIPTION="Qt image plugin for displaying Mapbox vector tiles."
 HOMEPAGE="https://github.com/tumic0/QtPBFImagePlugin"
 COPYRIGHT="2018-2020 Martin Tůma"
 LICENSE="GNU LGPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="$HOMEPAGE/archive/$portVersion.tar.gz"
 CHECKSUM_SHA256="d1b4d0e8d79e3c17aad3bfe0c349002cb30c31cb1be5535aec44c71ee4f0891a"
 SOURCE_DIR="QtPBFImagePlugin-$portVersion"
@@ -13,7 +13,6 @@ SECONDARY_ARCHITECTURES="x86"
 
 PROVIDES="
 	qtpbfimageplugin$secondaryArchSuffix = $portVersion
-	lib:libpbf$secondaryArchSuffix = $portVersion
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
@@ -41,7 +40,11 @@ BUILD_PREREQUIRES="
 
 BUILD()
 {
-	qmake pbfplugin.pro
+	# Haiku executables export all their symbols, so without hidden
+	# visibility the plugin's classes (TextPointItem, TextPathItem ...) are
+	# interposed by same-named classes of the application loading it
+	# (GPXSee), which crashes in TextItem::collidesWithItem().
+	qmake pbfplugin.pro CONFIG+=hide_symbols
 	make $jobArgs
 }
 
@@ -49,4 +52,21 @@ INSTALL()
 {
 	mkdir -p $addOnsDir/Qt5/imageformats
 	cp $sourceDir/libpbf.so $addOnsDir/Qt5/imageformats
+}
+
+TEST_REQUIRES="
+	cmd:awk
+	cmd:grep
+	cmd:nm
+	"
+
+TEST()
+{
+	# No C++ symbols may be exported: an application with same-named classes
+	# would interpose them (haikuports#4704).
+	if nm -D --defined-only libpbf.so | awk '{print $NF}' | grep '^_Z'; then
+		echo "FAIL: libpbf.so exports C++ symbols (see above)"
+		return 1
+	fi
+	echo "libpbf.so exports no C++ symbols"
 }
