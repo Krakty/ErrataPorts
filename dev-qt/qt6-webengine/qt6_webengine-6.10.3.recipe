@@ -22,12 +22,6 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
-# SwiftShader's third_party directories, which Qt's snapshot strips, at the
-# revision pinned in Chromium 134's DEPS (86cf34f5).
-SOURCE_URI_2="additional-files/swiftshader-third_party-86cf34f5.tar.xz"
-CHECKSUM_SHA256_2="9db55027d43d2decd5fe7a4076e2e73e5f174057302f9ba34f45c0983f2183e5"
-SOURCE_DIR_2="qtwebengine-everywhere-src-$portVersion"
-PATCHES_2="qt6_webengine-$portVersion-swiftshader-third_party.patch"
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -120,6 +114,17 @@ BUILD_PREREQUIRES="
 	html5lib_python3.14
 	"
 
+PATCH()
+{
+	# SwiftShader's third_party directories, which Qt's source snapshot
+	# strips, at the revision Chromium 134's DEPS pins (86cf34f5), with
+	# their Haiku fixes.
+	tar xJf $portDir/additional-files/swiftshader-third_party-86cf34f5.tar.xz \
+		--strip-components=1 -C $sourceDir
+	patch -p1 -d $sourceDir \
+		< $portDir/patches/qt6_webengine-$portVersion-swiftshader-third_party.patch
+}
+
 BUILD()
 {
 	# The build-time node needs a libroot whose posix_madvise() takes MADV_FREE.
@@ -127,10 +132,6 @@ BUILD()
 	export GN_EXECUTABLE=$PWD/build/install/bin/gn
 	# Qt runs Chromium's ninja itself; give it haikuporter's job count.
 	export NINJAFLAGS="$jobArgs"
-
-	# Second source: SwiftShader's third_party directories (patched).
-	cp -a $sourceDir2/src/3rdparty/chromium/third_party/swiftshader/third_party/. \
-		$sourceDir/src/3rdparty/chromium/third_party/swiftshader/third_party/
 
 	cmake -B build -S $sourceDir -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
