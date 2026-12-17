@@ -20,3 +20,235 @@ index 27d591d..2b7e57d 100644
 -- 
 2.14.1
 
+From 97edcc8ad3416348558b777dbd83b81a05a10b7f Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:28:41 -0600
+Subject: Use the system libFLAC stream decoder API
+
+The bundled libFLAC 1.1.2 crashes on x86_64 when decoding (bitbuffer
+code, see README). Port audio.c from the removed FLAC__file_decoder
+API to FLAC__stream_decoder and link against the system libFLAC.
+---
+ configure.ac    |  3 +--
+ src/Makefile.am |  4 +---
+ src/audio.c     | 64 ++++++++++++++++++++++---------------------------
+ src/audio.h     |  4 ++--
+ 4 files changed, 32 insertions(+), 43 deletions(-)
+
+diff --git a/configure.ac b/configure.ac
+index 3eb8a30..2c1870d 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -35,6 +35,5 @@ AC_CHECK_FUNCS([floor memchr memmove memset mkdir strdup strrchr utime])
+ 
+ AC_CONFIG_FILES([Makefile
+                  src/Makefile
+-                 src/libFLAC/Makefile
+-                 src/libFLAC/include/Makefile])
++])
+ AC_OUTPUT
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 2b7e57d..2646f6d 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -1,8 +1,6 @@
+ bin_PROGRAMS=dvda
+ dvda_SOURCES=amg.c ats.c atsi.c audio.c dvda-author.c samg.c 
+ EXTRA_DIST=amg.h ats.h atsi.h audio.h samg.h  Makefile.am.debug
+-SUBDIRS=libFLAC
+ AM_CFLAGS=-O3 -Wall  -fno-stack-protector  -D_FORTIFY_SOURCE=2
+-AM_CPPFLAGS=-IlibFLAC/include
+ AM_LDFLAGS= -s
+-LDADD=libFLAC/libFLAC.a -lm 
++LDADD=-lFLAC -lm 
+diff --git a/src/audio.c b/src/audio.c
+index 5032352..3a6ac03 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -30,7 +30,7 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ #include <string.h>
+ #include "audio.h"
+ 
+-void flac_metadata_callback(const FLAC__FileDecoder *dec, const FLAC__StreamMetadata *meta, void *data) {
++void flac_metadata_callback(const FLAC__StreamDecoder *dec, const FLAC__StreamMetadata *meta, void *data) {
+   fileinfo_t *info = (fileinfo_t*) data;
+  
+   if (meta->type==FLAC__METADATA_TYPE_STREAMINFO) {
+@@ -41,7 +41,7 @@ void flac_metadata_callback(const FLAC__FileDecoder *dec, const FLAC__StreamMeta
+   }
+ }
+ 
+-FLAC__StreamDecoderWriteStatus flac_null_write_callback(const FLAC__FileDecoder *dec,
++FLAC__StreamDecoderWriteStatus flac_null_write_callback(const FLAC__StreamDecoder *dec,
+                                                         const FLAC__Frame *frame,
+                                                         const FLAC__int32 * const buf[],
+                                                         void *data)
+@@ -49,7 +49,7 @@ FLAC__StreamDecoderWriteStatus flac_null_write_callback(const FLAC__FileDecoder
+     return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
+ }
+ 
+-FLAC__StreamDecoderWriteStatus flac_write_callback(const FLAC__FileDecoder *dec,
++FLAC__StreamDecoderWriteStatus flac_write_callback(const FLAC__StreamDecoder *dec,
+                                                    const FLAC__Frame *frame,
+                                                    const FLAC__int32 * const buf[],
+                                                    void *data)
+@@ -84,7 +84,7 @@ FLAC__StreamDecoderWriteStatus flac_write_callback(const FLAC__FileDecoder *dec,
+ 
+ 
+ 
+-void flac_error_callback(const FLAC__FileDecoder *dec,
++void flac_error_callback(const FLAC__StreamDecoder *dec,
+                          FLAC__StreamDecoderErrorStatus status, void *data)
+ {
+     fprintf(stderr, "ERR: FLAC error callback called.\n");
+@@ -133,34 +133,30 @@ void calc_info(fileinfo_t* info) {
+ }
+ 
+ int flac_getinfo(fileinfo_t* info) {
+-  FLAC__FileDecoder* flac;
+-  FLAC__FileDecoderState result;
++  FLAC__StreamDecoder* flac;
++  FLAC__StreamDecoderInitStatus result;
+ 
+-  flac=FLAC__file_decoder_new();
++  flac=FLAC__stream_decoder_new();
+ 
+   if (flac==NULL) {
+     fprintf(stderr,"ERR: Fatal error - could not create FLAC decoder\n"); 
+     return(1);
+   }
+-  FLAC__file_decoder_set_filename(flac,info->filename);
+-  FLAC__file_decoder_set_client_data(flac,(void*)info);
+-  FLAC__file_decoder_set_write_callback(flac,flac_null_write_callback);
+-  FLAC__file_decoder_set_error_callback(flac,flac_error_callback);
+-  FLAC__file_decoder_set_metadata_callback(flac,flac_metadata_callback);
+-
+-  result=FLAC__file_decoder_init(flac);
+-  if (result!=FLAC__FILE_DECODER_OK) {
++  result=FLAC__stream_decoder_init_file(flac,info->filename,
++    flac_null_write_callback,flac_metadata_callback,flac_error_callback,
++    (void*)info);
++  if (result!=FLAC__STREAM_DECODER_INIT_STATUS_OK) {
+     fprintf(stderr,"ERR: Failed to initialise FLAC decoder\n");
+-    FLAC__file_decoder_delete(flac);
++    FLAC__stream_decoder_delete(flac);
+     return(1);
+   }
+ 
+-  if (!FLAC__file_decoder_process_until_end_of_metadata(flac)) {
++  if (!FLAC__stream_decoder_process_until_end_of_metadata(flac)) {
+     fprintf(stderr,"ERR: Failed to read metadata from FLAC file\n");
+-    FLAC__file_decoder_delete(flac);
++    FLAC__stream_decoder_delete(flac);
+     return(1);
+   }
+-  FLAC__file_decoder_finish(flac);
++  FLAC__stream_decoder_finish(flac);
+ 
+   if (((info->bitspersample!=16) && (info->bitspersample!=24)) || (info->channels > 2)) {
+     return(1);
+@@ -169,7 +165,7 @@ int flac_getinfo(fileinfo_t* info) {
+   info->type=AFMT_FLAC;
+   info->numbytes=info->numsamples*info->channels*(info->bitspersample/8);
+   calc_info(info);
+-  FLAC__file_decoder_delete(flac);
++  FLAC__stream_decoder_delete(flac);
+   return(0);
+ }
+ 
+@@ -203,7 +199,7 @@ int wav_getinfo(fileinfo_t* info) {
+ }
+ 
+ int audio_open(fileinfo_t* info) {
+-  FLAC__FileDecoderState result;
++  FLAC__StreamDecoderInitStatus result;
+ 
+   info->audio=malloc(sizeof(audio_input_t));
+   if (info->type==AFMT_WAVE) {
+@@ -214,7 +210,7 @@ int audio_open(fileinfo_t* info) {
+     fseek(info->audio->fp,44,SEEK_SET);
+     info->audio->bytesread=0;
+   } else if (info->type==AFMT_FLAC) {
+-    info->audio->flac=FLAC__file_decoder_new();
++    info->audio->flac=FLAC__stream_decoder_new();
+     info->audio->n=0;
+     info->audio->eos=0;
+ 
+@@ -222,22 +218,18 @@ int audio_open(fileinfo_t* info) {
+       fprintf(stderr,"ERR: Fatal error - could not create FLAC decoder\n"); 
+       return(1);
+     }
+-    FLAC__file_decoder_set_filename(info->audio->flac,info->filename);
+-    FLAC__file_decoder_set_client_data(info->audio->flac,(void*)info);
+-    FLAC__file_decoder_set_write_callback(info->audio->flac,flac_write_callback);
+-    FLAC__file_decoder_set_error_callback(info->audio->flac,flac_error_callback);
+-    FLAC__file_decoder_set_metadata_callback(info->audio->flac,flac_metadata_callback);
+-
+-    result=FLAC__file_decoder_init(info->audio->flac);
+-    if (result!=FLAC__FILE_DECODER_OK) {
++    result=FLAC__stream_decoder_init_file(info->audio->flac,info->filename,
++      flac_write_callback,flac_metadata_callback,flac_error_callback,
++      (void*)info);
++    if (result!=FLAC__STREAM_DECODER_INIT_STATUS_OK) {
+       fprintf(stderr,"ERR: Failed to initialise FLAC decoder\n");
+-      FLAC__file_decoder_delete(info->audio->flac);
++      FLAC__stream_decoder_delete(info->audio->flac);
+       return(1);
+     }
+ 
+-    if (!FLAC__file_decoder_process_until_end_of_metadata(info->audio->flac)) {
++    if (!FLAC__stream_decoder_process_until_end_of_metadata(info->audio->flac)) {
+       fprintf(stderr,"ERR: Failed to read metadata from FLAC file\n");
+-      FLAC__file_decoder_delete(info->audio->flac);
++      FLAC__stream_decoder_delete(info->audio->flac);
+       return(1);
+     }
+   }
+@@ -271,12 +263,12 @@ int audio_read(fileinfo_t* info, uint8_t* buf, int count) {
+     n=bytesread;
+   } else if (info->type==AFMT_FLAC) {
+     while ((info->audio->n < count) && (info->audio->eos==0)) {
+-      result=FLAC__file_decoder_process_single(info->audio->flac);
++      result=FLAC__stream_decoder_process_single(info->audio->flac);
+       if (result==0) {
+ 	fprintf(stderr,"ERR: Fatal error decoding FLAC file\n");
+         exit(0);
+       }
+-      if (FLAC__file_decoder_get_state(info->audio->flac)==FLAC__FILE_DECODER_END_OF_FILE) {
++      if (FLAC__stream_decoder_get_state(info->audio->flac)==FLAC__STREAM_DECODER_END_OF_STREAM) {
+         info->audio->eos=1;
+       }
+     }
+@@ -369,7 +361,7 @@ int audio_close(fileinfo_t* info) {
+   if (info->type==AFMT_WAVE) {
+     fclose(info->audio->fp);
+   } else if (info->type==AFMT_FLAC) {
+-    FLAC__file_decoder_delete(info->audio->flac);
++    FLAC__stream_decoder_delete(info->audio->flac);
+   }
+   free(info->audio);
+   return(0);
+diff --git a/src/audio.h b/src/audio.h
+index dd47594..e31ed4c 100644
+--- a/src/audio.h
++++ b/src/audio.h
+@@ -30,14 +30,14 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ 
+ #include <stdio.h>
+ #include <stdint.h>
+-#include "libFLAC/include/FLAC/file_decoder.h"
++#include <FLAC/stream_decoder.h>
+ 
+ #define AFMT_WAVE 1
+ #define AFMT_FLAC 2
+ 
+ typedef struct {
+   FILE* fp;
+-  FLAC__FileDecoder* flac;
++  FLAC__StreamDecoder* flac;
+   // Used for FLAC decoding:
+   uint8_t buf[1024*256];
+   int n;
+-- 
+2.56.1
+
