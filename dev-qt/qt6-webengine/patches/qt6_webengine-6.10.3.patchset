@@ -1,7 +1,7 @@
 From 491cd08f93cb1bf7661f4e3383261c99203a0070 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 15 Dec 2026 23:15:43 -0600
-Subject: [PATCH 01/13] Apply FreeBSD ports www/qt6-webengine patches
+Subject: [PATCH 01/17] Apply FreeBSD ports www/qt6-webengine patches
 
 Base for the Haiku port: FreeBSD ports commit fbb8b4880d68 (Qt 6.10.2,
 1037 patch files). 1034 applied as-is. Dropped: patch-security-rollup
@@ -30576,7 +30576,7 @@ index a318051eae..17acc15f43 100644
 From b6707a0b230bcb3acd277ff0c98cd3e31a81e8cc Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:23 -0600
-Subject: [PATCH 02/13] Haiku: Qt CMake and GN platform plumbing
+Subject: [PATCH 02/17] Haiku: Qt CMake and GN platform plumbing
 
 HAIKU joins the LINUX OR FREEBSD conditions, get_gn_os maps it to haiku,
 GCC is accepted, Vulkan and D-Bus are off, and the host toolchain template
@@ -30813,7 +30813,7 @@ index 17acc15f43..7db7b76a01 100644
 From 7e4d8894f39f8145f3a889ac4bfb08c8c38c9ce8 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:24 -0600
-Subject: [PATCH 03/13] Haiku: Chromium build configuration and build-time
+Subject: [PATCH 03/17] Haiku: Chromium build configuration and build-time
  tools
 
 current_os haiku sets is_linux, is_bsd and is_haiku. Adds the haiku compat
@@ -31206,7 +31206,7 @@ index 6428021a61..4502857272 100644
 From 12be56df4b52e331f8d1a226233b541d8fd787fb Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:25 -0600
-Subject: [PATCH 04/13] Haiku: base, PartitionAlloc, abseil, perfetto and
+Subject: [PATCH 04/17] Haiku: base, PartitionAlloc, abseil, perfetto and
  crypto
 
 Poll-only message pump with a pipe wakeup, Haiku process, metrics and
@@ -32294,7 +32294,7 @@ index d0de29f3d8..3d54bc4988 100644
 From cc2458703c366b70f3caac84018b7ade61f40186 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:27 -0600
-Subject: [PATCH 05/13] Haiku: V8 platform port
+Subject: [PATCH 05/17] Haiku: V8 platform port
 
 V8_OS_HAIKU, platform-haiku.cc (image_info shared libraries), sampler
 register extraction from struct vregs, no WebAssembly trap handler, and
@@ -32474,7 +32474,7 @@ index 88884faabe..77cd4eab07 100644
 From 61976d1735b2d0d11eb33f02ccba284ce9ed206a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:28 -0600
-Subject: [PATCH 06/13] Haiku: media and graphics third-party libraries
+Subject: [PATCH 06/17] Haiku: media and graphics third-party libraries
 
 ffmpeg haiku/x64 configs (Linux ones without getauxval and
 sched_getaffinity), dav1d without CPU affinity, openh264 CPU count and
@@ -40532,7 +40532,7 @@ index be1b08a365..c5662e495e 100644
 From a91983344296f6cfd554b873ddbe472b140a3bda Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:30 -0600
-Subject: [PATCH 07/13] Haiku: content, services, net, media, sandbox and UI
+Subject: [PATCH 07/17] Haiku: content, services, net, media, sandbox and UI
 
 Haiku reuses the FreeBSD no-op SandboxLinux; network and multicast socket
 options map to what Haiku provides; no V4L2 capture, native fence sync,
@@ -41186,7 +41186,7 @@ index 0ca9e02955..8f511919d1 100644
 From fbb7f654ba6401945452f1680f88f2b0d94c11a7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 03:38:31 -0600
-Subject: [PATCH 08/13] Haiku: run without the Chromium sandbox
+Subject: [PATCH 08/17] Haiku: run without the Chromium sandbox
 
 Haiku has no seccomp, namespaces or setuid sandbox helper.
 
@@ -41218,7 +41218,7 @@ index edd2a74804..64812344cc 100644
 From 50fe997eaf9a1879ad082c0bcaa107d8b846562b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 09:33:55 -0600
-Subject: [PATCH 09/13] Haiku: GPU rasterization with software compositing
+Subject: [PATCH 09/17] Haiku: GPU rasterization with software compositing
 
 Haiku has no dma-buf, so Qt's scene graph cannot import the frames the
 GPU thread composites; the view stayed blank. Ask Chromium for software
@@ -41259,7 +41259,7 @@ index 64812344cc..6507923467 100644
 From 8b388c2f2b1859b11c345e197921905cb3ccf6ad Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 12:56:08 -0600
-Subject: [PATCH 10/13] Haiku: GPU compositing through EGLImages
+Subject: [PATCH 10/17] Haiku: GPU compositing through EGLImages
 
 Haiku has no dma-buf for the scene graph to import Chromium's frames.
 When Qt runs on EGL, Chromium uses the same native EGL instead of ANGLE;
@@ -41472,7 +41472,7 @@ index 6507923467..8edb735381 100644
 From 2dff491b77ab46eda0207a815a4a645a651dfd4e Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 13:19:54 -0600
-Subject: [PATCH 11/13] Haiku: Chromium on Qt's EGL display
+Subject: [PATCH 11/17] Haiku: Chromium on Qt's EGL display
 
 An EGLImage only goes between contexts of one display, and the surfaceless
 platform display is a separate one, with its own screen. Use the default
@@ -41508,7 +41508,7 @@ index db6b76c2cf..bbc3b1f4db 100644
 From 32c73b8435988161707bb56b6676ede33186bd87 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 14:11:07 -0600
-Subject: [PATCH 12/13] Haiku: position-independent executables again
+Subject: [PATCH 12/17] Haiku: position-independent executables again
 
 runtime_loader now has static TLS for a PIE and the libraries it
 references with initial-exec TLS, so Chromium's executables link with
@@ -41547,7 +41547,7 @@ index 7d13b0898a..53e7f4c07b 100644
 From fe2b686f27bb7b3ed934d247444759809b9ea184 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:08:38 -0600
-Subject: [PATCH 13/13] Haiku: drop the terser worker-count workaround
+Subject: [PATCH 13/17] Haiku: drop the terser worker-count workaround
 
 node's os.cpus() reports the CPUs on Haiku now (libuv), so the terser
 plugin's worker pool no longer needs a fallback.
@@ -41585,6 +41585,2460 @@ index 18e085c7f3..7296e677e6 100644
          this.filePath = options.filePath;
          this.on(freeWorker, () => {
              if (this.tasks.length > 0) {
+-- 
+2.56.1
+
+
+From f933a071586dc9ba54219a4ad647dfc80b10fdcb Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 16:06:16 -0600
+Subject: [PATCH 14/17] Haiku: Media Kit audio output and input
+
+AudioManagerHaiku replaces the sndio manager (which fell back to the fake
+manager on Haiku). Output streams are BSoundPlayer nodes on the system
+mixer, pulling float32 from the AudioSourceCallback on the player thread,
+with partial buffers carried over. The player latency is queried once in
+Start(): BSoundPlayer::Latency() asks the player's own node, whose port
+is served by the thread that runs the play hook, so querying it there
+stalled every buffer until the Media Kit timeout.
+
+Input devices are the physical raw-audio producers (dormant node flavors,
+ids "<add-on>:<flavor>") behind the system default. Input streams connect
+a BMediaRecorder to the chosen node, convert its native format
+(u8/s16/s32/float) to float, remix to the requested channel count and
+re-block through AudioPushFifo; the reported input parameters follow the
+node's native rate and channel count.
+
+Based on the Qt 5.15 Haiku port by Gerasim Troeglazov, rewritten for
+Chromium 134's media/audio interfaces.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/3rdparty/chromium/media/audio/BUILD.gn    |  19 +-
+ .../audio/haiku/audio_input_stream_haiku.cc   | 432 ++++++++++++++++++
+ .../audio/haiku/audio_input_stream_haiku.h    | 103 +++++
+ .../media/audio/haiku/audio_manager_haiku.cc  | 149 ++++++
+ .../media/audio/haiku/audio_manager_haiku.h   |  63 +++
+ .../audio/haiku/audio_output_stream_haiku.cc  | 197 ++++++++
+ .../audio/haiku/audio_output_stream_haiku.h   |  80 ++++
+ .../media/audio/haiku/haiku_media_util.cc     |  32 ++
+ .../media/audio/haiku/haiku_media_util.h      |  20 +
+ 9 files changed, 1094 insertions(+), 1 deletion(-)
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.cc
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.h
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.cc
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.h
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.cc
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.h
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/haiku_media_util.cc
+ create mode 100644 src/3rdparty/chromium/media/audio/haiku/haiku_media_util.h
+
+diff --git a/src/3rdparty/chromium/media/audio/BUILD.gn b/src/3rdparty/chromium/media/audio/BUILD.gn
+index c18b99dc02..729d615bd2 100644
+--- a/src/3rdparty/chromium/media/audio/BUILD.gn
++++ b/src/3rdparty/chromium/media/audio/BUILD.gn
+@@ -276,10 +276,27 @@ jumbo_source_set("audio") {
+     sources += [ "linux/audio_manager_linux.cc" ]
+   }
+ 
+-  if (is_bsd) {
++  if (is_bsd && !is_haiku) {
+     sources += [ "sndio/audio_manager_sndio.cc" ]
+   }
+ 
++  if (is_haiku) {
++    libs += [
++      "be",
++      "media",
++    ]
++    sources += [
++      "haiku/audio_input_stream_haiku.cc",
++      "haiku/audio_input_stream_haiku.h",
++      "haiku/audio_manager_haiku.cc",
++      "haiku/audio_manager_haiku.h",
++      "haiku/audio_output_stream_haiku.cc",
++      "haiku/audio_output_stream_haiku.h",
++      "haiku/haiku_media_util.cc",
++      "haiku/haiku_media_util.h",
++    ]
++  }
++
+   if (use_sndio) {
+     libs += [ "sndio" ]
+     sources += [
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.cc b/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.cc
+new file mode 100644
+index 0000000000..74788eee61
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.cc
+@@ -0,0 +1,432 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/audio/haiku/audio_input_stream_haiku.h"
++
++#include <MediaAddOn.h>
++#include <MediaDefs.h>
++#include <MediaNode.h>
++#include <MediaRecorder.h>
++#include <MediaRoster.h>
++
++#include <string.h>
++
++#include <algorithm>
++
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/stringprintf.h"
++#include "media/audio/audio_device_description.h"
++#include "media/audio/haiku/audio_manager_haiku.h"
++#include "media/audio/haiku/haiku_media_util.h"
++#include "media/base/audio_sample_types.h"
++#include "media/base/audio_timestamp_helper.h"
++
++namespace media {
++
++namespace {
++
++constexpr int kMaxDormantNodes = 64;
++
++std::string MakeDeviceId(int32 addon, int32 flavor) {
++  return base::StringPrintf("%d:%d", addon, flavor);
++}
++
++bool ParseDeviceId(const std::string& id, int32* addon, int32* flavor) {
++  const std::vector<std::string> parts = base::SplitString(
++      id, ":", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
++  int a = 0, f = 0;
++  if (parts.size() != 2 || !base::StringToInt(parts[0], &a) ||
++      !base::StringToInt(parts[1], &f)) {
++    return false;
++  }
++  *addon = a;
++  *flavor = f;
++  return true;
++}
++
++// Gets a reference to the node behind |device_id|: the default audio input,
++// a running instance of the flavor, or a new instance of it.
++bool GetInputNode(BMediaRoster* roster,
++                  const std::string& device_id,
++                  media_node* node) {
++  if (AudioDeviceDescription::IsDefaultDevice(device_id))
++    return roster->GetAudioInput(node) == B_OK;
++  int32 addon = 0, flavor = 0;
++  if (!ParseDeviceId(device_id, &addon, &flavor))
++    return false;
++  media_node_id running = -1;
++  int32 count = 1;
++  if (roster->GetInstancesFor(addon, flavor, &running, &count) == B_OK &&
++      count > 0 && running >= 0) {
++    return roster->GetNodeFor(running, node) == B_OK;
++  }
++  dormant_node_info info;
++  info.addon = addon;
++  info.flavor_id = flavor;
++  return roster->InstantiateDormantNode(info, node) == B_OK;
++}
++
++bool FindInput(BMediaRoster* roster,
++               const std::string& device_id,
++               media_node* node,
++               media_output* output) {
++  if (!GetInputNode(roster, device_id, node))
++    return false;
++  int32 count = 0;
++  if (roster->GetFreeOutputsFor(*node, output, 1, &count, B_MEDIA_RAW_AUDIO) !=
++          B_OK ||
++      count < 1) {
++    // Someone else (for example another recorder) is connected; the media
++    // server does not allow sharing a physical input output.
++    roster->ReleaseNode(*node);
++    return false;
++  }
++  return true;
++}
++
++}  // namespace
++
++std::vector<HaikuAudioInputDevice> GetHaikuAudioInputDevices() {
++  std::vector<HaikuAudioInputDevice> devices;
++  status_t status = B_OK;
++  BMediaRoster* roster = BMediaRoster::Roster(&status);
++  if (!roster || status != B_OK)
++    return devices;
++  media_format raw_audio;
++  raw_audio.type = B_MEDIA_RAW_AUDIO;
++  raw_audio.u.raw_audio = media_raw_audio_format::wildcard;
++  dormant_node_info nodes[kMaxDormantNodes];
++  int32 count = kMaxDormantNodes;
++  if (roster->GetDormantNodes(nodes, &count, nullptr, &raw_audio, nullptr,
++                              B_BUFFER_PRODUCER | B_PHYSICAL_INPUT,
++                              0) != B_OK) {
++    return devices;
++  }
++  for (int32 i = 0; i < count && i < kMaxDormantNodes; ++i) {
++    devices.push_back(
++        {MakeDeviceId(nodes[i].addon, nodes[i].flavor_id), nodes[i].name});
++  }
++  return devices;
++}
++
++HaikuAudioInputFormat GetHaikuAudioInputFormat(const std::string& device_id) {
++  HaikuAudioInputFormat result;
++  status_t status = B_OK;
++  BMediaRoster* roster = BMediaRoster::Roster(&status);
++  if (!roster || status != B_OK)
++    return result;
++  media_node node;
++  media_output output;
++  if (!FindInput(roster, device_id, &node, &output))
++    return result;
++  const media_raw_audio_format& raw = output.format.u.raw_audio;
++  if (raw.frame_rate > 0)
++    result.sample_rate = static_cast<int>(raw.frame_rate);
++  if (raw.channel_count > 0)
++    result.channels = std::min<int>(raw.channel_count, 2);
++  result.valid = true;
++  roster->ReleaseNode(node);
++  return result;
++}
++
++// Owns the BMediaRecorder and its connection to the default input node.
++class HaikuAudioRecorder {
++ public:
++  HaikuAudioRecorder(AudioInputStreamHaiku* stream,
++                     const std::string& device_id)
++      : stream_(stream), device_id_(device_id) {}
++
++  ~HaikuAudioRecorder() { Close(); }
++
++  bool Open() {
++    status_t status = B_OK;
++    roster_ = BMediaRoster::Roster(&status);
++    if (!roster_ || status != B_OK) {
++      LOG(ERROR) << "No media roster: " << strerror(status);
++      return false;
++    }
++    if (!FindInput(roster_, device_id_, &input_node_, &output_)) {
++      LOG(ERROR) << "Haiku audio input " << device_id_
++                 << " is missing or in use";
++      return false;
++    }
++    have_node_ = true;
++    recorder_ = std::make_unique<BMediaRecorder>(
++        GetHaikuMediaNodeName("audio in").c_str(), B_MEDIA_RAW_AUDIO);
++    if (recorder_->InitCheck() != B_OK) {
++      LOG(ERROR) << "BMediaRecorder init failed";
++      Close();
++      return false;
++    }
++    media_format accepted;
++    accepted.type = B_MEDIA_RAW_AUDIO;
++    accepted.u.raw_audio = media_raw_audio_format::wildcard;
++    recorder_->SetAcceptedFormat(accepted);
++    format_ = output_.format;
++    if (recorder_->SetHooks(&HaikuAudioRecorder::Record, nullptr, this) !=
++        B_OK) {
++      LOG(ERROR) << "BMediaRecorder::SetHooks failed";
++      Close();
++      return false;
++    }
++    roster_->GetLatencyFor(input_node_, &latency_);
++    LOG(INFO) << "Haiku audio input opened: \"" << output_.name << "\" ("
++              << device_id_ << "), "
++              << format_.u.raw_audio.frame_rate << " Hz, "
++              << format_.u.raw_audio.channel_count << " ch, format 0x"
++              << std::hex << format_.u.raw_audio.format;
++    return true;
++  }
++
++  bool Start() {
++    if (!recorder_)
++      return false;
++    if (!recorder_->IsConnected()) {
++      status_t status = recorder_->Connect(input_node_, &output_, &format_);
++      if (status != B_OK) {
++        LOG(ERROR) << "BMediaRecorder::Connect failed: " << strerror(status);
++        return false;
++      }
++    }
++    status_t status = recorder_->Start();
++    if (status != B_OK) {
++      LOG(ERROR) << "BMediaRecorder::Start failed: " << strerror(status);
++      return false;
++    }
++    return true;
++  }
++
++  void Stop() {
++    if (!recorder_)
++      return;
++    if (recorder_->IsRunning())
++      recorder_->Stop();
++    if (recorder_->IsConnected())
++      recorder_->Disconnect();
++  }
++
++  void Close() {
++    Stop();
++    recorder_.reset();
++    if (have_node_) {
++      roster_->ReleaseNode(input_node_);
++      have_node_ = false;
++    }
++  }
++
++ private:
++  static void Record(void* cookie,
++                     bigtime_t timestamp,
++                     void* data,
++                     size_t size,
++                     const media_format& format) {
++    auto* self = static_cast<HaikuAudioRecorder*>(cookie);
++    self->stream_->OnRecordedBuffer(data, size, format.u.raw_audio.format,
++                                    format.u.raw_audio.channel_count,
++                                    base::Microseconds(self->latency_));
++  }
++
++  const raw_ptr<AudioInputStreamHaiku> stream_;
++  const std::string device_id_;
++  raw_ptr<BMediaRoster> roster_ = nullptr;
++  std::unique_ptr<BMediaRecorder> recorder_;
++  media_node input_node_;
++  media_output output_;
++  media_format format_;
++  bigtime_t latency_ = 0;
++  bool have_node_ = false;
++};
++
++AudioInputStreamHaiku::AudioInputStreamHaiku(AudioManagerHaiku* manager,
++                                             const AudioParameters& parameters,
++                                             const std::string& device_id)
++    : manager_(manager),
++      parameters_(parameters),
++      device_id_(device_id),
++      fifo_(base::BindRepeating(&AudioInputStreamHaiku::OnFifoOutput,
++                                base::Unretained(this))) {
++  base::AutoLock auto_lock(lock_);
++  fifo_.Reset(parameters_.frames_per_buffer());
++}
++
++AudioInputStreamHaiku::~AudioInputStreamHaiku() {
++  DCHECK(!recorder_);
++}
++
++AudioInputStream::OpenOutcome AudioInputStreamHaiku::Open() {
++  if (recorder_)
++    return OpenOutcome::kAlreadyOpen;
++  recorder_ = std::make_unique<HaikuAudioRecorder>(this, device_id_);
++  if (!recorder_->Open()) {
++    recorder_.reset();
++    return OpenOutcome::kFailed;
++  }
++  return OpenOutcome::kSuccess;
++}
++
++void AudioInputStreamHaiku::Start(AudioInputCallback* callback) {
++  DCHECK(callback);
++  {
++    base::AutoLock auto_lock(lock_);
++    callback_ = callback;
++    frames_captured_ = 0;
++  }
++  StartAgc();
++  if (!recorder_ || !recorder_->Start()) {
++    callback->OnError();
++    return;
++  }
++  LOG(INFO) << "Haiku audio input stream started";
++}
++
++void AudioInputStreamHaiku::Stop() {
++  StopAgc();
++  if (recorder_)
++    recorder_->Stop();
++  base::AutoLock auto_lock(lock_);
++  if (callback_) {
++    LOG(INFO) << "Haiku audio input stream stopped after " << frames_captured_
++              << " frames";
++  }
++  callback_ = nullptr;
++}
++
++void AudioInputStreamHaiku::Close() {
++  Stop();
++  recorder_.reset();
++  // Deletes |this|.
++  manager_->ReleaseInputStream(this);
++}
++
++double AudioInputStreamHaiku::GetMaxVolume() {
++  return 1.0;
++}
++
++void AudioInputStreamHaiku::SetVolume(double volume) {
++  volume_ = std::clamp(volume, 0.0, 1.0);
++  UpdateAgcVolume();
++}
++
++double AudioInputStreamHaiku::GetVolume() {
++  return volume_;
++}
++
++bool AudioInputStreamHaiku::SetAutomaticGainControl(bool enabled) {
++  return false;
++}
++
++bool AudioInputStreamHaiku::GetAutomaticGainControl() {
++  return false;
++}
++
++bool AudioInputStreamHaiku::IsMuted() {
++  return false;
++}
++
++void AudioInputStreamHaiku::SetOutputDeviceForAec(
++    const std::string& output_device_id) {}
++
++void AudioInputStreamHaiku::OnRecordedBuffer(const void* data,
++                                             size_t size,
++                                             uint32_t sample_format,
++                                             int channels,
++                                             base::TimeDelta latency) {
++  int bytes_per_sample = 0;
++  switch (sample_format) {
++    case media_raw_audio_format::B_AUDIO_FLOAT:
++    case media_raw_audio_format::B_AUDIO_INT:
++      bytes_per_sample = 4;
++      break;
++    case media_raw_audio_format::B_AUDIO_SHORT:
++      bytes_per_sample = 2;
++      break;
++    case media_raw_audio_format::B_AUDIO_UCHAR:
++      bytes_per_sample = 1;
++      break;
++    default:
++      return;
++  }
++  if (channels <= 0)
++    return;
++  const int frames = size / (bytes_per_sample * channels);
++  if (frames <= 0)
++    return;
++
++  base::AutoLock auto_lock(lock_);
++  if (!callback_)
++    return;
++
++  if (!source_bus_ || source_bus_->channels() != channels ||
++      source_bus_->frames() != frames) {
++    source_bus_ = AudioBus::Create(channels, frames);
++  }
++  switch (sample_format) {
++    case media_raw_audio_format::B_AUDIO_FLOAT:
++      source_bus_->FromInterleaved<Float32SampleTypeTraits>(
++          static_cast<const float*>(data), frames);
++      break;
++    case media_raw_audio_format::B_AUDIO_INT:
++      source_bus_->FromInterleaved<SignedInt32SampleTypeTraits>(
++          static_cast<const int32_t*>(data), frames);
++      break;
++    case media_raw_audio_format::B_AUDIO_SHORT:
++      source_bus_->FromInterleaved<SignedInt16SampleTypeTraits>(
++          static_cast<const int16_t*>(data), frames);
++      break;
++    case media_raw_audio_format::B_AUDIO_UCHAR:
++      source_bus_->FromInterleaved<UnsignedInt8SampleTypeTraits>(
++          static_cast<const uint8_t*>(data), frames);
++      break;
++  }
++
++  const AudioBus* to_push = source_bus_.get();
++  const int out_channels = parameters_.channels();
++  if (channels != out_channels) {
++    if (!mixed_bus_ || mixed_bus_->channels() != out_channels ||
++        mixed_bus_->frames() != frames) {
++      mixed_bus_ = AudioBus::Create(out_channels, frames);
++    }
++    for (int ch = 0; ch < out_channels; ++ch) {
++      float* dest = mixed_bus_->channel(ch);
++      if (out_channels == 1) {
++        // Down-mix: average all source channels.
++        std::fill(dest, dest + frames, 0.0f);
++        for (int s = 0; s < channels; ++s) {
++          const float* src = source_bus_->channel(s);
++          for (int i = 0; i < frames; ++i)
++            dest[i] += src[i] / channels;
++        }
++      } else {
++        const float* src = source_bus_->channel(std::min(ch, channels - 1));
++        std::copy(src, src + frames, dest);
++      }
++    }
++    to_push = mixed_bus_.get();
++  }
++
++  // Capture time of the first frame of this buffer.
++  push_capture_time_ =
++      base::TimeTicks::Now() - latency -
++      AudioTimestampHelper::FramesToTime(frames, parameters_.sample_rate());
++  fifo_.Push(*to_push);
++  frames_captured_ += frames;
++}
++
++void AudioInputStreamHaiku::OnFifoOutput(const AudioBus& output,
++                                         int frame_delay) {
++  // Runs synchronously inside fifo_.Push(), with |lock_| held.
++  lock_.AssertAcquired();
++  const base::TimeTicks capture_time =
++      push_capture_time_ +
++      AudioTimestampHelper::FramesToTime(frame_delay, parameters_.sample_rate());
++  double normalized_volume = 0.0;
++  GetAgcVolume(&normalized_volume);
++  callback_->OnData(&output, capture_time, normalized_volume, {});
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.h b/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.h
+new file mode 100644
+index 0000000000..0aab2a925e
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_input_stream_haiku.h
+@@ -0,0 +1,103 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_AUDIO_HAIKU_AUDIO_INPUT_STREAM_HAIKU_H_
++#define MEDIA_AUDIO_HAIKU_AUDIO_INPUT_STREAM_HAIKU_H_
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <memory>
++#include <string>
++
++#include "base/memory/raw_ptr.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
++#include "base/time/time.h"
++#include "media/audio/agc_audio_stream.h"
++#include "media/audio/audio_io.h"
++#include "media/base/audio_bus.h"
++#include "media/base/audio_parameters.h"
++#include "media/base/audio_push_fifo.h"
++
++namespace media {
++
++class AudioManagerHaiku;
++class HaikuAudioRecorder;
++
++// A physical audio input: a dormant raw-audio producer flavor. |id| is
++// "addon:flavor"; the system default input is AudioDeviceDescription's
++// default id.
++struct HaikuAudioInputDevice {
++  std::string id;
++  std::string name;
++};
++std::vector<HaikuAudioInputDevice> GetHaikuAudioInputDevices();
++
++// Native format of the Haiku audio input |device_id|, as reported by the
++// media server. |valid| is false if there is no usable input node.
++struct HaikuAudioInputFormat {
++  bool valid = false;
++  int sample_rate = 48000;
++  int channels = 2;
++};
++HaikuAudioInputFormat GetHaikuAudioInputFormat(const std::string& device_id);
++
++// Records from a Haiku audio input node (the system default or the one
++// |device_id| names) through a BMediaRecorder. The recorder delivers buffers in the node's native format on
++// a media-kit thread; they are converted to float, remixed to the requested
++// channel count and re-blocked to frames_per_buffer.
++class AudioInputStreamHaiku : public AgcAudioStream<AudioInputStream> {
++ public:
++  AudioInputStreamHaiku(AudioManagerHaiku* manager,
++                        const AudioParameters& parameters,
++                        const std::string& device_id);
++
++  AudioInputStreamHaiku(const AudioInputStreamHaiku&) = delete;
++  AudioInputStreamHaiku& operator=(const AudioInputStreamHaiku&) = delete;
++
++  ~AudioInputStreamHaiku() override;
++
++  // AudioInputStream implementation.
++  OpenOutcome Open() override;
++  void Start(AudioInputCallback* callback) override;
++  void Stop() override;
++  void Close() override;
++  double GetMaxVolume() override;
++  void SetVolume(double volume) override;
++  double GetVolume() override;
++  bool SetAutomaticGainControl(bool enabled) override;
++  bool GetAutomaticGainControl() override;
++  bool IsMuted() override;
++  void SetOutputDeviceForAec(const std::string& output_device_id) override;
++
++  // Called by the recorder on its thread.
++  void OnRecordedBuffer(const void* data,
++                        size_t size,
++                        uint32_t sample_format,
++                        int channels,
++                        base::TimeDelta latency);
++
++ private:
++  void OnFifoOutput(const AudioBus& output, int frame_delay);
++
++  const raw_ptr<AudioManagerHaiku> manager_;
++  const AudioParameters parameters_;
++  const std::string device_id_;
++  std::unique_ptr<HaikuAudioRecorder> recorder_;
++  double volume_ = 1.0;
++
++  base::Lock lock_;
++  raw_ptr<AudioInputCallback> callback_ GUARDED_BY(lock_) = nullptr;
++  AudioPushFifo fifo_ GUARDED_BY(lock_);
++  std::unique_ptr<AudioBus> source_bus_ GUARDED_BY(lock_);
++  std::unique_ptr<AudioBus> mixed_bus_ GUARDED_BY(lock_);
++  base::TimeTicks push_capture_time_ GUARDED_BY(lock_);
++  int64_t frames_captured_ GUARDED_BY(lock_) = 0;
++};
++
++}  // namespace media
++
++#endif  // MEDIA_AUDIO_HAIKU_AUDIO_INPUT_STREAM_HAIKU_H_
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.cc b/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.cc
+new file mode 100644
+index 0000000000..976ecb449e
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.cc
+@@ -0,0 +1,149 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/audio/haiku/audio_manager_haiku.h"
++
++#include <algorithm>
++#include <memory>
++
++#include "base/command_line.h"
++#include "base/logging.h"
++#include "media/audio/audio_device_description.h"
++#include "media/audio/fake_audio_manager.h"
++#include "media/audio/haiku/audio_input_stream_haiku.h"
++#include "media/audio/haiku/audio_output_stream_haiku.h"
++#include "media/base/channel_layout.h"
++#include "media/base/media_switches.h"
++
++namespace media {
++
++namespace {
++
++// Maximum number of output streams that can be open simultaneously. Each one
++// is a separate BSoundPlayer node feeding the system mixer.
++constexpr int kMaxOutputStreams = 50;
++// The Haiku system mixer runs at 48 kHz by default; anything else is
++// resampled by Chromium before it reaches BSoundPlayer.
++constexpr int kDefaultSampleRate = 48000;
++constexpr int kDefaultOutputBufferSize = 512;
++
++ChannelLayoutConfig LayoutForChannels(int channels) {
++  return channels == 1 ? ChannelLayoutConfig::Mono()
++                       : ChannelLayoutConfig::Stereo();
++}
++
++}  // namespace
++
++AudioManagerHaiku::AudioManagerHaiku(std::unique_ptr<AudioThread> audio_thread,
++                                     AudioLogFactory* audio_log_factory)
++    : AudioManagerBase(std::move(audio_thread), audio_log_factory) {
++  SetMaxOutputStreamsAllowed(kMaxOutputStreams);
++}
++
++AudioManagerHaiku::~AudioManagerHaiku() = default;
++
++bool AudioManagerHaiku::HasAudioOutputDevices() {
++  return true;
++}
++
++bool AudioManagerHaiku::HasAudioInputDevices() {
++  return !GetHaikuAudioInputDevices().empty();
++}
++
++void AudioManagerHaiku::GetAudioInputDeviceNames(
++    AudioDeviceNames* device_names) {
++  DCHECK(device_names->empty());
++  const std::vector<HaikuAudioInputDevice> devices =
++      GetHaikuAudioInputDevices();
++  if (devices.empty())
++    return;
++  device_names->push_back(AudioDeviceName::CreateDefault());
++  for (const HaikuAudioInputDevice& device : devices)
++    device_names->emplace_back(device.name, device.id);
++}
++
++void AudioManagerHaiku::GetAudioOutputDeviceNames(
++    AudioDeviceNames* device_names) {
++  DCHECK(device_names->empty());
++  device_names->push_back(AudioDeviceName::CreateDefault());
++}
++
++AudioParameters AudioManagerHaiku::GetInputStreamParameters(
++    const std::string& device_id) {
++  const HaikuAudioInputFormat format = GetHaikuAudioInputFormat(device_id);
++  // 10 ms buffers, which is what WebRTC wants.
++  AudioParameters params(AudioParameters::AUDIO_PCM_LOW_LATENCY,
++                         LayoutForChannels(format.channels),
++                         format.sample_rate, format.sample_rate / 100);
++  return params;
++}
++
++AudioParameters AudioManagerHaiku::GetPreferredOutputStreamParameters(
++    const std::string& output_device_id,
++    const AudioParameters& input_params) {
++  ChannelLayoutConfig layout = ChannelLayoutConfig::Stereo();
++  int sample_rate = kDefaultSampleRate;
++  int buffer_size = kDefaultOutputBufferSize;
++  if (input_params.IsValid()) {
++    sample_rate = input_params.sample_rate();
++    if (input_params.channels() == 1)
++      layout = ChannelLayoutConfig::Mono();
++    buffer_size = std::min(buffer_size, input_params.frames_per_buffer());
++  }
++  if (const int user_buffer_size = GetUserBufferSize())
++    buffer_size = user_buffer_size;
++  return AudioParameters(AudioParameters::AUDIO_PCM_LOW_LATENCY, layout,
++                         sample_rate, buffer_size);
++}
++
++const char* AudioManagerHaiku::GetName() {
++  return "Haiku";
++}
++
++AudioOutputStream* AudioManagerHaiku::MakeLinearOutputStream(
++    const AudioParameters& params,
++    const LogCallback& log_callback) {
++  DCHECK_EQ(AudioParameters::AUDIO_PCM_LINEAR, params.format());
++  return new AudioOutputStreamHaiku(this, params);
++}
++
++AudioOutputStream* AudioManagerHaiku::MakeLowLatencyOutputStream(
++    const AudioParameters& params,
++    const std::string& device_id,
++    const LogCallback& log_callback) {
++  DCHECK_EQ(AudioParameters::AUDIO_PCM_LOW_LATENCY, params.format());
++  return new AudioOutputStreamHaiku(this, params);
++}
++
++AudioInputStream* AudioManagerHaiku::MakeLinearInputStream(
++    const AudioParameters& params,
++    const std::string& device_id,
++    const LogCallback& log_callback) {
++  DCHECK_EQ(AudioParameters::AUDIO_PCM_LINEAR, params.format());
++  return new AudioInputStreamHaiku(this, params, device_id);
++}
++
++AudioInputStream* AudioManagerHaiku::MakeLowLatencyInputStream(
++    const AudioParameters& params,
++    const std::string& device_id,
++    const LogCallback& log_callback) {
++  DCHECK_EQ(AudioParameters::AUDIO_PCM_LOW_LATENCY, params.format());
++  return new AudioInputStreamHaiku(this, params, device_id);
++}
++
++std::unique_ptr<AudioManager> CreateAudioManager(
++    std::unique_ptr<AudioThread> audio_thread,
++    AudioLogFactory* audio_log_factory) {
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kDisableAudioOutput)) {
++    return std::make_unique<FakeAudioManager>(std::move(audio_thread),
++                                              audio_log_factory);
++  }
++  LOG(INFO) << "Using the Haiku media kit audio backend";
++  return std::make_unique<AudioManagerHaiku>(std::move(audio_thread),
++                                             audio_log_factory);
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.h b/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.h
+new file mode 100644
+index 0000000000..cfa7f9400d
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_manager_haiku.h
+@@ -0,0 +1,63 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_AUDIO_HAIKU_AUDIO_MANAGER_HAIKU_H_
++#define MEDIA_AUDIO_HAIKU_AUDIO_MANAGER_HAIKU_H_
++
++#include <memory>
++#include <string>
++
++#include "media/audio/audio_manager_base.h"
++
++namespace media {
++
++// AudioManager for Haiku/RenkuOS. Output goes through BSoundPlayer (the
++// system mixer), input through BMediaRecorder connected to the default
++// audio input node.
++class MEDIA_EXPORT AudioManagerHaiku : public AudioManagerBase {
++ public:
++  AudioManagerHaiku(std::unique_ptr<AudioThread> audio_thread,
++                    AudioLogFactory* audio_log_factory);
++
++  AudioManagerHaiku(const AudioManagerHaiku&) = delete;
++  AudioManagerHaiku& operator=(const AudioManagerHaiku&) = delete;
++
++  ~AudioManagerHaiku() override;
++
++  // Implementation of AudioManager.
++  bool HasAudioOutputDevices() override;
++  bool HasAudioInputDevices() override;
++  void GetAudioInputDeviceNames(AudioDeviceNames* device_names) override;
++  void GetAudioOutputDeviceNames(AudioDeviceNames* device_names) override;
++  AudioParameters GetInputStreamParameters(
++      const std::string& device_id) override;
++  const char* GetName() override;
++
++  // Implementation of AudioManagerBase.
++  AudioOutputStream* MakeLinearOutputStream(
++      const AudioParameters& params,
++      const LogCallback& log_callback) override;
++  AudioOutputStream* MakeLowLatencyOutputStream(
++      const AudioParameters& params,
++      const std::string& device_id,
++      const LogCallback& log_callback) override;
++  AudioInputStream* MakeLinearInputStream(
++      const AudioParameters& params,
++      const std::string& device_id,
++      const LogCallback& log_callback) override;
++  AudioInputStream* MakeLowLatencyInputStream(
++      const AudioParameters& params,
++      const std::string& device_id,
++      const LogCallback& log_callback) override;
++
++ protected:
++  AudioParameters GetPreferredOutputStreamParameters(
++      const std::string& output_device_id,
++      const AudioParameters& input_params) override;
++};
++
++}  // namespace media
++
++#endif  // MEDIA_AUDIO_HAIKU_AUDIO_MANAGER_HAIKU_H_
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.cc b/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.cc
+new file mode 100644
+index 0000000000..79865c1e86
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.cc
+@@ -0,0 +1,197 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/audio/haiku/audio_output_stream_haiku.h"
++
++#include <MediaDefs.h>
++#include <SoundPlayer.h>
++
++#include <string.h>
++
++#include <algorithm>
++
++#include "base/logging.h"
++#include "base/time/time.h"
++#include "media/audio/haiku/audio_manager_haiku.h"
++#include "media/audio/haiku/haiku_media_util.h"
++#include "media/base/audio_sample_types.h"
++#include "media/base/audio_timestamp_helper.h"
++
++namespace media {
++
++AudioOutputStreamHaiku::AudioOutputStreamHaiku(
++    AudioManagerHaiku* manager,
++    const AudioParameters& parameters)
++    : manager_(manager),
++      parameters_(parameters),
++      audio_bus_(AudioBus::Create(parameters)) {}
++
++AudioOutputStreamHaiku::~AudioOutputStreamHaiku() {
++  DCHECK(!player_);
++}
++
++bool AudioOutputStreamHaiku::Open() {
++  DCHECK(!player_);
++  media_raw_audio_format format = media_raw_audio_format::wildcard;
++  format.frame_rate = parameters_.sample_rate();
++  format.channel_count = parameters_.channels();
++  format.format = media_raw_audio_format::B_AUDIO_FLOAT;
++  format.byte_order = B_MEDIA_HOST_ENDIAN;
++  format.buffer_size = parameters_.GetBytesPerBuffer(kSampleFormatF32);
++
++  player_ = std::make_unique<BSoundPlayer>(
++      &format, GetHaikuMediaNodeName("audio out").c_str(),
++      &AudioOutputStreamHaiku::PlayBuffer, nullptr, this);
++  const status_t status = player_->InitCheck();
++  if (status != B_OK) {
++    LOG(ERROR) << "BSoundPlayer init failed: " << strerror(status);
++    player_.reset();
++    return false;
++  }
++  const media_raw_audio_format& actual = player_->Format();
++  LOG(INFO) << "Haiku audio output opened: " << parameters_.sample_rate()
++            << " Hz, " << parameters_.channels() << " ch, "
++            << parameters_.frames_per_buffer() << " frames/buffer (player "
++            << actual.frame_rate << " Hz, " << actual.channel_count
++            << " ch, " << actual.buffer_size << " bytes)";
++  return true;
++}
++
++void AudioOutputStreamHaiku::Start(AudioSourceCallback* callback) {
++  DCHECK(callback);
++  if (!player_) {
++    callback->OnError(AudioSourceCallback::ErrorType::kUnknown);
++    return;
++  }
++  {
++    base::AutoLock auto_lock(lock_);
++    callback_ = callback;
++    pending_offset_ = pending_frames_ = 0;
++    logged_first_buffer_ = false;
++    frames_delivered_ = 0;
++  }
++  player_->SetVolume(volume_);
++  const status_t status = player_->Start();
++  if (status != B_OK) {
++    LOG(ERROR) << "BSoundPlayer::Start failed: " << strerror(status);
++    base::AutoLock auto_lock(lock_);
++    callback_ = nullptr;
++    callback->OnError(AudioSourceCallback::ErrorType::kUnknown);
++    return;
++  }
++  // Query outside |lock_|: the reply comes from the player's node thread,
++  // which may be waiting for |lock_| in FillBuffer().
++  const base::TimeDelta latency = base::Microseconds(player_->Latency());
++  {
++    base::AutoLock auto_lock(lock_);
++    latency_ = latency;
++  }
++  player_->SetHasData(true);
++  LOG(INFO) << "Haiku audio output stream started (latency "
++            << latency.InMicroseconds() << " us)";
++}
++
++void AudioOutputStreamHaiku::Stop() {
++  if (!player_)
++    return;
++  player_->SetHasData(false);
++  // Stop(true, true) waits until the player thread has left PlayBuffer().
++  player_->Stop(true, true);
++  base::AutoLock auto_lock(lock_);
++  if (callback_) {
++    LOG(INFO) << "Haiku audio output stream stopped after "
++              << frames_delivered_ << " frames";
++  }
++  callback_ = nullptr;
++}
++
++void AudioOutputStreamHaiku::Flush() {
++  base::AutoLock auto_lock(lock_);
++  pending_offset_ = pending_frames_ = 0;
++}
++
++void AudioOutputStreamHaiku::SetVolume(double volume) {
++  volume_ = std::clamp(volume, 0.0, 1.0);
++  if (player_)
++    player_->SetVolume(volume_);
++}
++
++void AudioOutputStreamHaiku::GetVolume(double* volume) {
++  *volume = volume_;
++}
++
++void AudioOutputStreamHaiku::Close() {
++  Stop();
++  player_.reset();
++  // Deletes |this|.
++  manager_->ReleaseOutputStream(this);
++}
++
++// static
++void AudioOutputStreamHaiku::PlayBuffer(void* cookie,
++                                        void* buffer,
++                                        size_t size,
++                                        const media_raw_audio_format& format) {
++  auto* self = static_cast<AudioOutputStreamHaiku*>(cookie);
++  const int channels = self->parameters_.channels();
++  if (format.format != media_raw_audio_format::B_AUDIO_FLOAT ||
++      static_cast<int>(format.channel_count) != channels) {
++    // The player was created with an explicit float format, so this should
++    // not happen; never hand back garbage.
++    memset(buffer, 0, size);
++    return;
++  }
++  const int frames = size / (sizeof(float) * channels);
++  self->FillBuffer(static_cast<float*>(buffer), frames);
++}
++
++void AudioOutputStreamHaiku::FillBuffer(float* dest, int frames) {
++  base::AutoLock auto_lock(lock_);
++  const int channels = parameters_.channels();
++  if (!callback_) {
++    memset(dest, 0, sizeof(float) * channels * frames);
++    return;
++  }
++
++  const base::TimeDelta latency = latency_;
++  int written = 0;
++  while (written < frames) {
++    if (pending_frames_ == 0) {
++      // Everything the source produced so far, plus what is queued in the
++      // player, is still to be played.
++      const base::TimeDelta delay =
++          latency + AudioTimestampHelper::FramesToTime(
++                        frames - written, parameters_.sample_rate());
++      const int filled = callback_->OnMoreData(
++          delay, base::TimeTicks::Now(), {}, audio_bus_.get());
++      if (filled <= 0) {
++        memset(dest + written * channels, 0,
++               sizeof(float) * channels * (frames - written));
++        return;
++      }
++      pending_offset_ = 0;
++      pending_frames_ = filled;
++    }
++    const int n = std::min(frames - written, pending_frames_);
++    audio_bus_->ToInterleavedPartial<Float32SampleTypeTraits>(
++        pending_offset_, n, dest + written * channels);
++    pending_offset_ += n;
++    pending_frames_ -= n;
++    written += n;
++  }
++  frames_delivered_ += frames;
++  const int64_t interval = int64_t{parameters_.sample_rate()} * 5;
++  if (frames_delivered_ / interval != (frames_delivered_ - frames) / interval) {
++    LOG(INFO) << "Haiku audio output: " << frames_delivered_
++              << " frames delivered";
++  }
++  if (!logged_first_buffer_) {
++    logged_first_buffer_ = true;
++    LOG(INFO) << "Haiku audio output: first buffer delivered (" << frames
++              << " frames)";
++  }
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.h b/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.h
+new file mode 100644
+index 0000000000..0ceef30d6a
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/audio_output_stream_haiku.h
+@@ -0,0 +1,80 @@
++// Copyright 2021 Gerasim Troeglazov. All rights reserved.
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_AUDIO_HAIKU_AUDIO_OUTPUT_STREAM_HAIKU_H_
++#define MEDIA_AUDIO_HAIKU_AUDIO_OUTPUT_STREAM_HAIKU_H_
++
++#include <stddef.h>
++
++#include <memory>
++
++#include "base/memory/raw_ptr.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
++#include "media/audio/audio_io.h"
++#include "media/base/audio_bus.h"
++#include "media/base/audio_parameters.h"
++
++class BSoundPlayer;
++struct media_raw_audio_format;
++
++namespace media {
++
++class AudioManagerHaiku;
++
++// Plays PCM through a BSoundPlayer node connected to the system mixer.
++// BSoundPlayer pulls float32 interleaved buffers on its own real-time thread;
++// that thread pulls from the AudioSourceCallback.
++class AudioOutputStreamHaiku : public AudioOutputStream {
++ public:
++  // Caller must ensure that manager outlives the stream.
++  AudioOutputStreamHaiku(AudioManagerHaiku* manager,
++                         const AudioParameters& parameters);
++
++  AudioOutputStreamHaiku(const AudioOutputStreamHaiku&) = delete;
++  AudioOutputStreamHaiku& operator=(const AudioOutputStreamHaiku&) = delete;
++
++  ~AudioOutputStreamHaiku() override;
++
++  // AudioOutputStream interface.
++  bool Open() override;
++  void Start(AudioSourceCallback* callback) override;
++  void Stop() override;
++  void Flush() override;
++  void SetVolume(double volume) override;
++  void GetVolume(double* volume) override;
++  void Close() override;
++
++ private:
++  static void PlayBuffer(void* cookie,
++                         void* buffer,
++                         size_t size,
++                         const media_raw_audio_format& format);
++  void FillBuffer(float* dest, int frames);
++
++  const raw_ptr<AudioManagerHaiku> manager_;
++  const AudioParameters parameters_;
++  std::unique_ptr<BSoundPlayer> player_;
++  double volume_ = 1.0;
++
++  base::Lock lock_;
++  raw_ptr<AudioSourceCallback> callback_ GUARDED_BY(lock_) = nullptr;
++  // Frames produced by the source but not yet handed to the player, used when
++  // the player's buffer size is not a multiple of frames_per_buffer.
++  std::unique_ptr<AudioBus> audio_bus_ GUARDED_BY(lock_);
++  int pending_offset_ GUARDED_BY(lock_) = 0;
++  int pending_frames_ GUARDED_BY(lock_) = 0;
++  bool logged_first_buffer_ GUARDED_BY(lock_) = false;
++  int64_t frames_delivered_ GUARDED_BY(lock_) = 0;
++  // Output latency of the player, queried once in Start(). It must not be
++  // queried from PlayBuffer(): BSoundPlayer::Latency() sends a request to the
++  // player's own node, whose port is serviced by the very thread running
++  // PlayBuffer(), so the request blocks until the Media Kit timeout.
++  base::TimeDelta latency_ GUARDED_BY(lock_);
++};
++
++}  // namespace media
++
++#endif  // MEDIA_AUDIO_HAIKU_AUDIO_OUTPUT_STREAM_HAIKU_H_
+diff --git a/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.cc b/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.cc
+new file mode 100644
+index 0000000000..870e58e055
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.cc
+@@ -0,0 +1,32 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/audio/haiku/haiku_media_util.h"
++
++#include <OS.h>
++#include <image.h>
++#include <string.h>
++
++namespace media {
++
++std::string GetHaikuMediaNodeName(const char* suffix) {
++  std::string name = "QtWebEngine";
++  image_info info;
++  int32 cookie = 0;
++  // The B_APP_IMAGE of a team is its executable.
++  while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK) {
++    if (info.type != B_APP_IMAGE)
++      continue;
++    const char* leaf = strrchr(info.name, '/');
++    name = leaf ? leaf + 1 : info.name;
++    break;
++  }
++  if (suffix && *suffix) {
++    name += ' ';
++    name += suffix;
++  }
++  return name;
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.h b/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.h
+new file mode 100644
+index 0000000000..625dce6234
+--- /dev/null
++++ b/src/3rdparty/chromium/media/audio/haiku/haiku_media_util.h
+@@ -0,0 +1,20 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_AUDIO_HAIKU_HAIKU_MEDIA_UTIL_H_
++#define MEDIA_AUDIO_HAIKU_HAIKU_MEDIA_UTIL_H_
++
++#include <string>
++
++#include "media/base/media_export.h"
++
++namespace media {
++
++// Name for media nodes created by this process, as shown in the system mixer:
++// "<executable leaf name> <suffix>".
++MEDIA_EXPORT std::string GetHaikuMediaNodeName(const char* suffix);
++
++}  // namespace media
++
++#endif  // MEDIA_AUDIO_HAIKU_HAIKU_MEDIA_UTIL_H_
+-- 
+2.56.1
+
+
+From 8b36cb1b08675b6dc64f6a13cbb2afd766d0aed4 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 16:06:17 -0600
+Subject: [PATCH 15/17] Haiku: Media Kit camera capture
+
+VideoCaptureDeviceFactoryHaiku lists the physical raw-video producers the
+media server knows (dormant nodes with B_BUFFER_PRODUCER |
+B_PHYSICAL_INPUT, plus the default video input), which is how the
+usb_webcam add-on publishes UVC cameras. VideoCaptureDeviceHaiku connects
+the producer's raw video output to a private consumer node and hands each
+buffer to the capture client (B_RGB32 as ARGB, B_RGB24, B_YCbCr422 as
+YUY2, B_YUV420 as I420; padded rows are repacked). The requested frame
+size goes into the connection format, and the producer takes it when the
+camera sends that size (usb_webcam does since RenkuOS branch
+usb_webcam/camera-frame-rate); GetFormatFor() is not used to check first,
+as it returns the producer's suggestion whatever size is asked for.
+
+The consumer node (BMediaEventLooper + BBufferConsumer) is in its own
+source set built with RTTI: libmedia uses dynamic_cast on registered
+nodes (BMediaRoster::RegisterNode), and a node class compiled with
+Chromium's -fno-rtti has no type_info, which crashed the video capture
+service.
+
+Laid out like media/capture/video/linux: a factory, a device, ids of the
+form <add-on>:<flavor>. New capture API value HAIKU_MEDIA_KIT (mojom
+MinVersion 2).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/3rdparty/chromium/media/capture/BUILD.gn  |  34 ++
+ .../capture/mojom/video_capture_types.mojom   |   1 +
+ .../mojom/video_capture_types_mojom_traits.cc |   5 +
+ .../create_video_capture_device_factory.cc    |   5 +-
+ .../video/haiku/haiku_video_consumer_node.cc  | 169 ++++++++
+ .../video/haiku/haiku_video_consumer_node.h   | 102 +++++
+ .../video_capture_device_factory_haiku.cc     | 117 ++++++
+ .../video_capture_device_factory_haiku.h      |  35 ++
+ .../video/haiku/video_capture_device_haiku.cc | 378 ++++++++++++++++++
+ .../video/haiku/video_capture_device_haiku.h  |  59 +++
+ .../video/video_capture_device_descriptor.cc  |   2 +
+ .../video/video_capture_device_descriptor.h   |   3 +-
+ 12 files changed, 906 insertions(+), 4 deletions(-)
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.cc
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.h
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.cc
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.h
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.cc
+ create mode 100644 src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.h
+
+diff --git a/src/3rdparty/chromium/media/capture/BUILD.gn b/src/3rdparty/chromium/media/capture/BUILD.gn
+index c375e103ff..ed17ed27c5 100644
+--- a/src/3rdparty/chromium/media/capture/BUILD.gn
++++ b/src/3rdparty/chromium/media/capture/BUILD.gn
+@@ -239,6 +239,21 @@ jumbo_component("capture_lib") {
+     public_deps += [ "video/win" ]
+   }
+ 
++  if (is_haiku) {
++    # Media Kit camera capture (usb_webcam UVC and other video producers).
++    sources += [
++      "video/haiku/video_capture_device_factory_haiku.cc",
++      "video/haiku/video_capture_device_factory_haiku.h",
++      "video/haiku/video_capture_device_haiku.cc",
++      "video/haiku/video_capture_device_haiku.h",
++    ]
++    deps += [ ":haiku_video_consumer_node" ]
++    libs = [
++      "be",
++      "media",
++    ]
++  }
++
+   if ((is_linux || is_chromeos) && !is_haiku) {
+     sources += [
+       "video/linux/scoped_v4l2_device_fd.cc",
+@@ -388,6 +403,25 @@ jumbo_component("capture_lib") {
+   }
+ }
+ 
++if (is_haiku) {
++  # The Media Kit node subclass of the Haiku camera backend, built with RTTI:
++  # libmedia uses dynamic_cast on registered nodes, which crashes on a class
++  # compiled without type information.
++  source_set("haiku_video_consumer_node") {
++    visibility = [ ":capture_lib" ]
++    sources = [
++      "video/haiku/haiku_video_consumer_node.cc",
++      "video/haiku/haiku_video_consumer_node.h",
++    ]
++    configs -= [ "//build/config/compiler:no_rtti" ]
++    configs += [ "//build/config/compiler:rtti" ]
++    libs = [
++      "be",
++      "media",
++    ]
++  }
++}
++
+ source_set("capture_gpu_channel") {
+   defines = [ "CAPTURE_IMPLEMENTATION" ]
+   sources = []
+diff --git a/src/3rdparty/chromium/media/capture/mojom/video_capture_types.mojom b/src/3rdparty/chromium/media/capture/mojom/video_capture_types.mojom
+index 993841b878..996c6e34d3 100644
+--- a/src/3rdparty/chromium/media/capture/mojom/video_capture_types.mojom
++++ b/src/3rdparty/chromium/media/capture/mojom/video_capture_types.mojom
+@@ -94,6 +94,7 @@ enum VideoCaptureApi {
+   VIRTUAL_DEVICE,
+   UNKNOWN,
+   [MinVersion=1] WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE,
++  [MinVersion=2] HAIKU_MEDIA_KIT,
+ };
+ 
+ [Stable, Extensible]
+diff --git a/src/3rdparty/chromium/media/capture/mojom/video_capture_types_mojom_traits.cc b/src/3rdparty/chromium/media/capture/mojom/video_capture_types_mojom_traits.cc
+index 149ca7732c..34ddcb3fd4 100644
+--- a/src/3rdparty/chromium/media/capture/mojom/video_capture_types_mojom_traits.cc
++++ b/src/3rdparty/chromium/media/capture/mojom/video_capture_types_mojom_traits.cc
+@@ -1817,6 +1817,8 @@ EnumTraits<media::mojom::VideoCaptureApi, media::VideoCaptureApi>::ToMojom(
+       return media::mojom::VideoCaptureApi::UNKNOWN;
+     case media::VideoCaptureApi::WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE:
+       return media::mojom::VideoCaptureApi::WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE;
++    case media::VideoCaptureApi::HAIKU_MEDIA_KIT:
++      return media::mojom::VideoCaptureApi::HAIKU_MEDIA_KIT;
+   }
+   NOTREACHED();
+ }
+@@ -1883,6 +1885,9 @@ bool EnumTraits<media::mojom::VideoCaptureApi, media::VideoCaptureApi>::
+     case media::mojom::VideoCaptureApi::WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE:
+       *output = media::VideoCaptureApi::WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE;
+       return true;
++    case media::mojom::VideoCaptureApi::HAIKU_MEDIA_KIT:
++      *output = media::VideoCaptureApi::HAIKU_MEDIA_KIT;
++      return true;
+   }
+   NOTREACHED();
+ }
+diff --git a/src/3rdparty/chromium/media/capture/video/create_video_capture_device_factory.cc b/src/3rdparty/chromium/media/capture/video/create_video_capture_device_factory.cc
+index e79d0e2628..1274967bfd 100644
+--- a/src/3rdparty/chromium/media/capture/video/create_video_capture_device_factory.cc
++++ b/src/3rdparty/chromium/media/capture/video/create_video_capture_device_factory.cc
+@@ -14,7 +14,7 @@
+ #include "media/capture/video/file_video_capture_device_factory.h"
+ 
+ #if BUILDFLAG(IS_HAIKU)
+-// No camera capture backend on Haiku yet.
++#include "media/capture/video/haiku/video_capture_device_factory_haiku.h"
+ #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS_LACROS) || BUILDFLAG(IS_BSD)
+ #include "media/capture/video/linux/video_capture_device_factory_linux.h"
+ #elif BUILDFLAG(IS_CHROMEOS_ASH)
+@@ -59,8 +59,7 @@ std::unique_ptr<VideoCaptureDeviceFactory>
+ CreatePlatformSpecificVideoCaptureDeviceFactory(
+     scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner) {
+ #if BUILDFLAG(IS_HAIKU)
+-  // No camera capture backend on Haiku yet.
+-  return nullptr;
++  return std::make_unique<VideoCaptureDeviceFactoryHaiku>();
+ #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS_LACROS) || BUILDFLAG(IS_BSD)
+   return std::make_unique<VideoCaptureDeviceFactoryLinux>(ui_task_runner);
+ #elif BUILDFLAG(IS_CHROMEOS_ASH)
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.cc b/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.cc
+new file mode 100644
+index 0000000000..ac1f92697b
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.cc
+@@ -0,0 +1,169 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/capture/video/haiku/haiku_video_consumer_node.h"
++
++#include <Autolock.h>
++#include <Buffer.h>
++#include <TimeSource.h>
++
++#include <string.h>
++
++namespace media {
++
++HaikuVideoConsumerNode::HaikuVideoConsumerNode(const char* name)
++    : BMediaNode(name),
++      BMediaEventLooper(),
++      BBufferConsumer(B_MEDIA_RAW_VIDEO),
++      lock_("haiku video consumer") {
++  memset(&input_, 0, sizeof(input_));
++}
++
++HaikuVideoConsumerNode::~HaikuVideoConsumerNode() {
++  Quit();
++}
++
++void HaikuVideoConsumerNode::SetDelegate(
++    HaikuVideoConsumerDelegate* delegate) {
++  BAutolock lock(&lock_);
++  delegate_ = delegate;
++}
++
++// static
++bool HaikuVideoConsumerNode::IsSupportedColorSpace(color_space space) {
++  switch (space) {
++    case B_RGB32:
++    case B_RGBA32:
++    case B_RGB24:
++    case B_YCbCr422:
++    case B_YUV420:
++      return true;
++    default:
++      return false;
++  }
++}
++
++BMediaAddOn* HaikuVideoConsumerNode::AddOn(int32* internal_id) const {
++  *internal_id = 0;
++  return nullptr;
++}
++
++void HaikuVideoConsumerNode::NodeRegistered() {
++  input_.destination.port = ControlPort();
++  input_.destination.id = 0;
++  input_.source = media_source::null;
++  input_.node = Node();
++  input_.format.type = B_MEDIA_RAW_VIDEO;
++  input_.format.u.raw_video = media_raw_video_format::wildcard;
++  strlcpy(input_.name, Name(), sizeof(input_.name));
++  SetPriority(B_REAL_TIME_PRIORITY);
++  Run();
++}
++
++status_t HaikuVideoConsumerNode::HandleMessage(int32 message,
++                                               const void* data,
++                                               size_t size) {
++  if (BBufferConsumer::HandleMessage(message, data, size) == B_OK)
++    return B_OK;
++  return BMediaNode::HandleMessage(message, data, size);
++}
++
++void HaikuVideoConsumerNode::HandleEvent(const media_timed_event* event,
++                                         bigtime_t lateness,
++                                         bool real_time_event) {
++  if (event->type == BTimedEventQueue::B_HANDLE_BUFFER)
++    HandleBuffer(static_cast<BBuffer*>(event->pointer));
++}
++
++status_t HaikuVideoConsumerNode::AcceptFormat(const media_destination& dest,
++                                              media_format* format) {
++  if (dest != input_.destination)
++    return B_MEDIA_BAD_DESTINATION;
++  if (format->type == B_MEDIA_NO_TYPE)
++    format->type = B_MEDIA_RAW_VIDEO;
++  if (format->type != B_MEDIA_RAW_VIDEO)
++    return B_MEDIA_BAD_FORMAT;
++  const color_space space = format->u.raw_video.display.format;
++  if (space != media_raw_video_format::wildcard.display.format &&
++      !IsSupportedColorSpace(space)) {
++    return B_MEDIA_BAD_FORMAT;
++  }
++  return B_OK;
++}
++
++status_t HaikuVideoConsumerNode::GetNextInput(int32* cookie,
++                                              media_input* out_input) {
++  if (*cookie != 0)
++    return B_BAD_INDEX;
++  ++*cookie;
++  *out_input = input_;
++  return B_OK;
++}
++
++void HaikuVideoConsumerNode::DisposeInputCookie(int32 cookie) {}
++
++void HaikuVideoConsumerNode::BufferReceived(BBuffer* buffer) {
++  // Deliver right away rather than at the buffer's performance time: the
++  // capture pipeline does its own pacing.
++  HandleBuffer(buffer);
++}
++
++void HaikuVideoConsumerNode::ProducerDataStatus(
++    const media_destination& for_whom,
++    int32 status,
++    bigtime_t at_performance_time) {}
++
++status_t HaikuVideoConsumerNode::GetLatencyFor(
++    const media_destination& for_whom,
++    bigtime_t* out_latency,
++    media_node_id* out_timesource) {
++  if (for_whom != input_.destination)
++    return B_MEDIA_BAD_DESTINATION;
++  *out_latency = 1000;
++  *out_timesource = TimeSource()->ID();
++  return B_OK;
++}
++
++status_t HaikuVideoConsumerNode::Connected(const media_source& producer,
++                                           const media_destination& where,
++                                           const media_format& with_format,
++                                           media_input* out_input) {
++  if (where != input_.destination)
++    return B_MEDIA_BAD_DESTINATION;
++  input_.source = producer;
++  input_.format = with_format;
++  *out_input = input_;
++  return B_OK;
++}
++
++void HaikuVideoConsumerNode::Disconnected(const media_source& producer,
++                                          const media_destination& where) {
++  if (where != input_.destination || producer != input_.source)
++    return;
++  input_.source = media_source::null;
++}
++
++status_t HaikuVideoConsumerNode::FormatChanged(
++    const media_source& producer,
++    const media_destination& consumer,
++    int32 change_tag,
++    const media_format& format) {
++  if (consumer != input_.destination)
++    return B_MEDIA_BAD_DESTINATION;
++  input_.format = format;
++  return B_OK;
++}
++
++void HaikuVideoConsumerNode::HandleBuffer(BBuffer* buffer) {
++  {
++    BAutolock lock(&lock_);
++    if (delegate_) {
++      delegate_->OnHaikuVideoBuffer(buffer->Data(), buffer->SizeUsed(),
++                                    input_.format.u.raw_video);
++    }
++  }
++  buffer->Recycle();
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.h b/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.h
+new file mode 100644
+index 0000000000..9477bf27ba
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/haiku_video_consumer_node.h
+@@ -0,0 +1,102 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_CAPTURE_VIDEO_HAIKU_HAIKU_VIDEO_CONSUMER_NODE_H_
++#define MEDIA_CAPTURE_VIDEO_HAIKU_HAIKU_VIDEO_CONSUMER_NODE_H_
++
++#include <BufferConsumer.h>
++#include <Locker.h>
++#include <MediaDefs.h>
++#include <MediaEventLooper.h>
++
++#include <stddef.h>
++
++namespace media {
++
++// Receives the frames of a HaikuVideoConsumerNode, on the node's thread.
++class HaikuVideoConsumerDelegate {
++ public:
++  virtual void OnHaikuVideoBuffer(const void* data,
++                                  size_t size,
++                                  const media_raw_video_format& format) = 0;
++
++ protected:
++  virtual ~HaikuVideoConsumerDelegate() = default;
++};
++
++// The consumer end of a camera capture graph: a Media Kit node with one raw
++// video input that hands every buffer to its delegate.
++//
++// This is the only Media Kit node subclass in the capture code, and it lives
++// in its own source set built with RTTI: the Media Kit (libmedia) uses
++// dynamic_cast on registered nodes, for instance in
++// BMediaRoster::RegisterNode(). Chromium builds without RTTI, and a node
++// class compiled that way has no type_info, so the first dynamic_cast
++// crashed the video capture service.
++class HaikuVideoConsumerNode : public BMediaEventLooper,
++                               public BBufferConsumer {
++ public:
++  explicit HaikuVideoConsumerNode(const char* name);
++
++  HaikuVideoConsumerNode(const HaikuVideoConsumerNode&) = delete;
++  HaikuVideoConsumerNode& operator=(const HaikuVideoConsumerNode&) = delete;
++
++  // Sets the delegate; nullptr stops delivery. Once this returns, the
++  // previous delegate is not called any more.
++  void SetDelegate(HaikuVideoConsumerDelegate* delegate);
++
++  const media_input& input() const { return input_; }
++
++  // Whether frames in |space| can be delivered.
++  static bool IsSupportedColorSpace(color_space space);
++
++  // BMediaNode.
++  BMediaAddOn* AddOn(int32* internal_id) const override;
++  void NodeRegistered() override;
++  status_t HandleMessage(int32 message,
++                         const void* data,
++                         size_t size) override;
++
++  // BMediaEventLooper.
++  void HandleEvent(const media_timed_event* event,
++                   bigtime_t lateness,
++                   bool real_time_event) override;
++
++  // BBufferConsumer.
++  status_t AcceptFormat(const media_destination& dest,
++                        media_format* format) override;
++  status_t GetNextInput(int32* cookie, media_input* out_input) override;
++  void DisposeInputCookie(int32 cookie) override;
++  void BufferReceived(BBuffer* buffer) override;
++  void ProducerDataStatus(const media_destination& for_whom,
++                          int32 status,
++                          bigtime_t at_performance_time) override;
++  status_t GetLatencyFor(const media_destination& for_whom,
++                         bigtime_t* out_latency,
++                         media_node_id* out_timesource) override;
++  status_t Connected(const media_source& producer,
++                     const media_destination& where,
++                     const media_format& with_format,
++                     media_input* out_input) override;
++  void Disconnected(const media_source& producer,
++                    const media_destination& where) override;
++  status_t FormatChanged(const media_source& producer,
++                         const media_destination& consumer,
++                         int32 change_tag,
++                         const media_format& format) override;
++
++ protected:
++  ~HaikuVideoConsumerNode() override;
++
++ private:
++  void HandleBuffer(BBuffer* buffer);
++
++  media_input input_;
++  BLocker lock_;
++  HaikuVideoConsumerDelegate* delegate_ = nullptr;  // Guarded by |lock_|.
++};
++
++}  // namespace media
++
++#endif  // MEDIA_CAPTURE_VIDEO_HAIKU_HAIKU_VIDEO_CONSUMER_NODE_H_
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.cc b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.cc
+new file mode 100644
+index 0000000000..e79e972088
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.cc
+@@ -0,0 +1,117 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/capture/video/haiku/video_capture_device_factory_haiku.h"
++
++#include <MediaAddOn.h>
++#include <MediaDefs.h>
++#include <MediaNode.h>
++#include <MediaRoster.h>
++
++#include <set>
++#include <utility>
++#include <vector>
++
++#include "base/logging.h"
++#include "media/capture/video/haiku/video_capture_device_haiku.h"
++
++namespace media {
++
++namespace {
++
++constexpr int kMaxDormantNodes = 64;
++
++// Formats offered to Chromium's format selection. Media Kit producers do not
++// publish a list of supported sizes in a generic way (usb_webcam exposes its
++// UVC frame sizes as a parameter), and frames carry their real size, so offer
++// the common camera sizes.
++const struct {
++  int width;
++  int height;
++} kCommonSizes[] = {{1280, 720}, {640, 480}, {320, 240}};
++
++void AddDevice(BMediaRoster* roster,
++               const dormant_node_info& info,
++               std::set<std::pair<int32_t, int32_t>>* seen,
++               std::vector<VideoCaptureDeviceInfo>* devices) {
++  if (!seen->insert({info.addon, info.flavor_id}).second)
++    return;
++  VideoCaptureDeviceDescriptor descriptor(
++      info.name, MakeHaikuVideoDeviceId(info.addon, info.flavor_id),
++      /*model_id=*/"", VideoCaptureApi::HAIKU_MEDIA_KIT,
++      VideoCaptureControlSupport(), VideoCaptureTransportType::OTHER_TRANSPORT,
++      MEDIA_VIDEO_FACING_NONE);
++  VideoCaptureDeviceInfo device_info(descriptor);
++  for (const auto& size : kCommonSizes) {
++    device_info.supported_formats.emplace_back(
++        gfx::Size(size.width, size.height), 30.0f, PIXEL_FORMAT_ARGB);
++  }
++  LOG(INFO) << "Haiku video capture device: \"" << info.name << "\" id "
++            << descriptor.device_id;
++  devices->push_back(std::move(device_info));
++}
++
++}  // namespace
++
++VideoCaptureDeviceFactoryHaiku::VideoCaptureDeviceFactoryHaiku() = default;
++
++VideoCaptureDeviceFactoryHaiku::~VideoCaptureDeviceFactoryHaiku() = default;
++
++VideoCaptureErrorOrDevice VideoCaptureDeviceFactoryHaiku::CreateDevice(
++    const VideoCaptureDeviceDescriptor& device_descriptor) {
++  DCHECK(thread_checker_.CalledOnValidThread());
++  int32_t addon = 0, flavor = 0;
++  if (!ParseHaikuVideoDeviceId(device_descriptor.device_id, &addon,
++                               &flavor)) {
++    return VideoCaptureErrorOrDevice(
++        VideoCaptureError::kV4L2FailedToOpenV4L2DeviceDriverFile);
++  }
++  return VideoCaptureErrorOrDevice(
++      std::make_unique<VideoCaptureDeviceHaiku>(device_descriptor));
++}
++
++void VideoCaptureDeviceFactoryHaiku::GetDevicesInfo(
++    GetDevicesInfoCallback callback) {
++  DCHECK(thread_checker_.CalledOnValidThread());
++  std::vector<VideoCaptureDeviceInfo> devices;
++  std::set<std::pair<int32_t, int32_t>> seen;
++
++  status_t status = B_OK;
++  BMediaRoster* roster = BMediaRoster::Roster(&status);
++  if (!roster || status != B_OK) {
++    LOG(WARNING) << "Haiku video capture: no media roster ("
++                 << strerror(status) << "), no cameras";
++    std::move(callback).Run(std::move(devices));
++    return;
++  }
++
++  // Physical video inputs that produce raw video: cameras, capture cards.
++  media_format raw_video;
++  raw_video.type = B_MEDIA_RAW_VIDEO;
++  raw_video.u.raw_video = media_raw_video_format::wildcard;
++  dormant_node_info nodes[kMaxDormantNodes];
++  int32 count = kMaxDormantNodes;
++  status = roster->GetDormantNodes(nodes, &count, nullptr, &raw_video,
++                                   nullptr,
++                                   B_BUFFER_PRODUCER | B_PHYSICAL_INPUT, 0);
++  if (status == B_OK) {
++    for (int32 i = 0; i < count && i < kMaxDormantNodes; ++i)
++      AddDevice(roster, nodes[i], &seen, &devices);
++  }
++
++  // The default video input from the Media preferences, if it is something
++  // the query above did not return.
++  media_node node;
++  if (roster->GetVideoInput(&node) == B_OK) {
++    dormant_node_info info;
++    if (roster->GetDormantNodeFor(node, &info) == B_OK)
++      AddDevice(roster, info, &seen, &devices);
++    roster->ReleaseNode(node);
++  }
++
++  LOG(INFO) << "Haiku video capture: " << devices.size() << " device(s)";
++  std::move(callback).Run(std::move(devices));
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.h b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.h
+new file mode 100644
+index 0000000000..2f8782b3e1
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_factory_haiku.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_FACTORY_HAIKU_H_
++#define MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_FACTORY_HAIKU_H_
++
++#include "media/capture/video/video_capture_device_factory.h"
++
++namespace media {
++
++// Enumerates Haiku Media Kit video producers that are physical inputs (for
++// example the usb_webcam add-on's UVC cameras) and creates capture devices
++// for them. This is the Media Kit counterpart of
++// VideoCaptureDeviceFactoryV4L2.
++class CAPTURE_EXPORT VideoCaptureDeviceFactoryHaiku
++    : public VideoCaptureDeviceFactory {
++ public:
++  VideoCaptureDeviceFactoryHaiku();
++
++  VideoCaptureDeviceFactoryHaiku(const VideoCaptureDeviceFactoryHaiku&) =
++      delete;
++  VideoCaptureDeviceFactoryHaiku& operator=(
++      const VideoCaptureDeviceFactoryHaiku&) = delete;
++
++  ~VideoCaptureDeviceFactoryHaiku() override;
++
++  VideoCaptureErrorOrDevice CreateDevice(
++      const VideoCaptureDeviceDescriptor& device_descriptor) override;
++  void GetDevicesInfo(GetDevicesInfoCallback callback) override;
++};
++
++}  // namespace media
++
++#endif  // MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_FACTORY_HAIKU_H_
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.cc b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.cc
+new file mode 100644
+index 0000000000..3c4ba220a8
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.cc
+@@ -0,0 +1,378 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/capture/video/haiku/video_capture_device_haiku.h"
++
++#include <MediaAddOn.h>
++#include <MediaDefs.h>
++#include <MediaNode.h>
++#include <MediaRoster.h>
++#include <TimeSource.h>
++
++#include <stdio.h>
++#include <string.h>
++
++#include <vector>
++
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/stringprintf.h"
++#include "base/synchronization/lock.h"
++#include "base/time/time.h"
++#include "media/base/video_types.h"
++#include "media/capture/video/haiku/haiku_video_consumer_node.h"
++#include "ui/gfx/color_space.h"
++#include "ui/gfx/geometry/size.h"
++
++namespace media {
++
++std::string MakeHaikuVideoDeviceId(int32_t addon, int32_t flavor) {
++  return base::StringPrintf("%d:%d", addon, flavor);
++}
++
++bool ParseHaikuVideoDeviceId(const std::string& device_id,
++                             int32_t* addon,
++                             int32_t* flavor) {
++  const std::vector<std::string> parts = base::SplitString(
++      device_id, ":", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
++  int a = 0, f = 0;
++  if (parts.size() != 2 || !base::StringToInt(parts[0], &a) ||
++      !base::StringToInt(parts[1], &f)) {
++    return false;
++  }
++  *addon = a;
++  *flavor = f;
++  return true;
++}
++
++namespace {
++
++VideoPixelFormat ToChromiumPixelFormat(color_space space) {
++  switch (space) {
++    case B_RGB32:
++    case B_RGBA32:
++      // Bytes B, G, R, A in memory: Chromium's ARGB.
++      return PIXEL_FORMAT_ARGB;
++    case B_RGB24:
++      return PIXEL_FORMAT_RGB24;
++    case B_YCbCr422:
++      // Y0 Cb Y1 Cr.
++      return PIXEL_FORMAT_YUY2;
++    case B_YUV420:
++      return PIXEL_FORMAT_I420;
++    default:
++      return PIXEL_FORMAT_UNKNOWN;
++  }
++}
++
++int BytesPerPixel(VideoPixelFormat format) {
++  switch (format) {
++    case PIXEL_FORMAT_ARGB:
++      return 4;
++    case PIXEL_FORMAT_RGB24:
++      return 3;
++    case PIXEL_FORMAT_YUY2:
++      return 2;
++    default:
++      return 0;
++  }
++}
++
++}  // namespace
++
++// Converts the buffers of the consumer node into frames for the capture
++// client. Called on the node's thread.
++class HaikuFrameDeliverer : public HaikuVideoConsumerDelegate {
++ public:
++  void SetClient(VideoCaptureDevice::Client* client, float frame_rate) {
++    base::AutoLock lock(lock_);
++    client_ = client;
++    requested_frame_rate_ = frame_rate;
++    first_frame_ = base::TimeTicks();
++    frames_ = 0;
++  }
++
++  int64_t frames() {
++    base::AutoLock lock(lock_);
++    return frames_;
++  }
++
++  // HaikuVideoConsumerDelegate.
++  void OnHaikuVideoBuffer(const void* buffer_data,
++                          size_t size,
++                          const media_raw_video_format& raw) override {
++    base::AutoLock lock(lock_);
++    if (!client_)
++      return;
++    const VideoPixelFormat pixel_format =
++        ToChromiumPixelFormat(raw.display.format);
++    const int width = raw.display.line_width;
++    const int height = raw.display.line_count;
++    if (pixel_format == PIXEL_FORMAT_UNKNOWN || width <= 0 || height <= 0) {
++      if (!reported_bad_format_) {
++        reported_bad_format_ = true;
++        client_->OnError(
++            VideoCaptureError::kVideoCaptureControllerUnsupportedPixelFormat,
++            FROM_HERE,
++            base::StringPrintf("Unsupported Media Kit video format: color "
++                               "space 0x%x, %dx%d",
++                               raw.display.format, width, height));
++      }
++      return;
++    }
++
++    const uint8_t* data = static_cast<const uint8_t*>(buffer_data);
++    size_t length = size;
++    // Chromium wants packed rows; Media Kit rows may be padded.
++    const int bpp = BytesPerPixel(pixel_format);
++    if (bpp > 0) {
++      const size_t packed_row = static_cast<size_t>(width) * bpp;
++      const size_t stride =
++          raw.display.bytes_per_row ? raw.display.bytes_per_row : packed_row;
++      if (stride < packed_row || size < stride * (height - 1) + packed_row)
++        return;
++      if (stride != packed_row) {
++        packed_.resize(packed_row * height);
++        for (int y = 0; y < height; ++y)
++          memcpy(&packed_[y * packed_row], data + y * stride, packed_row);
++        data = packed_.data();
++      }
++      length = packed_row * height;
++    }
++
++    const base::TimeTicks now = base::TimeTicks::Now();
++    if (first_frame_.is_null())
++      first_frame_ = now;
++    const float rate =
++        raw.field_rate > 0 ? raw.field_rate : requested_frame_rate_;
++    const VideoCaptureFormat capture_format(gfx::Size(width, height), rate,
++                                            pixel_format);
++    client_->OnIncomingCapturedData(
++        data, length, capture_format, gfx::ColorSpace::CreateSRGB(),
++        /*clockwise_rotation=*/0, /*flip_y=*/false, now, now - first_frame_,
++        /*capture_begin_timestamp=*/std::nullopt, /*metadata=*/std::nullopt,
++        /*frame_feedback_id=*/0);
++    if (frames_++ == 0) {
++      LOG(INFO) << "Haiku video capture: first frame " << width << "x"
++                << height << " " << VideoPixelFormatToString(pixel_format);
++    }
++  }
++
++ private:
++  base::Lock lock_;
++  raw_ptr<VideoCaptureDevice::Client> client_ GUARDED_BY(lock_) = nullptr;
++  float requested_frame_rate_ GUARDED_BY(lock_) = 30.0f;
++  base::TimeTicks first_frame_ GUARDED_BY(lock_);
++  int64_t frames_ GUARDED_BY(lock_) = 0;
++  bool reported_bad_format_ GUARDED_BY(lock_) = false;
++  std::vector<uint8_t> packed_ GUARDED_BY(lock_);
++};
++
++// Everything that must be torn down when capture stops.
++struct HaikuMediaGraph {
++  std::unique_ptr<VideoCaptureDevice::Client> client;
++  raw_ptr<BMediaRoster> roster = nullptr;
++  media_node producer;
++  bool have_producer = false;
++  HaikuFrameDeliverer deliverer;
++  raw_ptr<HaikuVideoConsumerNode> consumer = nullptr;
++  bool consumer_registered = false;
++  media_output output;
++  media_input input;
++  bool connected = false;
++  bool started = false;
++};
++
++VideoCaptureDeviceHaiku::VideoCaptureDeviceHaiku(
++    const VideoCaptureDeviceDescriptor& device_descriptor)
++    : device_descriptor_(device_descriptor) {}
++
++VideoCaptureDeviceHaiku::~VideoCaptureDeviceHaiku() {
++  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++  TearDown();
++}
++
++void VideoCaptureDeviceHaiku::AllocateAndStart(
++    const VideoCaptureParams& params,
++    std::unique_ptr<Client> client) {
++  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++  DCHECK(!graph_);
++  graph_ = std::make_unique<HaikuMediaGraph>();
++  graph_->client = std::move(client);
++  Client* const c = graph_->client.get();
++  LOG(INFO) << "Haiku video capture: starting \""
++            << device_descriptor_.display_name() << "\" ("
++            << device_descriptor_.device_id << ") at "
++            << params.requested_format.frame_size.ToString() << " "
++            << params.requested_format.frame_rate << " fps";
++  const base::TimeTicks t0 = base::TimeTicks::Now();
++  auto step = [&](const char* what, status_t status) {
++    VLOG(1) << "Haiku video capture: " << what << ": " << strerror(status)
++            << " at " << (base::TimeTicks::Now() - t0).InMilliseconds()
++            << " ms";
++    return status;
++  };
++
++  auto fail = [&](const std::string& reason, status_t status) {
++    const std::string message =
++        reason + ": " + strerror(status) + " (" +
++        device_descriptor_.display_name() + ")";
++    LOG(ERROR) << "Haiku video capture: " << message;
++    c->OnError(VideoCaptureError::kV4L2FailedToOpenV4L2DeviceDriverFile,
++               FROM_HERE, message);
++  };
++
++  int32_t addon = 0, flavor = 0;
++  if (!ParseHaikuVideoDeviceId(device_descriptor_.device_id, &addon,
++                               &flavor)) {
++    fail("bad device id " + device_descriptor_.device_id, B_BAD_VALUE);
++    return;
++  }
++
++  status_t status = B_OK;
++  BMediaRoster* roster = BMediaRoster::Roster(&status);
++  if (!roster || status != B_OK) {
++    fail("no media roster", status);
++    return;
++  }
++  graph_->roster = roster;
++
++  // Reuse a running instance of the producer (the media server's default
++  // video input usually is one); otherwise instantiate the dormant node.
++  media_node_id running = -1;
++  int32 count = 1;
++  if (roster->GetInstancesFor(addon, flavor, &running, &count) == B_OK &&
++      count > 0 && running >= 0) {
++    status = step("GetNodeFor", roster->GetNodeFor(running, &graph_->producer));
++  } else {
++    dormant_node_info info;
++    info.addon = addon;
++    info.flavor_id = flavor;
++    status = step("InstantiateDormantNode",
++                  roster->InstantiateDormantNode(info, &graph_->producer));
++  }
++  if (status != B_OK) {
++    fail("cannot get the producer node", status);
++    return;
++  }
++  graph_->have_producer = true;
++
++  graph_->consumer = new HaikuVideoConsumerNode("Chromium video capture");
++  graph_->consumer->SetDelegate(&graph_->deliverer);
++  status = step("RegisterNode", roster->RegisterNode(graph_->consumer));
++  if (status != B_OK) {
++    fail("cannot register the consumer node", status);
++    return;
++  }
++  graph_->consumer_registered = true;
++
++  count = 0;
++  status = step("GetFreeOutputsFor",
++                roster->GetFreeOutputsFor(graph_->producer, &graph_->output, 1,
++                                          &count, B_MEDIA_RAW_VIDEO));
++  if (status != B_OK || count < 1) {
++    fail("the camera has no free raw video output (in use?)",
++         status != B_OK ? status : B_BUSY);
++    return;
++  }
++
++  media_format format;
++  format.type = B_MEDIA_RAW_VIDEO;
++  format.u.raw_video = media_raw_video_format::wildcard;
++  const gfx::Size& size = params.requested_format.frame_size;
++  if (!size.IsEmpty()) {
++    // The producer takes the size if the camera sends it, and otherwise
++    // picks its own; the frames carry their real size either way.
++    // GetFormatFor() is not asked first: it returns the producer's
++    // suggestion whatever the size asked for.
++    format.u.raw_video.display.line_width = size.width();
++    format.u.raw_video.display.line_count = size.height();
++  }
++  status = step("Connect",
++                roster->Connect(graph_->output.source,
++                                graph_->consumer->input().destination, &format,
++                                &graph_->output, &graph_->input));
++  if (status != B_OK) {
++    // Retry fully wildcarded.
++    format.type = B_MEDIA_RAW_VIDEO;
++    format.u.raw_video = media_raw_video_format::wildcard;
++    status = roster->Connect(graph_->output.source,
++                             graph_->consumer->input().destination, &format,
++                             &graph_->output, &graph_->input);
++  }
++  if (status != B_OK) {
++    fail("cannot connect the camera to the capture node", status);
++    return;
++  }
++  graph_->connected = true;
++  LOG(INFO) << "Haiku video capture connected to \""
++            << device_descriptor_.display_name() << "\": "
++            << format.u.raw_video.display.line_width << "x"
++            << format.u.raw_video.display.line_count << " color space 0x"
++            << std::hex << format.u.raw_video.display.format;
++
++  media_node time_source;
++  roster->GetTimeSource(&time_source);
++  roster->SetTimeSourceFor(graph_->producer.node, time_source.node);
++  roster->SetTimeSourceFor(graph_->consumer->Node().node, time_source.node);
++
++  graph_->deliverer.SetClient(c, params.requested_format.frame_rate);
++
++  BTimeSource* ts = roster->MakeTimeSourceFor(graph_->consumer->Node());
++  bigtime_t latency = 0;
++  roster->GetLatencyFor(graph_->producer, &latency);
++  const bigtime_t start = ts ? ts->Now() + latency + 10000 : 0;
++  if (ts)
++    ts->Release();
++  status = step("StartNode consumer",
++                roster->StartNode(graph_->consumer->Node(), start));
++  if (status == B_OK)
++    status = step("StartNode producer", roster->StartNode(graph_->producer, start));
++  if (status != B_OK) {
++    graph_->deliverer.SetClient(nullptr, 0);
++    fail("cannot start the capture nodes", status);
++    return;
++  }
++  graph_->started = true;
++  c->OnStarted();
++}
++
++void VideoCaptureDeviceHaiku::StopAndDeAllocate() {
++  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++  TearDown();
++}
++
++void VideoCaptureDeviceHaiku::TearDown() {
++  if (!graph_)
++    return;
++  BMediaRoster* roster = graph_->roster;
++  graph_->deliverer.SetClient(nullptr, 0);
++  if (roster) {
++    if (graph_->started) {
++      roster->StopNode(graph_->producer, 0, true);
++      roster->StopNode(graph_->consumer->Node(), 0, true);
++      LOG(INFO) << "Haiku video capture stopped after "
++                << graph_->deliverer.frames() << " frames";
++    }
++    if (graph_->connected) {
++      roster->Disconnect(graph_->output.node.node, graph_->output.source,
++                         graph_->input.node.node, graph_->input.destination);
++    }
++    if (graph_->have_producer)
++      roster->ReleaseNode(graph_->producer);
++  }
++  if (graph_->consumer) {
++    HaikuVideoConsumerNode* consumer = graph_->consumer;
++    graph_->consumer = nullptr;
++    consumer->SetDelegate(nullptr);
++    if (graph_->consumer_registered && roster)
++      roster->UnregisterNode(consumer);
++    consumer->Release();
++  }
++  graph_.reset();
++}
++
++}  // namespace media
+diff --git a/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.h b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.h
+new file mode 100644
+index 0000000000..ebb88d2f3a
+--- /dev/null
++++ b/src/3rdparty/chromium/media/capture/video/haiku/video_capture_device_haiku.h
+@@ -0,0 +1,59 @@
++// Copyright 2026 The RenkuOS Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_HAIKU_H_
++#define MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_HAIKU_H_
++
++#include <stdint.h>
++
++#include <memory>
++#include <string>
++
++#include "base/memory/raw_ptr.h"
++#include "base/threading/thread_checker.h"
++#include "media/capture/capture_export.h"
++#include "media/capture/video/video_capture_device.h"
++#include "media/capture/video/video_capture_device_descriptor.h"
++
++namespace media {
++
++struct HaikuMediaGraph;
++
++// Device ids are "<add-on id>:<flavor id>" of the producer's dormant node.
++CAPTURE_EXPORT std::string MakeHaikuVideoDeviceId(int32_t addon,
++                                                  int32_t flavor);
++CAPTURE_EXPORT bool ParseHaikuVideoDeviceId(const std::string& device_id,
++                                            int32_t* addon,
++                                            int32_t* flavor);
++
++// A camera exposed as a Media Kit buffer producer. Capturing connects the
++// producer's raw video output to a private BBufferConsumer node that hands
++// every buffer to the VideoCaptureDevice::Client.
++class CAPTURE_EXPORT VideoCaptureDeviceHaiku : public VideoCaptureDevice {
++ public:
++  explicit VideoCaptureDeviceHaiku(
++      const VideoCaptureDeviceDescriptor& device_descriptor);
++
++  VideoCaptureDeviceHaiku(const VideoCaptureDeviceHaiku&) = delete;
++  VideoCaptureDeviceHaiku& operator=(const VideoCaptureDeviceHaiku&) = delete;
++
++  ~VideoCaptureDeviceHaiku() override;
++
++  // VideoCaptureDevice implementation.
++  void AllocateAndStart(const VideoCaptureParams& params,
++                        std::unique_ptr<Client> client) override;
++  void StopAndDeAllocate() override;
++
++ private:
++  void TearDown();
++
++  const VideoCaptureDeviceDescriptor device_descriptor_;
++  std::unique_ptr<HaikuMediaGraph> graph_;
++
++  THREAD_CHECKER(thread_checker_);
++};
++
++}  // namespace media
++
++#endif  // MEDIA_CAPTURE_VIDEO_HAIKU_VIDEO_CAPTURE_DEVICE_HAIKU_H_
+diff --git a/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.cc b/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.cc
+index c619e994b0..13c0e6d311 100644
+--- a/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.cc
++++ b/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.cc
+@@ -106,6 +106,8 @@ const char* VideoCaptureDeviceDescriptor::GetCaptureApiTypeString() const {
+       return "Unknown";
+     case VideoCaptureApi::WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE:
+       return "WEBRTC Single Plane";
++    case VideoCaptureApi::HAIKU_MEDIA_KIT:
++      return "Haiku Media Kit";
+   }
+ }
+ 
+diff --git a/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.h b/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.h
+index a88b93b795..81effcd6fb 100644
+--- a/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.h
++++ b/src/3rdparty/chromium/media/capture/video/video_capture_device_descriptor.h
+@@ -33,7 +33,8 @@ enum class VideoCaptureApi {
+   FUCHSIA_CAMERA3 = 11,
+   VIRTUAL_DEVICE = 12,
+   WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE = 13,
+-  kMaxValue = WEBRTC_LINUX_PIPEWIRE_SINGLE_PLANE,
++  HAIKU_MEDIA_KIT = 14,
++  kMaxValue = HAIKU_MEDIA_KIT,
+ };
+ 
+ // Represents capture device's support for different controls.
+-- 
+2.56.1
+
+
+From f92006aadd33aa799493b83289c74c7d3f3d6d5b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 16:06:18 -0600
+Subject: [PATCH 16/17] Haiku: build the PDF viewer and Qt PDF
+
+pdfium: the partition-alloc STL allocator's operator== and != must be
+const; Haiku's libstdc++ uses the copy-on-write std::string, which
+compares allocators through const references.
+
+Qt PDF: its own GN tree needs use_dbus=false on Haiku, like WebEngineCore.
+
+Needs FEATURE_webengine_printing_and_pdf, FEATURE_webengine_extensions
+(the PDF viewer is an extension) and FEATURE_qtpdf_build.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ .../third_party/pdfium/core/fxcrt/fx_memory_wrappers.h        | 4 ++--
+ src/pdf/CMakeLists.txt                                        | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/3rdparty/chromium/third_party/pdfium/core/fxcrt/fx_memory_wrappers.h b/src/3rdparty/chromium/third_party/pdfium/core/fxcrt/fx_memory_wrappers.h
+index f4f0b06ff5..4eab26d277 100644
+--- a/src/3rdparty/chromium/third_party/pdfium/core/fxcrt/fx_memory_wrappers.h
++++ b/src/3rdparty/chromium/third_party/pdfium/core/fxcrt/fx_memory_wrappers.h
+@@ -82,8 +82,8 @@ struct FxPartitionAllocAllocator {
+   }
+ 
+   // There's no state, so they are all the same,
+-  bool operator==(const FxPartitionAllocAllocator& that) { return true; }
+-  bool operator!=(const FxPartitionAllocAllocator& that) { return false; }
++  bool operator==(const FxPartitionAllocAllocator& that) const { return true; }
++  bool operator!=(const FxPartitionAllocAllocator& that) const { return false; }
+ };
+ 
+ // Used to put backing store for std::vector<> and such into the
+diff --git a/src/pdf/CMakeLists.txt b/src/pdf/CMakeLists.txt
+index 7db7b76a01..1f3a871bdd 100644
+--- a/src/pdf/CMakeLists.txt
++++ b/src/pdf/CMakeLists.txt
+@@ -171,6 +171,10 @@ foreach(arch ${archs})
+                 CONDITION QT_FEATURE_webengine_gcc_legacy_support
+             )
+          endif()
++        if(HAIKU)
++            # Haiku has no system D-Bus.
++            list(APPEND gnArgArg use_dbus=false)
++        endif()
+         if(MACOS)
+             list(APPEND gnArgArg angle_enable_vulkan=false)
+         endif()
+-- 
+2.56.1
+
+
+From 9866a8d16fe0a66281df82474fc1666931602660 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 16:06:19 -0600
+Subject: [PATCH 17/17] Haiku: SwiftShader software GL fallback
+
+Builds SwiftShader's Vulkan ICD so --use-angle=swiftshader works (ANGLE's
+Vulkan backend on SwiftShader). GN: enable_swiftshader and
+angle_enable_swiftshader on Haiku (the latter defaults to clang-only).
+CMake installs libvk_swiftshader.so and vk_swiftshader_icd.json next to
+libQt6WebEngineCore, where ANGLE looks for the ICD. The Vulkan loader is
+the system's (vulkan_loader package); Chromium's own libvulkan.so.1 is not
+installed, as it would conflict with it.
+
+Haiku fixes: llvm-subzero's Linux config without backtrace/execinfo,
+mallinfo and lseek64; marl page allocation via mmap; no memfd_create;
+vulkan.hpp's dynamic loader treats Haiku like other dlopen platforms.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ .../swiftshader/src/System/Linux/MemFd.cpp     |  2 +-
+ src/core/CMakeLists.txt                        | 15 +++++++++++++--
+ src/core/api/CMakeLists.txt                    | 18 ++++++++++++++++++
+ 3 files changed, 32 insertions(+), 3 deletions(-)
+
+diff --git a/src/3rdparty/chromium/third_party/swiftshader/src/System/Linux/MemFd.cpp b/src/3rdparty/chromium/third_party/swiftshader/src/System/Linux/MemFd.cpp
+index 7b5a091b18..76e6b89a7e 100644
+--- a/src/3rdparty/chromium/third_party/swiftshader/src/System/Linux/MemFd.cpp
++++ b/src/3rdparty/chromium/third_party/swiftshader/src/System/Linux/MemFd.cpp
+@@ -25,7 +25,7 @@
+ #	define MFD_CLOEXEC 0x0001U
+ #endif
+ 
+-#if !defined(__OpenBSD__) && !defined(__FreeBSD__)
++#if !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__HAIKU__)
+ #if __aarch64__
+ #	define __NR_memfd_create 279
+ #elif __arm__
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index 99149c92d8..b156b49578 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -368,10 +368,8 @@ foreach(arch ${archs})
+             enable_screen_ai_service=false
+             enable_session_service=false
+             enable_supervised_users=false
+-            enable_swiftshader=false
+             enable_swiftshader_vulkan=false
+             enable_nocompile_tests=false
+-            angle_enable_swiftshader=false
+             dawn_use_swiftshader=false
+             pdf_enable_fontations=false
+             enable_vr=false
+@@ -414,6 +412,19 @@ foreach(arch ${archs})
+             ARGS enable_spellcheck
+             CONDITION QT_FEATURE_webengine_spellchecker
+         )
++        if(HAIKU)
++            # SwiftShader is the software GL fallback (ANGLE's SwiftShader
++            # backend) when no hardware EGL is usable.
++            list(APPEND gnArgArg
++                enable_swiftshader=true
++                angle_enable_swiftshader=true
++            )
++        else()
++            list(APPEND gnArgArg
++                enable_swiftshader=false
++                angle_enable_swiftshader=false
++            )
++        endif()
+         extend_gn_list(gnArgArg
+             ARGS enable_webrtc
+             CONDITION QT_FEATURE_webengine_webrtc
+diff --git a/src/core/api/CMakeLists.txt b/src/core/api/CMakeLists.txt
+index 970c071fd6..3060494825 100644
+--- a/src/core/api/CMakeLists.txt
++++ b/src/core/api/CMakeLists.txt
+@@ -247,6 +247,24 @@ else()
+         INSTALL_PATH "${resource_install_path}"
+     )
+ 
++    if(HAIKU)
++        # SwiftShader software GL (--use-angle=swiftshader): ANGLE (static in
++        # WebEngineCore) loads the SwiftShader Vulkan ICD from its own module
++        # directory.
++        # The Vulkan loader comes from the system (vulkan_loader package,
++        # /boot/system/lib/libvulkan.so.1); installing Chromium's copy next to
++        # it would conflict. ANGLE points the loader at the ICD manifest in
++        # its module directory.
++        set(swiftshaderFiles
++            ${buildDir}/${config}/${arch}/libvk_swiftshader.so
++            ${buildDir}/${config}/${arch}/vk_swiftshader_icd.json
++        )
++        install(FILES ${swiftshaderFiles}
++            DESTINATION ${INSTALL_LIBDIR}
++            CONFIGURATIONS ${config}
++        )
++    endif()
++
+     if(QT_SUPERBUILD OR NOT QT_WILL_INSTALL)
+         addCopyCommand(WebEngineCore "${localeFiles}"
+             ${QT_BUILD_DIR}/${INSTALL_TRANSLATIONSDIR}/qtwebengine_locales
 -- 
 2.56.1
 

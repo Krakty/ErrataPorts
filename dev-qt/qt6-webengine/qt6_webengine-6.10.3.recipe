@@ -4,9 +4,11 @@ provides the QWebEngineView widget, the WebEngineView QML type and the \
 underlying QtWebEngineCore API for rendering web content.
 
 This build embeds Chromium 134.0.6998.208 (with security patches up to \
-146.0.7680.164). It runs without the Chromium sandbox. Pages render through \
-Qt Quick's software scene graph (QT_QUICK_BACKEND=software); GPU compositing \
-is not available yet."
+146.0.7680.164). It runs without the Chromium sandbox. Pages are \
+composited on the GPU through EGL; SwiftShader is available as a software \
+fallback (--use-angle=swiftshader). Audio and camera use the Media Kit; \
+WebRTC, the PDF viewer and spellchecking are enabled, and Qt PDF is \
+included."
 HOMEPAGE="https://www.qt.io/"
 COPYRIGHT="2015-2026 The Qt Company Ltd.
 	2006-2026 The Chromium Authors"
@@ -20,6 +22,12 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
+# SwiftShader's third_party directories, which Qt's snapshot strips, at the
+# revision pinned in Chromium 134's DEPS (86cf34f5).
+SOURCE_URI_2="additional-files/swiftshader-third_party-86cf34f5.tar.xz"
+CHECKSUM_SHA256_2="9db55027d43d2decd5fe7a4076e2e73e5f174057302f9ba34f45c0983f2183e5"
+SOURCE_DIR_2="qtwebengine-everywhere-src-$portVersion"
+PATCHES_2="qt6_webengine-$portVersion-swiftshader-third_party.patch"
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -27,6 +35,9 @@ libVersionCompat="$libVersion compat >= ${libVersion%%.*}"
 
 PROVIDES="
 	qt6_webengine = $portVersion compat >= 6
+	lib:libQt6Pdf = $libVersionCompat
+	lib:libQt6PdfQuick = $libVersionCompat
+	lib:libQt6PdfWidgets = $libVersionCompat
 	lib:libQt6WebEngineCore = $libVersionCompat
 	lib:libQt6WebEngineQuick = $libVersionCompat
 	lib:libQt6WebEngineQuickDelegatesQml = $libVersionCompat
@@ -54,11 +65,15 @@ REQUIRES="
 	lib:libQt6QuickWidgets == $libVersion
 	lib:libQt6WebChannel == $libVersion
 	lib:libQt6Widgets == $libVersion
+	lib:libvulkan
 	lib:libz
 	"
 
 PROVIDES_devel="
 	qt6_webengine_devel = $portVersion compat >= 6
+	devel:libQt6Pdf = $libVersionCompat
+	devel:libQt6PdfQuick = $libVersionCompat
+	devel:libQt6PdfWidgets = $libVersionCompat
 	devel:libQt6WebEngineCore = $libVersionCompat
 	devel:libQt6WebEngineQuick = $libVersionCompat
 	devel:libQt6WebEngineQuickDelegatesQml = $libVersionCompat
@@ -87,6 +102,7 @@ BUILD_REQUIRES="
 	devel:libQt6Svg == $libVersion
 	devel:libQt6WebChannel == $libVersion
 	devel:libz
+	myspell
 	"
 BUILD_PREREQUIRES="
 	cmd:bison
@@ -112,6 +128,10 @@ BUILD()
 	# Qt runs Chromium's ninja itself; give it haikuporter's job count.
 	export NINJAFLAGS="$jobArgs"
 
+	# Second source: SwiftShader's third_party directories (patched).
+	cp -a $sourceDir2/src/3rdparty/chromium/third_party/swiftshader/third_party/. \
+		$sourceDir/src/3rdparty/chromium/third_party/swiftshader/third_party/
+
 	cmake -B build -S $sourceDir -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_INSTALL_PREFIX=$prefix \
@@ -120,11 +140,11 @@ BUILD()
 		"-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld -Wl,--undefined-version" \
 		"-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -Wl,--undefined-version" \
 		-DQT_GENERATE_SBOM=OFF \
-		-DFEATURE_qtpdf_build=OFF \
-		-DFEATURE_webengine_webrtc=OFF \
-		-DFEATURE_webengine_printing_and_pdf=OFF \
-		-DFEATURE_webengine_spellchecker=OFF \
-		-DFEATURE_webengine_extensions=OFF \
+		-DFEATURE_qtpdf_build=ON \
+		-DFEATURE_webengine_webrtc=ON \
+		-DFEATURE_webengine_printing_and_pdf=ON \
+		-DFEATURE_webengine_spellchecker=ON \
+		-DFEATURE_webengine_extensions=ON \
 		-DFEATURE_webengine_kerberos=OFF \
 		-DFEATURE_webenginedriver=OFF \
 		-DFEATURE_webengine_vulkan=OFF \
@@ -143,7 +163,17 @@ INSTALL()
 {
 	ninja -C build install
 
+	# Spellcheck dictionary (Chromium's .bdic format) from myspell's en_US.
+	mkdir -p $dataDir/Qt6/qtwebengine_dictionaries
+	LIBRARY_PATH=$libDir:$LIBRARY_PATH \
+		$(find $prefix -name qwebengine_convert_dict -type f | head -1) \
+		$(finddir B_SYSTEM_DATA_DIRECTORY)/hunspell/en_US.dic \
+		$dataDir/Qt6/qtwebengine_dictionaries/en-US.bdic
+
 	prepareInstalledDevelLibs \
+		libQt6Pdf \
+		libQt6PdfQuick \
+		libQt6PdfWidgets \
 		libQt6WebEngineCore \
 		libQt6WebEngineQuick \
 		libQt6WebEngineQuickDelegatesQml \
