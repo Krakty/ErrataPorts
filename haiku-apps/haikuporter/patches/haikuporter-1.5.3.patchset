@@ -1545,3 +1545,197 @@ index a98eb8b..07225f8 100644
 -- 
 2.56.1
 
+From 306ef1a0ce33f2c0c699cddf336383d31e69d8bc Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:45:37 -0600
+Subject: [PATCH] Policy: read DT_RUNPATH and resolve only the package's own
+ paths
+
+The library check took the search path from "(RPATH)" lines only, so
+binaries linked with --enable-new-dtags (CMake's default install
+RPATH ends up as DT_RUNPATH) had their own libraries reported as
+"can't find used library". runtime_loader honours both tags.
+
+Any "/.self/" entry was also mapped into the packaging dir, including
+another package's tree; only "/packages/<name>-<version>-<revision>/.self"
+of the package being checked is now, and "$ORIGIN"/"${ORIGIN}" paths
+must stay inside the packaging dir.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/Policy.py | 39 +++++++++++++------
+ tests/test_port.py    | 89 +++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 116 insertions(+), 12 deletions(-)
+
+diff --git a/HaikuPorter/Policy.py b/HaikuPorter/Policy.py
+index c75f777..f446cf2 100644
+--- a/HaikuPorter/Policy.py
++++ b/HaikuPorter/Policy.py
+@@ -228,15 +228,17 @@ class Policy(object):
+ 		libraries = set()
+ 		rpath = None
+ 		# extract the library names from the "(NEEDED)" lines of the output
++		# and the search path from the "(RPATH)" or "(RUNPATH)" lines
+ 		for line in output.split('\n'):
+ 			if line.find('(NEEDED)') >= 0:
+ 				match = re.match(r'[^[]*\[(.*)].*', line)
+ 				if match:
+ 					libraries.add(os.path.basename(match.group(1)))
+-			if line.find('(RPATH)') >= 0:
++			if line.find('(RPATH)') >= 0 or line.find('(RUNPATH)') >= 0:
+ 				match = re.match(r'[^[]*\[(.*)].*', line)
+ 				if match:
+-					rpath = match.group(1)
++					rpath = match.group(1) if rpath is None \
++						else rpath + ':' + match.group(1)
+ 
+ 		for library in libraries:
+ 			if self._isMissingLibraryDependency(library, dirPath, path, rpath):
+@@ -253,6 +255,25 @@ class Policy(object):
+ 						'package doesn\'t seem to declare that as a '
+ 						'requirement' % (path, library))
+ 
++	def _packageDirForRpathEntry(self, entry, dirPath):
++		"""Maps an RPATH/RUNPATH entry to a directory in the packaging dir,
++		   if it names a directory of the package itself: the installed
++		   package's own "/packages/<name>-<version>-<revision>/.self" tree,
++		   or a path relative to the object ($ORIGIN)."""
++		packagingDir = os.path.normpath(self.package.packagingDir)
++		selfPrefix = '/packages/' + self.package.revisionedName + '/.self'
++		if entry == selfPrefix or entry.startswith(selfPrefix + '/'):
++			path = packagingDir + entry[len(selfPrefix):]
++		elif entry.startswith('$ORIGIN') or entry.startswith('${ORIGIN}'):
++			origin = '${ORIGIN}' if entry.startswith('${ORIGIN}') else '$ORIGIN'
++			path = dirPath + entry[len(origin):]
++		else:
++			return None
++		path = os.path.normpath(path)
++		if path != packagingDir and not path.startswith(packagingDir + '/'):
++			return None
++		return path
++
+ 	def _isMissingLibraryDependency(self, library, dirPath, binaryPath, rpath):
+ 		if library.startswith('_APP_'):
+ 			return False
+@@ -282,16 +303,10 @@ class Policy(object):
+ 		# the library might be provided by the package in rpath
+ 		if rpath is not None:
+ 			for rpath1 in rpath.split(':'):
+-				if rpath1.find('/.self/') != -1:
+-					rpathDir = os.path.join(self.package.packagingDir,
+-						rpath1[rpath1.find('/.self/') + len('/.self/'):] + '/' + library)
+-					if os.path.exists(rpathDir):
+-						return False
+-				elif rpath1.find('$ORIGIN') != -1:
+-					rpathDir = os.path.join(dirPath,
+-						rpath1[rpath1.find('$ORIGIN/') + len('$ORIGIN/'):] + '/' + library)
+-					if os.path.exists(rpathDir):
+-						return False
++				rpathDir = self._packageDirForRpathEntry(rpath1, dirPath)
++				if rpathDir is not None and os.path.exists(
++						os.path.join(rpathDir, library)):
++					return False
+ 
+ 		# not provided by the package -- check whether it is required explicitly
+ 		suffixIndex = library.find('.so')
+diff --git a/tests/test_port.py b/tests/test_port.py
+index 07225f8..c965e12 100644
+--- a/tests/test_port.py
++++ b/tests/test_port.py
+@@ -278,3 +278,92 @@ def test_missing_source_package_dependency_info_gets_written(tmp_path):
+ ])
+ def test_source_package_ids_map_to_their_port(packageID, portID):
+     assert Repository._portIdForSourcePackageId(packageID) == portID
++
++
++# -- policy: library search paths ---------------------------------------------
++
++import HaikuPorter.Policy as PolicyModule
++from HaikuPorter.Policy import Policy
++
++
++class _FakePolicyPackage(object):
++    def __init__(self, packagingDir):
++        self.packagingDir = packagingDir
++        self.revisionedName = 'falkon-26.12.0-1'
++
++
++def _policy(tmp_path):
++    packagingDir = tmp_path / 'packaging' / 'falkon'
++    (packagingDir / 'apps' / 'Falkon' / 'lib').mkdir(parents=True)
++    (packagingDir / 'apps' / 'Falkon' / 'lib' / 'libFalkonPrivate.so.3') \
++        .write_bytes(b'')
++    (packagingDir / 'add-ons' / 'Qt6' / 'falkon').mkdir(parents=True)
++
++    policy = Policy(False)
++    policy.package = _FakePolicyPackage(str(packagingDir))
++    policy.secondaryArchSuffix = ''
++    policy.secondaryArchSubDir = ''
++    policy.requires = set()
++    policy.foundUsedRequires = set()
++    policy.portPackagesProvides = {}
++    policy.violations = []
++    policy._violation = policy.violations.append
++    return policy, str(packagingDir)
++
++
++def _readelf(tag, path):
++    return (
++        'Dynamic section at offset 0x1000 contains 3 entries:\n'
++        '  Tag        Type                         Name/Value\n'
++        ' 0x0000000000000001 (NEEDED)             '
++        'Shared library: [libFalkonPrivate.so.3]\n'
++        ' 0x%016x (%s)            Library %s: [%s]\n'
++        % (0x1d if tag == 'RUNPATH' else 0xf, tag, tag.lower(), path))
++
++
++@pytest.mark.parametrize('tag', ['RPATH', 'RUNPATH'])
++@pytest.mark.parametrize('path', [
++    '/packages/falkon-26.12.0-1/.self/apps/Falkon/lib:/boot/system/lib',
++    '$ORIGIN/../../../apps/Falkon/lib',
++    '${ORIGIN}/../../../apps/Falkon/lib',
++])
++def test_library_in_the_packages_own_search_path_is_found(
++        tmp_path, monkeypatch, tag, path):
++    policy, packagingDir = _policy(tmp_path)
++    plugin = os.path.join(packagingDir, 'add-ons/Qt6/falkon/AutoScroll.so')
++    monkeypatch.setattr(PolicyModule, 'check_output',
++        lambda *args, **kwargs: _readelf(tag, path).encode('utf-8'))
++    # as on Haiku, where an unresolved library is reported
++    exists = os.path.exists
++    monkeypatch.setattr(PolicyModule.os.path, 'exists',
++        lambda p: p == '/boot/system/lib' or exists(p))
++
++    policy._checkLibraryDependenciesOfFile(os.path.dirname(plugin), plugin)
++
++    assert policy.violations == []
++
++
++@pytest.mark.parametrize('path', [
++    # another package's tree, or another revision of this one
++    '/packages/other-1.0-1/.self/apps/Falkon/lib',
++    '/packages/falkon-26.12.0-2/.self/apps/Falkon/lib',
++    # leaves the packaging dir
++    '$ORIGIN/../../../..',
++])
++def test_search_paths_outside_the_package_are_not_resolved_into_it(
++        tmp_path, path):
++    policy, packagingDir = _policy(tmp_path)
++    dirPath = os.path.join(packagingDir, 'add-ons/Qt6/falkon')
++
++    assert policy._packageDirForRpathEntry(path, dirPath) is None
++
++
++def test_own_search_paths_map_into_the_packaging_dir(tmp_path):
++    policy, packagingDir = _policy(tmp_path)
++
++    assert policy._packageDirForRpathEntry(
++        '/packages/falkon-26.12.0-1/.self/apps/Falkon/lib', packagingDir) \
++        == os.path.join(packagingDir, 'apps/Falkon/lib')
++    assert policy._packageDirForRpathEntry(
++        '$ORIGIN/lib', os.path.join(packagingDir, 'apps/Falkon')) \
++        == os.path.join(packagingDir, 'apps/Falkon/lib')
+-- 
+2.56.1
+
