@@ -6,10 +6,11 @@ software, emulators, and popular games."
 HOMEPAGE="https://www.libsdl.org/"
 COPYRIGHT="1997-2025 Sam Lantinga"
 LICENSE="Zlib"
-REVISION="3"
+REVISION="4"
 SOURCE_URI="https://www.libsdl.org/release/SDL2-$portVersion.tar.gz"
 CHECKSUM_SHA256="5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
 PATCHES="libsdl2-$portVersion.patchset"
+ADDITIONAL_FILES="gl-context-test.c"
 # arm64: arm64 has no Mesa yet, and the video driver needs this patch
 # to build without OpenGL.
 if [ "$effectiveTargetArchitecture" = arm64 ]; then
@@ -29,7 +30,6 @@ PROVIDES="
 REQUIRES="
 	haiku$secondaryArchSuffix
 	lib:libGL$secondaryArchSuffix
-	lib:libglu$secondaryArchSuffix
 	"
 
 PROVIDES_devel="
@@ -46,7 +46,6 @@ REQUIRES_devel="
 BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
 	devel:libgl$secondaryArchSuffix
-	devel:libglu$secondaryArchSuffix
 	"
 BUILD_PREREQUIRES="
 	cmd:cmake
@@ -59,9 +58,7 @@ BUILD_PREREQUIRES="
 # arm64: arm64 has no Mesa yet, so build without OpenGL.
 if [ "$effectiveTargetArchitecture" = arm64 ]; then
 	REQUIRES="${REQUIRES/lib:libGL$secondaryArchSuffix}"
-	REQUIRES="${REQUIRES/lib:libglu$secondaryArchSuffix}"
 	BUILD_REQUIRES="${BUILD_REQUIRES/devel:libgl$secondaryArchSuffix}"
-	BUILD_REQUIRES="${BUILD_REQUIRES/devel:libglu$secondaryArchSuffix}"
 fi
 
 BUILD()
@@ -103,4 +100,22 @@ INSTALL()
 		$developDir $binDir/sdl2-config $dataDir $libDir/cmake
 
 	rm -rf $prefix/bin
+}
+
+TEST_REQUIRES="
+	mesa_eglvnd
+	"
+
+TEST()
+{
+	if [ "$effectiveTargetArchitecture" = arm64 ]; then
+		return 0
+	fi
+	# Needs a running desktop: creating and deleting GL contexts must not
+	# leak BGLViews (haikuports#4472).
+	gcc $portDir/additional-files/gl-context-test.c -o build/gl-context-test \
+		-Ibuild/include -Ibuild/include-config-release \
+		-Ibuild/include/SDL2 -Ibuild/include-config-release/SDL2 \
+		-Lbuild -lSDL2-2.0 -lGL
+	LIBRARY_PATH="$sourceDir/build:${LIBRARY_PATH:-/boot/system/lib}" build/gl-context-test multi 20
 }

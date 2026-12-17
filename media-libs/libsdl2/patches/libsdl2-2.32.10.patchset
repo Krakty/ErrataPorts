@@ -382,3 +382,40 @@ index 86c5d8a..6dc06f5 100644
 -- 
 2.52.0
 
+From 11b4c2f54b56fb1669feafbc5d8808c14e9b1d9c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:51:10 -0600
+Subject: Haiku: delete the BGLView in HAIKU_GL_DeleteContext
+
+When the window still existed, HAIKU_GL_DeleteContext() only detached
+the BGLView from it (SDL_BWin::RemoveGLView() leaves the deletion to
+HAIKU_GL_DeleteContext()), so the view, its EGL context and surface and
+its reference to libGL's shared BGLView display leaked. A program that
+created more than one GL context crashed at exit with "deleting
+referenceable object ... with reference count (2)".
+---
+ src/video/haiku/SDL_bopengl.cc | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/video/haiku/SDL_bopengl.cc b/src/video/haiku/SDL_bopengl.cc
+index 7afb5a9..ed444f3 100644
+--- a/src/video/haiku/SDL_bopengl.cc
++++ b/src/video/haiku/SDL_bopengl.cc
+@@ -146,11 +146,11 @@ void HAIKU_GL_DeleteContext(_THIS, SDL_GLContext context) {
+     // printf("HAIKU_GL_DeleteContext(%llx), thread = %d\n", (uint64)context, find_thread(NULL));
+     BGLView* glView = (BGLView*)context;
+     SDL_BWin *bwin = (SDL_BWin*)glView->Window();
+-    if (!bwin) {
+-        delete glView;
+-    } else {
++    if (bwin) {
++        /* Only detaches the view from the window, it does not delete it. */
+         bwin->RemoveGLView();
+     }
++    delete glView;
+ }
+ 
+ 
+-- 
+2.56.1
+
