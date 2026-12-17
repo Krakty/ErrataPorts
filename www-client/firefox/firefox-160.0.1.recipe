@@ -15,7 +15,7 @@ Key features:
 HOMEPAGE="https://www.firefox.com/"
 COPYRIGHT="1995-2026 Mozilla Developers and Contributors"
 LICENSE="MPL v2.0"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://ftp.mozilla.org/pub/firefox/releases/${portVersion}/source/firefox-${portVersion}.source.tar.xz"
 CHECKSUM_SHA256="7b9d95ddf24f7bbf5d0d05698bc02a66dac1eca438f80e093c5c76af7648b06d"
 SOURCE_DIR="firefox-$portVersion"
@@ -47,6 +47,7 @@ REQUIRES="
 	noto_emoji
 	noto_emoji_color
 	lib:libcairo
+	lib:libcurl	# pingsender dlopen()s libcurl.so.4 to send telemetry pings
 	lib:libevent_2.1
 	lib:libffi
 	lib:libfontconfig
