@@ -6,10 +6,12 @@ system daemon."
 HOMEPAGE="https://github.com/hughsie/libgusb"
 COPYRIGHT="2023 Richard Hughes"
 LICENSE="GNU LGPL v2.1"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="$HOMEPAGE/archive/refs/tags/$portVersion.tar.gz"
 CHECKSUM_SHA256="74e492fc3eda2caf7ed0a0e472c83e49e3c9c063f9729e965b79addcbd387c64"
 SOURCE_FILENAME="libgusb-$portVersion.tar.gz"
+PATCHES="libgusb-$portVersion.patchset"
+ADDITIONAL_FILES="test-dispose-twice.c"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -81,5 +83,15 @@ INSTALL()
 
 TEST()
 {
-	ninja -C build test
+	# gusb-self-test asserts that every USB device has a non-zero vendor
+	# id, which the virtual root hubs that Haiku's libusb lists do not have.
+	meson test -C build --print-errorlogs gusb-exported-api
+
+	# haikuports#14937: disposing a context twice must not free its mutex
+	# twice. Run on a guarded heap so that a double free aborts.
+	gcc -o build/test-dispose-twice $portDir/additional-files/test-dispose-twice.c \
+		-I. -Ibuild -Igusb -Ibuild/gusb $(pkg-config --cflags gio-2.0 json-glib-1.0 libusb-1.0) \
+		-Lbuild/gusb -lgusb $(pkg-config --libs gio-2.0 json-glib-1.0)
+	LIBRARY_PATH="$PWD/build/gusb:$libDir:/boot/system/lib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+		LD_PRELOAD=libroot_debug.so MALLOC_DEBUG=g build/test-dispose-twice
 }
