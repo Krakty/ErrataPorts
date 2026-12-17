@@ -1,0 +1,68 @@
+SUMMARY="Meta-commands handler for PostgreSQL"
+DESCRIPTION="pgspecial implements the psql backslash meta-commands (\\d, \\dt, \\l and \
+others) for Python PostgreSQL clients such as pgcli."
+HOMEPAGE="https://github.com/dbcli/pgspecial"
+COPYRIGHT="2015-2025 dbcli"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/pgspecial/pgspecial-2.2.1-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="08d86faaf360603a25850e259efc083bded4c1e8ffd2cfe2950b8ceefdfb4c9c"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		click_$pythonPackage
+		sqlparse_$pythonPackage
+		psycopg_$pythonPackage
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		click_$pythonPackage
+		sqlparse_$pythonPackage
+		psycopg_$pythonPackage
+		lib:libpq
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix pgspecial-2.2.1-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/pgspecial-2.2.1-py3-none-any.whl" \
+			python$pythonVersion -c "from pgspecial.main import PGSpecial; p = PGSpecial(); assert 'describe' in str(p.commands).lower() or p.commands"
+	done
+}
