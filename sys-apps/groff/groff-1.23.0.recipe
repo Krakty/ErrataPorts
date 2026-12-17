@@ -42,7 +42,6 @@ PROVIDES="
 	cmd:grn$commandSuffix = $portVersion compat >= 1.20
 	cmd:grodvi$commandSuffix = $portVersion compat >= 1.20
 	cmd:groff$commandSuffix = $portVersion compat >= 1.20
-	cmd:groffer$commandSuffix = $portVersion compat >= 1.20
 	cmd:grog$commandSuffix = $portVersion compat >= 1.20
 	cmd:grolbp$commandSuffix = $portVersion compat >= 1.20
 	cmd:grolj4$commandSuffix = $portVersion compat >= 1.20
@@ -65,12 +64,6 @@ PROVIDES="
 	cmd:pre_grohtml$commandSuffix = $portVersion compat >= 1.20
 	cmd:preconv$commandSuffix = $portVersion compat >= 1.20
 	cmd:refer$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2dvi$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2html$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2pdf$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2ps$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2text$commandSuffix = $portVersion compat >= 1.20
-	cmd:roff2x$commandSuffix = $portVersion compat >= 1.20
 	cmd:soelim$commandSuffix = $portVersion compat >= 1.20
 	cmd:tbl$commandSuffix = $portVersion compat >= 1.20
 	cmd:tfmtodit$commandSuffix = $portVersion compat >= 1.20
