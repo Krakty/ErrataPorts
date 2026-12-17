@@ -12,7 +12,7 @@ system resources."
 HOMEPAGE="http://www.gnu.org/software/groff/"
 COPYRIGHT="1996-2022 Free Software Foundation, Inc."
 LICENSE="GNU GPL v3"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://ftp.gnu.org/gnu/groff/groff-$portVersion.tar.gz"
 CHECKSUM_SHA256="6b9757f592b7518b4902eb6af7e54570bdccba37a871fddb2d30ae3863511c13"
 
@@ -104,6 +104,9 @@ BUILD_PREREQUIRES="
 
 BUILD()
 {
+	# The bundled getopt.c declares "char *getenv ()", which gcc 15's
+	# default C23 reads as a function without arguments: build as C17.
+	CFLAGS="-O2 -std=gnu17" \
 	runConfigure --omit-dirs binDir ./configure \
 			--bindir=$commandBinDir
 	make $jobArgs
