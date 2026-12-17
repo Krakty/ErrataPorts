@@ -4,7 +4,7 @@ complex widgets and convenience functions designed for use in apps built for ele
 HOMEPAGE="https://github.com/elementary/granite"
 COPYRIGHT="2012-2021 Elementary, Inc."
 LICENSE="GNU LGPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/elementary/granite/archive/refs/tags/$portVersion.tar.gz"
 SOURCE_DIR="granite-$portVersion"
 CHECKSUM_SHA256="067d31445da9808a802fca523630c3e4b84d2d7c78ae547ced017cb7f3b9c6b5"
@@ -91,5 +91,7 @@ INSTALL()
 
 	# devel package
 	packageEntries devel \
-		$developDir
+		$developDir \
+		$dataDir/gir-1.0 \
+		$dataDir/vala
 }
