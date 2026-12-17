@@ -4,7 +4,7 @@ spell checker."
 HOMEPAGE="http://aspell.net/"
 COPYRIGHT="2004 Denis Lackovic, Kevin Atkinson"
 LICENSE="GNU LGPL v2.1"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="http://ftpmirror.gnu.org/aspell/dict/hr/aspell-hr-${portVersion/\~/-}.tar.bz2
 	https://ftp.gnu.org/gnu/aspell/dict/hr/aspell-hr-${portVersion/\~/-}.tar.bz2"
 CHECKSUM_SHA256="2ac4030354d7961e45d63b46e06e59248d59cc70dfc9e1d8ee0ae21d9c774a25"
