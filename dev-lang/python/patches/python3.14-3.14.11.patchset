@@ -1213,3 +1213,130 @@ index e3a6978..e7fbf06 100644
 -- 
 2.56.0
 
+
+From de8f8d4ccf81ee1359ead34ec82d696e76fcb631 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 07:05:54 +0000
+Subject: Haiku: implement threading.get_native_id() with find_thread().
+
+Haiku thread IDs are system-wide kernel thread IDs, as shown by ps and
+used by the debugger: the same kind of value Linux returns from gettid().
+find_thread(NULL) returns the calling thread's ID without a system call.
+
+diff --git a/Include/pythread.h b/Include/pythread.h
+index 82247da..7475959 100644
+--- a/Include/pythread.h
++++ b/Include/pythread.h
+@@ -42,7 +42,7 @@ PyAPI_FUNC(unsigned long) PyThread_get_thread_ident(void);
+ #if (defined(__APPLE__) || defined(__linux__) || defined(_WIN32) \
+      || defined(__FreeBSD__) || defined(__FreeBSD_kernel__) \
+      || defined(__OpenBSD__) || defined(__NetBSD__) \
+-     || defined(__DragonFly__) || defined(_AIX))
++     || defined(__DragonFly__) || defined(_AIX) || defined(__HAIKU__))
+ #define PY_HAVE_THREAD_NATIVE_ID
+ PyAPI_FUNC(unsigned long) PyThread_get_thread_native_id(void);
+ #endif
+diff --git a/Python/thread_pthread.h b/Python/thread_pthread.h
+index e7fbf06..2a5a647 100644
+--- a/Python/thread_pthread.h
++++ b/Python/thread_pthread.h
+@@ -30,6 +30,8 @@
+ #   include <lwp.h>             /* _lwp_self() */
+ #elif defined(__DragonFly__)
+ #   include <sys/lwp.h>         /* lwp_gettid() */
++#elif defined(__HAIKU__)
++#   include <OS.h>              /* find_thread() */
+ #endif
+ 
+ /* The POSIX spec requires that use of pthread_attr_setstacksize
+@@ -411,6 +413,9 @@ PyThread_get_thread_native_id(void)
+ #elif defined(__DragonFly__)
+     // lwp_gettid() is only unique within a process, so combine it with the pid.
+     unsigned long native_id = (unsigned long)getpid() << 32 | lwp_gettid();
++#elif defined(__HAIKU__)
++    thread_id native_id;
++    native_id = find_thread(NULL);
+ #endif
+     return (unsigned long) native_id;
+ }
+-- 
+2.56.0
+
+
+From fa768875e6fe07641f26f702ac1be6d4623ce69c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 07:06:48 +0000
+Subject: ctypes: find_library() on Haiku without LIBRARY_PATH.
+
+find_library() read os.environ['LIBRARY_PATH'] unconditionally and raised
+KeyError when it was unset, as in haikuporter's build chroot. Fall back to
+the search path runtime_loader itself uses then: %A/lib,
+/boot/system/non-packaged/lib and /boot/system/lib.
+
+Also use sys.maxsize instead of sys.maxint, which does not exist in
+Python 3, for versioned candidates without a numeric suffix.
+
+diff --git a/Lib/ctypes/util.py b/Lib/ctypes/util.py
+index f919510..46e5dc3 100644
+--- a/Lib/ctypes/util.py
++++ b/Lib/ctypes/util.py
+@@ -389,12 +389,21 @@ elif os.name == "posix":
+                     nums.insert(0, int(parts.pop()))
+             except ValueError:
+                 pass
+-            return nums or [sys.maxint]
++            return nums or [sys.maxsize]
++
++        # runtime_loader's search path for libraries when LIBRARY_PATH is
++        # unset (src/system/runtime_loader/runtime_loader.cpp).
++        _default_library_path = os.pathsep.join((
++            "%A/lib",
++            "/boot/system/non-packaged/lib",
++            "/boot/system/lib",
++        ))
+ 
+         def find_library(name):
+             if name in ('c', 'm'):
+                 return find_library('root')
+-            for directory in os.environ['LIBRARY_PATH'].split(os.pathsep):
++            library_path = os.environ.get('LIBRARY_PATH') or _default_library_path
++            for directory in library_path.split(os.pathsep):
+                 if directory.startswith("%A/"):
+                     directory = directory.replace('%A',
+                         os.path.dirname(os.path.abspath(sys.argv[0] or os.getcwd())))
+diff --git a/Lib/test/test_ctypes/test_find.py b/Lib/test/test_ctypes/test_find.py
+index 9a9c48b..ccd1b9b 100644
+--- a/Lib/test/test_ctypes/test_find.py
++++ b/Lib/test/test_ctypes/test_find.py
+@@ -150,6 +150,28 @@ class FindLibraryLinux(unittest.TestCase):
+         self.assertIsNone(find_library("libc"))
+ 
+ 
++@unittest.skipUnless(sys.platform.startswith('haiku'),
++                     'Test only valid for Haiku')
++class FindLibraryHaiku(unittest.TestCase):
++    def test_find_without_library_path(self):
++        # Without LIBRARY_PATH, look where runtime_loader looks by default.
++        with os_helper.EnvironmentVarGuard() as env:
++            env.unset('LIBRARY_PATH')
++            self.assertEqual(find_library('root'), '/boot/system/lib/libroot.so')
++            self.assertEqual(find_library('c'), '/boot/system/lib/libroot.so')
++            self.assertIsNone(find_library('does_not_exist_hopefully'))
++
++    def test_find_on_library_path(self):
++        with os_helper.temp_dir() as d:
++            libname = 'libpythonfindtest.so.1.2'
++            open(os.path.join(d, libname), 'wb').close()
++            with os_helper.EnvironmentVarGuard() as env:
++                env.set('LIBRARY_PATH', d)
++                self.assertEqual(find_library('pythonfindtest'),
++                                 os.path.join(d, libname))
++                self.assertIsNone(find_library('root'))
++
++
+ @unittest.skipUnless(sys.platform == 'android', 'Test only valid for Android')
+ class FindLibraryAndroid(unittest.TestCase):
+     def test_find(self):
+-- 
+2.56.0
+
