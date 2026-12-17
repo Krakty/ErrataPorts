@@ -81,3 +81,104 @@ index dfd7751..1e7ead6 100644
 -- 
 2.45.2
 
+From c7a30f4e78b2ff2d5eedca8e1b0ee4de253ec7b8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:36:48 -0600
+Subject: evdns: read resolv.conf and hosts from Haiku's network settings
+
+Haiku has no /etc/resolv.conf or /etc/hosts; they live in
+B_SYSTEM_SETTINGS_DIRECTORY/network. evdns_base_new(base, 1) failed to
+read /etc/resolv.conf and returned NULL, so applications got no DNS base
+(Transmission then crashed in evdns_base_free(NULL) on quit).
+---
+ evdns.c | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/evdns.c b/evdns.c
+index 8ddff8b..aaa453a 100644
+--- a/evdns.c
++++ b/evdns.c
+@@ -3637,6 +3637,30 @@ evdns_base_resolv_conf_parse(struct evdns_base *base, int flags, const char *con
+ 	return res;
+ }
+ 
++#ifdef __HAIKU__
++#include <FindDirectory.h>
++
++/* Haiku keeps resolv.conf and hosts in the network settings directory, there
++ * is no /etc/resolv.conf or /etc/hosts. */
++static char *
++evdns_get_haiku_network_settings_file(const char *name)
++{
++	char path[B_PATH_NAME_LENGTH];
++	char *path_out;
++	size_t len_out;
++
++	if (find_directory(B_SYSTEM_SETTINGS_DIRECTORY, -1, false, path,
++			sizeof(path)) != B_OK)
++		strlcpy(path, "/boot/system/settings", sizeof(path));
++	len_out = strlen(path) + strlen("/network/") + strlen(name) + 1;
++	path_out = mm_malloc(len_out);
++	if (path_out == NULL)
++		return NULL;
++	evutil_snprintf(path_out, len_out, "%s/network/%s", path, name);
++	return path_out;
++}
++#endif
++
+ static char *
+ evdns_get_default_hosts_filename(void)
+ {
+@@ -3657,6 +3681,8 @@ evdns_get_default_hosts_filename(void)
+ 	path_out = mm_malloc(len_out);
+ 	evutil_snprintf(path_out, len_out, "%s%s", path, hostfile);
+ 	return path_out;
++#elif defined(__HAIKU__)
++	return evdns_get_haiku_network_settings_file("hosts");
+ #else
+ 	return mm_strdup("/etc/hosts");
+ #endif
+@@ -4035,6 +4061,12 @@ evdns_base_new(struct event_base *event_base, int flags)
+ 
+ #ifdef _WIN32
+ 		r = evdns_base_config_windows_nameservers(base);
++#elif defined(__HAIKU__)
++		char *resolv_conf = evdns_get_haiku_network_settings_file(
++			"resolv.conf");
++		r = evdns_base_resolv_conf_parse(base, opts, resolv_conf);
++		if (resolv_conf)
++			mm_free(resolv_conf);
+ #else
+ 		r = evdns_base_resolv_conf_parse(base, opts, "/etc/resolv.conf");
+ #endif
+-- 
+2.56.1
+
+From bf5689b7bcb7715935308aceaabb3c21ce9ee169 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:22:13 -0600
+Subject: kqueue backend: Haiku's struct kevent has a void* udata
+
+Haiku declares udata as void*, like the BSDs listed here, so the
+intptr_t casts failed to build with GCC 15 (-Wint-conversion is an
+error by default).
+---
+ kqueue.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kqueue.c b/kqueue.c
+index 1e7ead6..0d2412a 100644
+--- a/kqueue.c
++++ b/kqueue.c
+@@ -54,7 +54,7 @@
+ #if defined(__NetBSD__)
+ #define PTR_TO_UDATA(x) ((typeof(((struct kevent *)0)->udata))(x))
+ #define INT_TO_UDATA(x) ((typeof(((struct kevent *)0)->udata))(intptr_t)(x))
+-#elif defined(EVENT__HAVE_INTTYPES_H) && !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__darwin__) && !defined(__APPLE__) && !defined(__CloudABI__)
++#elif defined(EVENT__HAVE_INTTYPES_H) && !defined(__OpenBSD__) && !defined(__FreeBSD__) && !defined(__darwin__) && !defined(__APPLE__) && !defined(__CloudABI__) && !defined(__HAIKU__)
+ #define PTR_TO_UDATA(x)	((intptr_t)(x))
+ #define INT_TO_UDATA(x) ((intptr_t)(x))
+ #else
+-- 
+2.56.1
+
