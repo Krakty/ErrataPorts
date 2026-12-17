@@ -35,7 +35,7 @@ available on fs-uae.net."
 HOMEPAGE="https://fs-uae.net/"
 COPYRIGHT="2011-2017 Frode Solheim"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://fs-uae.net/files/FS-UAE/Stable/${portVersion}/fs-uae-${portVersion}.tar.xz"
 CHECKSUM_SHA256="606e1868b500413d69bd33bb469f8fd08d6c08988801f17b7dd022f3fbe23832"
 SOURCE_DIR="fs-uae-$portVersion"
@@ -61,7 +61,6 @@ REQUIRES="
 	lib:libopenal$secondaryArchSuffix
 	lib:libpng16$secondaryArchSuffix
 	lib:libsdl2_2.0$secondaryArchSuffix
-	lib:libx11$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
 
@@ -86,6 +85,7 @@ BUILD_PREREQUIRES="
 	cmd:gcc$secondaryArchSuffix
 	cmd:libtoolize
 	cmd:make
+	cmd:msgfmt
 	cmd:perl
 	cmd:pkg_config$secondaryArchSuffix
 	cmd:zip
@@ -94,9 +94,17 @@ BUILD_PREREQUIRES="
 BUILD()
 {
 	export CPPFLAGS="-D_BSD_SOURCE"
-	export CXXFLAGS="-fPIC"
-	export CFLAGS="-fPIC"
+	export CXXFLAGS="-O2 -fPIC"
+	export CFLAGS="-O2 -fPIC"
 	export LDFLAGS="-lnetwork"
+	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
+		# The JIT compiler embeds 32-bit addresses of globals in the
+		# executable (regs, cache_tags...) and aborts with "64-bit pointer"
+		# when they are above 4 GB. Haiku's gcc always links with -shared,
+		# so the executable gets relocated anywhere; ask ld for a real,
+		# non-relocatable executable at its default base (0x400000).
+		LDFLAGS="$LDFLAGS -Wl,--no-pie"
+	fi
 	export GLEW_LIBS="-lGL -lGLEW -lGLU -L/system/$relativeDevelopLibDir"
 	export GLEW_CFLAGS="-I/system/$relativeIncludeDir"
 	autoreconf -f -i
@@ -111,4 +119,25 @@ BUILD()
 INSTALL()
 {
 	make install
+}
+
+TEST_REQUIRES="
+	cmd:awk
+	cmd:readelf
+	"
+
+TEST()
+{
+	# The JIT needs the executable, and so its globals, below 4 GB.
+	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
+		if ! readelf -h fs-uae | grep -q "Type: *EXEC"; then
+			echo "FAIL: fs-uae is not an ET_EXEC image"
+			return 1
+		fi
+		if ! readelf -lW fs-uae | awk '$1 == "LOAD" && strtonum($3) + strtonum($6) > 0xffffffff { bad = 1 } END { exit bad }'; then
+			echo "FAIL: fs-uae has segments above 4 GB"
+			return 1
+		fi
+		echo "fs-uae is ET_EXEC below 4 GB"
+	fi
 }
