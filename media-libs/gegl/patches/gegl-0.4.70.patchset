@@ -43,3 +43,57 @@ index 1aa904d..246b530 100644
 -- 
 2.54.0
 
+
+From 07461a343baf1fef46f4e6367d33c8780a962a2d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:57:52 -0600
+Subject: Haiku: lower GEGL_ALLOCA_THRESHOLD to fit 256 KiB thread
+ stacks
+
+gegl_downscale_2x2_generic2() and the generic box filters put up to
+GEGL_ALLOCA_THRESHOLD bytes of temporary buffers on the stack. The 512
+KiB default assumes 2 MiB thread stacks, but new threads on Haiku get
+256 KiB, so reading non-linear 16-bit or float buffers at a mipmap level
+from a worker thread (GIMP layer previews, precision conversion)
+overflowed the stack and crashed (haikuports/haikuports#14655). Use the
+Windows threshold on Haiku too.
+---
+ gegl/buffer/gegl-buffer-formats.h | 5 +++--
+ gegl/gegl-types-internal.h        | 5 +++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/gegl/buffer/gegl-buffer-formats.h b/gegl/buffer/gegl-buffer-formats.h
+index e6a2d43..775fb31 100644
+--- a/gegl/buffer/gegl-buffer-formats.h
++++ b/gegl/buffer/gegl-buffer-formats.h
+@@ -61,8 +61,9 @@ GEGL_CACHED_BABL(format, ya_linear_float, "Y float")
+ GEGL_CACHED_BABL(format, yA_linear_float, "YaA float")
+ 
+ 
+-#ifdef G_OS_WIN32
+-  /* one use 16kb of stack before an exception triggered warning on win32 */
++#if defined(G_OS_WIN32) || defined(__HAIKU__)
++  /* one use 16kb of stack before an exception triggered warning on win32;
++   * on Haiku the default stack size of new threads is only 256kb */
+   #define GEGL_ALLOCA_THRESHOLD  8192
+ #else
+ /* on linux/OSX 0.5mb is reasonable, the stack size of new threads is 2MB */
+diff --git a/gegl/gegl-types-internal.h b/gegl/gegl-types-internal.h
+index 4adeb07..8ba8f57 100644
+--- a/gegl/gegl-types-internal.h
++++ b/gegl/gegl-types-internal.h
+@@ -99,8 +99,9 @@ GEGL_CACHED_BABL(format, ya_linear_float, "Y float")
+ GEGL_CACHED_BABL(format, yA_linear_float, "YaA float")
+ 
+ 
+-#ifdef G_OS_WIN32
+-  /* one use 16kb of stack before an exception triggered warning on win32 */
++#if defined(G_OS_WIN32) || defined(__HAIKU__)
++  /* one use 16kb of stack before an exception triggered warning on win32;
++   * on Haiku the default stack size of new threads is only 256kb */
+   #define GEGL_ALLOCA_THRESHOLD  8192
+ #else
+ /* on linux/OSX 0.5mb is reasonable, the stack size of new threads is 2MB */
+-- 
+2.56.1
+

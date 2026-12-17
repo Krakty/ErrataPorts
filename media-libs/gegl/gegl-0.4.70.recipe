@@ -9,10 +9,11 @@ artistic filters and more forms of image processing GEGL can also be used from t
 HOMEPAGE="https://gegl.org/"
 COPYRIGHT="Øyvind Kolås"
 LICENSE="GNU LGPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://download.gimp.org/pub/gegl/${portVersion%.*}/gegl-$portVersion.tar.xz"
 CHECKSUM_SHA256="47f50d9c3aecd375deb48c11ebfead52d162e4fc162a4b3d44618277f1faec02"
 PATCHES="gegl-$portVersion.patchset"
+ADDITIONAL_FILES="test-mipmap-thread.c"
 
 ARCHITECTURES="ALL !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -170,4 +171,16 @@ INSTALL()
 	rm -rf $dataDir/doc
 	packageEntries doc \
 		$documentationDir
+}
+
+TEST()
+{
+	# haikuports#14655: reading non-linear 16-bit/float buffers at a mipmap
+	# level from a secondary thread overflowed Haiku's 256 KiB thread stack
+	# in gegl_downscale_2x2_generic2() (GIMP crashed on 16-bit TIFFs).
+	gcc -o _build/test-mipmap-thread $portDir/additional-files/test-mipmap-thread.c \
+		$(PKG_CONFIG_PATH=$PWD/_build/meson-uninstalled pkg-config --cflags --libs gegl-0.4)
+	local libDirs=$(find $PWD/_build -name 'lib*.so*' -printf '%h:' | tr -s ':')
+	LIBRARY_PATH="$libDirs$libDir:/boot/system/lib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+		_build/test-mipmap-thread
 }
