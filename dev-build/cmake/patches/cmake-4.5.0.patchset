@@ -342,3 +342,116 @@ index 4ce259f..4a012a1 100644
 -- 
 2.56.0
 
+
+
+From 44f8a2f0569c6b678fdc983e3ed3b74931cdd3f5 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:55:23 -0600
+Subject: Haiku: compile position independent executables as PIC
+
+Haiku's compilers link executables as shared objects unless -pie is
+given, so -fPIE objects using the local-exec TLS model did not link
+(haikuports#4316). Use -fPIC for CMAKE_<LANG>_COMPILE_OPTIONS_PIE.
+---
+ Modules/Platform/Haiku-Clang-C.cmake     |  1 +
+ Modules/Platform/Haiku-Clang-CXX.cmake   |  1 +
+ Modules/Platform/Haiku-GNU-C.cmake       |  2 ++
+ Modules/Platform/Haiku-GNU-CXX.cmake     |  2 ++
+ Modules/Platform/Haiku-GNU-Fortran.cmake |  2 ++
+ Modules/Platform/Haiku-GNU-OBJC.cmake    |  2 ++
+ Modules/Platform/Haiku-GNU-OBJCXX.cmake  |  2 ++
+ Modules/Platform/Haiku-GNU.cmake         | 21 +++++++++++++++++++++
+ 8 files changed, 33 insertions(+)
+ create mode 100644 Modules/Platform/Haiku-Clang-C.cmake
+ create mode 100644 Modules/Platform/Haiku-Clang-CXX.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU-C.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU-CXX.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU-Fortran.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU-OBJC.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU-OBJCXX.cmake
+ create mode 100644 Modules/Platform/Haiku-GNU.cmake
+
+diff --git a/Modules/Platform/Haiku-Clang-C.cmake b/Modules/Platform/Haiku-Clang-C.cmake
+new file mode 100644
+index 00000000..99d705f7
+--- /dev/null
++++ b/Modules/Platform/Haiku-Clang-C.cmake
+@@ -0,0 +1 @@
++include(Platform/Haiku-GNU-C)
+diff --git a/Modules/Platform/Haiku-Clang-CXX.cmake b/Modules/Platform/Haiku-Clang-CXX.cmake
+new file mode 100644
+index 00000000..831e0408
+--- /dev/null
++++ b/Modules/Platform/Haiku-Clang-CXX.cmake
+@@ -0,0 +1 @@
++include(Platform/Haiku-GNU-CXX)
+diff --git a/Modules/Platform/Haiku-GNU-C.cmake b/Modules/Platform/Haiku-GNU-C.cmake
+new file mode 100644
+index 00000000..d649255e
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU-C.cmake
+@@ -0,0 +1,2 @@
++include(Platform/Haiku-GNU)
++__haiku_compiler_gnu(C)
+diff --git a/Modules/Platform/Haiku-GNU-CXX.cmake b/Modules/Platform/Haiku-GNU-CXX.cmake
+new file mode 100644
+index 00000000..efd80c72
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU-CXX.cmake
+@@ -0,0 +1,2 @@
++include(Platform/Haiku-GNU)
++__haiku_compiler_gnu(CXX)
+diff --git a/Modules/Platform/Haiku-GNU-Fortran.cmake b/Modules/Platform/Haiku-GNU-Fortran.cmake
+new file mode 100644
+index 00000000..60ceaa44
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU-Fortran.cmake
+@@ -0,0 +1,2 @@
++include(Platform/Haiku-GNU)
++__haiku_compiler_gnu(Fortran)
+diff --git a/Modules/Platform/Haiku-GNU-OBJC.cmake b/Modules/Platform/Haiku-GNU-OBJC.cmake
+new file mode 100644
+index 00000000..9e7347e7
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU-OBJC.cmake
+@@ -0,0 +1,2 @@
++include(Platform/Haiku-GNU)
++__haiku_compiler_gnu(OBJC)
+diff --git a/Modules/Platform/Haiku-GNU-OBJCXX.cmake b/Modules/Platform/Haiku-GNU-OBJCXX.cmake
+new file mode 100644
+index 00000000..2927c227
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU-OBJCXX.cmake
+@@ -0,0 +1,2 @@
++include(Platform/Haiku-GNU)
++__haiku_compiler_gnu(OBJCXX)
+diff --git a/Modules/Platform/Haiku-GNU.cmake b/Modules/Platform/Haiku-GNU.cmake
+new file mode 100644
+index 00000000..25b23653
+--- /dev/null
++++ b/Modules/Platform/Haiku-GNU.cmake
+@@ -0,0 +1,21 @@
++# Distributed under the OSI-approved BSD 3-Clause License.  See accompanying
++# file LICENSE.rst or https://cmake.org/licensing for details.
++
++
++# This module is shared by multiple languages; use include blocker.
++include_guard()
++
++# Haiku's compilers link executables as shared objects (their link spec
++# passes -shared) unless -pie is given. Code compiled with -fPIE may use the
++# local-exec TLS model, which cannot be linked that way ("relocation
++# R_X86_64_TPOFF32 ... local-exec is incompatible with -shared"), so
++# executables built with POSITION_INDEPENDENT_CODE failed to link as soon as
++# they used a thread-local variable. Compile them as PIC instead, as Haiku's
++# compilers do by default. Linking them as PIE (CMP0083 with
++# CheckPIESupported) still adds -pie.
++macro(__haiku_compiler_gnu lang)
++  set(CMAKE_${lang}_COMPILE_OPTIONS_PIE "-fPIC")
++  if(_CMAKE_${lang}_PIE_MAY_BE_SUPPORTED_BY_LINKER)
++    set(CMAKE_${lang}_LINK_OPTIONS_PIE "-fPIC" "-pie")
++  endif()
++endmacro()
+-- 
+2.56.1
+
