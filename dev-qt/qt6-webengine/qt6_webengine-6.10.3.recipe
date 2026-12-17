@@ -22,10 +22,6 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
-ADDITIONAL_FILES="
-	swiftshader-third_party-86cf34f5.tar.xz
-	swiftshader-third_party-haiku.patch
-	"
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -123,10 +119,10 @@ PATCH()
 	# SwiftShader's third_party directories, which Qt's source snapshot
 	# strips, at the revision Chromium 134's DEPS pins (86cf34f5), with
 	# their Haiku fixes.
-	tar xJf $portDir/additional-files/swiftshader-third_party-86cf34f5.tar.xz \
+	tar xJf $portBaseDir/additional-files/swiftshader-third_party-86cf34f5.tar.xz \
 		--strip-components=1 -C $sourceDir
 	patch -p1 -d $sourceDir \
-		< $portDir/additional-files/swiftshader-third_party-haiku.patch
+		< $portBaseDir/additional-files/swiftshader-third_party-haiku.patch
 }
 
 BUILD()
