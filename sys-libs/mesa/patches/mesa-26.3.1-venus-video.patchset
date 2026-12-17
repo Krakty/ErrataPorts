@@ -1,0 +1,593 @@
+From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:06:06 -0600
+Subject: [PATCH 1/2] venus: support Vulkan Video decode
+
+Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
+VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
+renderer has them (needs the RenkuOS venus-protocol with video support).
+
+- vn_video.c: video sessions and session parameters.  Creation, memory
+  requirements, binding and parameter updates are synchronous so host
+  errors reach the application.
+- Video capability and format queries go to the renderer.
+- Queue family video and result status properties are cached with the
+  other queue family properties.
+- vkCmdBegin/End/ControlVideoCodingKHR and vkCmdDecodeVideoKHR.
+- Result status queries skip query feedback: decode-only queues cannot
+  run the feedback copies, so results come from the renderer.
+- VN_DEBUG=no_video hides video decode, for fallback testing.
+
+Generated-by: LLM
+---
+ src/virtio/vulkan/meson.build          |   1 +
+ src/virtio/vulkan/vn_command_buffer.c  |  32 +++-
+ src/virtio/vulkan/vn_common.c          |   1 +
+ src/virtio/vulkan/vn_common.h          |   1 +
+ src/virtio/vulkan/vn_physical_device.c |  39 +++++
+ src/virtio/vulkan/vn_physical_device.h |   3 +
+ src/virtio/vulkan/vn_query_pool.c      |   7 +
+ src/virtio/vulkan/vn_query_pool.h      |   4 +
+ src/virtio/vulkan/vn_video.c           | 212 +++++++++++++++++++++++++
+ src/virtio/vulkan/vn_video.h           |  27 ++++
+ 10 files changed, 326 insertions(+), 1 deletion(-)
+ create mode 100644 src/virtio/vulkan/vn_video.c
+ create mode 100644 src/virtio/vulkan/vn_video.h
+
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index 64d6f08..c735ce3 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -68,6 +68,7 @@ devenv.append('VK_DRIVER_FILES', _dev_icd.full_path())
+ 
+ libvn_files = files(
+   'vn_acceleration_structure.c',
++  'vn_video.c',
+   'vn_buffer.c',
+   'vn_command_buffer.c',
+   'vn_common.c',
+diff --git a/src/virtio/vulkan/vn_command_buffer.c b/src/virtio/vulkan/vn_command_buffer.c
+index 0567b6d..36b1e93 100644
+--- a/src/virtio/vulkan/vn_command_buffer.c
++++ b/src/virtio/vulkan/vn_command_buffer.c
+@@ -1728,6 +1728,36 @@ vn_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+    VN_CMD_ENQUEUE(vkCmdPipelineBarrier2, commandBuffer, pDependencyInfo);
+ }
+ 
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdBeginVideoCodingKHR(VkCommandBuffer commandBuffer,
++                          const VkVideoBeginCodingInfoKHR *pBeginInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdBeginVideoCodingKHR, commandBuffer, pBeginInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdEndVideoCodingKHR(VkCommandBuffer commandBuffer,
++                        const VkVideoEndCodingInfoKHR *pEndCodingInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdEndVideoCodingKHR, commandBuffer, pEndCodingInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdControlVideoCodingKHR(
++   VkCommandBuffer commandBuffer,
++   const VkVideoCodingControlInfoKHR *pCodingControlInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdControlVideoCodingKHR, commandBuffer,
++                  pCodingControlInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdDecodeVideoKHR(VkCommandBuffer commandBuffer,
++                     const VkVideoDecodeInfoKHR *pDecodeInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdDecodeVideoKHR, commandBuffer, pDecodeInfo);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ vn_CmdBeginQuery(VkCommandBuffer commandBuffer,
+                  VkQueryPool queryPool,
+@@ -1764,7 +1794,7 @@ vn_cmd_record_query(VkCommandBuffer cmd_handle,
+    struct vn_device *dev = vn_device_from_vk(cmd->base.vk.pool->base.device);
+    struct vn_query_pool *query_pool = vn_query_pool_from_handle(pool_handle);
+ 
+-   if (unlikely(VN_PERF(NO_QUERY_FEEDBACK)))
++   if (unlikely(VN_PERF(NO_QUERY_FEEDBACK)) || query_pool->no_feedback)
+       return;
+ 
+    if (unlikely(!query_pool->fb_buf)) {
+diff --git a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
+index 1288dad..2cb4f7f 100644
+--- a/src/virtio/vulkan/vn_common.c
++++ b/src/virtio/vulkan/vn_common.c
+@@ -37,6 +37,7 @@ static const struct debug_control vn_debug_options[] = {
+    { "mem_budget", VN_DEBUG_MEM_BUDGET },
+    { "no_desc_heap", VN_DEBUG_NO_DESC_HEAP },
+    { "no_drm_syncobj", VN_DEBUG_NO_DRM_SYNCOBJ },
++   { "no_video", VN_DEBUG_NO_VIDEO },
+    { NULL, 0 },
+    /* clang-format on */
+ };
+diff --git a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
+index be712a6..10c8ddc 100644
+--- a/src/virtio/vulkan/vn_common.h
++++ b/src/virtio/vulkan/vn_common.h
+@@ -135,6 +135,7 @@ enum vn_debug {
+    VN_DEBUG_MEM_BUDGET = 1ull << 11,
+    VN_DEBUG_NO_DESC_HEAP = 1ull << 12,
+    VN_DEBUG_NO_DRM_SYNCOBJ = 1ull << 13,
++   VN_DEBUG_NO_VIDEO = 1ull << 14,
+ };
+ 
+ enum vn_perf {
+diff --git a/src/virtio/vulkan/vn_physical_device.c b/src/virtio/vulkan/vn_physical_device.c
+index 1eb8ff7..a6805fe 100644
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -200,6 +200,7 @@ vn_physical_device_init_features(struct vn_physical_device *physical_dev)
+          shader_subgroup_uniform_control_flow;
+       VkPhysicalDeviceShaderUntypedPointersFeaturesKHR shader_untyped_pointers;
+       VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified_image_layouts;
++      VkPhysicalDeviceVideoMaintenance1FeaturesKHR video_maintenance1;
+       VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR
+          workgroup_memory_explicit_layout;
+ 
+@@ -384,6 +385,7 @@ vn_physical_device_init_features(struct vn_physical_device *physical_dev)
+    VN_ADD_PNEXT_EXT(feats2, SHADER_QUAD_CONTROL_FEATURES_KHR, local_feats.shader_quad_control, exts->KHR_shader_quad_control);
+    VN_ADD_PNEXT_EXT(feats2, SHADER_UNTYPED_POINTERS_FEATURES_KHR, local_feats.shader_untyped_pointers, exts->KHR_shader_untyped_pointers);
+    VN_ADD_PNEXT_EXT(feats2, UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR, local_feats.unified_image_layouts, exts->KHR_unified_image_layouts);
++   VN_ADD_PNEXT_EXT(feats2, VIDEO_MAINTENANCE_1_FEATURES_KHR, local_feats.video_maintenance1, exts->KHR_video_maintenance1 && supported_exts->KHR_video_maintenance1);
+    VN_ADD_PNEXT_EXT(feats2, WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR, local_feats.workgroup_memory_explicit_layout, exts->KHR_workgroup_memory_explicit_layout);
+ 
+    /* EXT */
+@@ -948,6 +950,10 @@ vn_physical_device_init_queue_family_properties(
+    VkQueueFamilyGlobalPriorityProperties *qfgpp = NULL;
+    VkQueueFamilyOwnershipTransferPropertiesKHR *qfotp = NULL;
+    VkQueueFamilyOptimalImageTransferGranularityPropertiesKHR *qfoitgp = NULL;
++   VkQueueFamilyVideoPropertiesKHR *qfvp = NULL;
++   VkQueueFamilyQueryResultStatusPropertiesKHR *qfqrsp = NULL;
++   const bool video =
++      physical_dev->base.vk.supported_extensions.KHR_video_queue;
+ 
+    VK_MULTIALLOC(ma);
+    vk_multialloc_add(&ma, &qfp, __typeof__(*qfp), count);
+@@ -957,6 +963,10 @@ vn_physical_device_init_queue_family_properties(
+       vk_multialloc_add(&ma, &qfotp, __typeof__(*qfotp), count);
+    if (supported_feats->maintenance11)
+       vk_multialloc_add(&ma, &qfoitgp, __typeof__(*qfoitgp), count);
++   if (video) {
++      vk_multialloc_add(&ma, &qfvp, __typeof__(*qfvp), count);
++      vk_multialloc_add(&ma, &qfqrsp, __typeof__(*qfqrsp), count);
++   }
+ 
+    if (!vk_multialloc_zalloc(&ma, alloc, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE))
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+@@ -978,6 +988,13 @@ vn_physical_device_init_queue_family_properties(
+             VK_STRUCTURE_TYPE_QUEUE_FAMILY_OPTIMAL_IMAGE_TRANSFER_GRANULARITY_PROPERTIES_KHR;
+          __vk_append_struct(&qfp[i], &qfoitgp[i]);
+       }
++      if (video) {
++         qfvp[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR;
++         __vk_append_struct(&qfp[i], &qfvp[i]);
++         qfqrsp[i].sType =
++            VK_STRUCTURE_TYPE_QUEUE_FAMILY_QUERY_RESULT_STATUS_PROPERTIES_KHR;
++         __vk_append_struct(&qfp[i], &qfqrsp[i]);
++      }
+    }
+    vn_call_vkGetPhysicalDeviceQueueFamilyProperties2(
+       ring, vn_physical_device_to_handle(physical_dev), &count, qfp);
+@@ -1012,6 +1029,8 @@ vn_physical_device_init_queue_family_properties(
+    physical_dev->qfgpp = qfgpp;
+    physical_dev->qfotp = qfotp;
+    physical_dev->qfoitgp = qfoitgp;
++   physical_dev->qfvp = qfvp;
++   physical_dev->qfqrsp = qfqrsp;
+    physical_dev->queue_family_count = count;
+ 
+    return VK_SUCCESS;
+@@ -1357,6 +1376,14 @@ vn_physical_device_get_passthrough_extensions(
+       .KHR_shader_subgroup_uniform_control_flow = true,
+       .KHR_shader_untyped_pointers = true,
+       .KHR_unified_image_layouts = true,
++      /* Vulkan Video decode; VN_DEBUG=no_video hides it for fallback tests */
++      .KHR_video_decode_av1 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_h264 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_h265 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_queue = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_vp9 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_maintenance1 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_queue = !VN_DEBUG(NO_VIDEO),
+       .KHR_workgroup_memory_explicit_layout = true,
+ 
+       /* EXT */
+@@ -2140,6 +2167,18 @@ vn_fill_queue_family_properties(struct vn_physical_device *physical_dev,
+          VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfoitgp[qfi],
+                              sizeof(*physical_dev->qfoitgp));
+          break;
++      case VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR:
++         if (physical_dev->qfvp) {
++            VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfvp[qfi],
++                                sizeof(*physical_dev->qfvp));
++         }
++         break;
++      case VK_STRUCTURE_TYPE_QUEUE_FAMILY_QUERY_RESULT_STATUS_PROPERTIES_KHR:
++         if (physical_dev->qfqrsp) {
++            VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfqrsp[qfi],
++                                sizeof(*physical_dev->qfqrsp));
++         }
++         break;
+       default:
+          break;
+       }
+diff --git a/src/virtio/vulkan/vn_physical_device.h b/src/virtio/vulkan/vn_physical_device.h
+index e7bdc61..b292186 100644
+--- a/src/virtio/vulkan/vn_physical_device.h
++++ b/src/virtio/vulkan/vn_physical_device.h
+@@ -105,6 +105,9 @@ struct vn_physical_device {
+    VkQueueFamilyGlobalPriorityProperties *qfgpp;
+    VkQueueFamilyOwnershipTransferPropertiesKHR *qfotp;
+    VkQueueFamilyOptimalImageTransferGranularityPropertiesKHR *qfoitgp;
++   /* NULL unless VK_KHR_video_queue is supported */
++   VkQueueFamilyVideoPropertiesKHR *qfvp;
++   VkQueueFamilyQueryResultStatusPropertiesKHR *qfqrsp;
+    uint32_t queue_family_count;
+    bool sparse_binding_disabled;
+    /* Track the queue family index to emulate a second queue. -1 means no
+diff --git a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.c
+index ad3ada5..bd40b89 100644
+--- a/src/virtio/vulkan/vn_query_pool.c
++++ b/src/virtio/vulkan/vn_query_pool.c
+@@ -114,6 +114,13 @@ vn_CreateQueryPool(VkDevice device,
+        */
+       pool->result_array_size = 1;
+       break;
++   case VK_QUERY_TYPE_RESULT_STATUS_ONLY_KHR:
++      /* A result status query writes only its status.  It is used on video
++       * queues, which cannot execute query feedback copies.
++       */
++      pool->result_array_size = 0;
++      pool->no_feedback = true;
++      break;
+    default:
+       UNREACHABLE("bad query type");
+       break;
+diff --git a/src/virtio/vulkan/vn_query_pool.h b/src/virtio/vulkan/vn_query_pool.h
+index 7a58944..1b86b26 100644
+--- a/src/virtio/vulkan/vn_query_pool.h
++++ b/src/virtio/vulkan/vn_query_pool.h
+@@ -27,6 +27,10 @@ struct vn_query_pool {
+    struct vn_feedback_buffer *fb_buf;
+    uint32_t result_array_size;
+    bool saturate_on_overflow;
++   /* results are read from the renderer, e.g. video result status queries
++    * used on decode-only queues where feedback cmds cannot run
++    */
++   bool no_feedback;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vn_query_pool,
+                                base.vk,
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+new file mode 100644
+index 0000000..d6a8c6b
+--- /dev/null
++++ b/src/virtio/vulkan/vn_video.c
+@@ -0,0 +1,212 @@
++/*
++ * Copyright 2026 RenkuOS contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * Vulkan Video decode over Venus.  Sessions and session parameters are
++ * plain host objects; every call that can fail is synchronous so the host
++ * driver's answer (unsupported profile, too many DPB slots, bad parameter
++ * sets) reaches the application.  Bitstream buffers, pictures, the DPB and
++ * session memory are ordinary venus buffers, images and memory.
++ */
++
++#include "vn_video.h"
++
++#include "vn_protocol_driver_device.h"
++#include "vn_protocol_driver_video_session.h"
++#include "vn_protocol_driver_video_session_parameters.h"
++
++#include "vn_device.h"
++#include "vn_instance.h"
++#include "vn_physical_device.h"
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetPhysicalDeviceVideoCapabilitiesKHR(
++   VkPhysicalDevice physicalDevice,
++   const VkVideoProfileInfoKHR *pVideoProfile,
++   VkVideoCapabilitiesKHR *pCapabilities)
++{
++   struct vn_physical_device *physical_dev =
++      vn_physical_device_from_handle(physicalDevice);
++   struct vn_ring *ring = physical_dev->instance->ring.ring;
++
++   VkResult result = vn_call_vkGetPhysicalDeviceVideoCapabilitiesKHR(
++      ring, physicalDevice, pVideoProfile, pCapabilities);
++
++   return vn_result(physical_dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
++   VkPhysicalDevice physicalDevice,
++   const VkPhysicalDeviceVideoFormatInfoKHR *pVideoFormatInfo,
++   uint32_t *pVideoFormatPropertyCount,
++   VkVideoFormatPropertiesKHR *pVideoFormatProperties)
++{
++   struct vn_physical_device *physical_dev =
++      vn_physical_device_from_handle(physicalDevice);
++   struct vn_ring *ring = physical_dev->instance->ring.ring;
++
++   VkResult result = vn_call_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
++      ring, physicalDevice, pVideoFormatInfo, pVideoFormatPropertyCount,
++      pVideoFormatProperties);
++
++   return vn_result(physical_dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateVideoSessionKHR(VkDevice device,
++                         const VkVideoSessionCreateInfoKHR *pCreateInfo,
++                         const VkAllocationCallbacks *pAllocator,
++                         VkVideoSessionKHR *pVideoSession)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   struct vn_video_session *session =
++      vk_zalloc(alloc, sizeof(*session), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!session)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&session->base, VK_OBJECT_TYPE_VIDEO_SESSION_KHR,
++                       &dev->base);
++
++   VkVideoSessionKHR session_handle = vn_video_session_to_handle(session);
++   VkResult result = vn_call_vkCreateVideoSessionKHR(
++      dev->primary_ring, device, pCreateInfo, NULL, &session_handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&session->base);
++      vk_free(alloc, session);
++      return vn_error(dev->instance, result);
++   }
++
++   *pVideoSession = session_handle;
++
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyVideoSessionKHR(VkDevice device,
++                          VkVideoSessionKHR videoSession,
++                          const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_video_session *session =
++      vn_video_session_from_handle(videoSession);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   if (!session)
++      return;
++
++   vn_async_vkDestroyVideoSessionKHR(dev->primary_ring, device, videoSession,
++                                     NULL);
++
++   vn_object_base_fini(&session->base);
++   vk_free(alloc, session);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetVideoSessionMemoryRequirementsKHR(
++   VkDevice device,
++   VkVideoSessionKHR videoSession,
++   uint32_t *pMemoryRequirementsCount,
++   VkVideoSessionMemoryRequirementsKHR *pMemoryRequirements)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkGetVideoSessionMemoryRequirementsKHR(
++      dev->primary_ring, device, videoSession, pMemoryRequirementsCount,
++      pMemoryRequirements);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_BindVideoSessionMemoryKHR(
++   VkDevice device,
++   VkVideoSessionKHR videoSession,
++   uint32_t bindSessionMemoryInfoCount,
++   const VkBindVideoSessionMemoryInfoKHR *pBindSessionMemoryInfos)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkBindVideoSessionMemoryKHR(
++      dev->primary_ring, device, videoSession, bindSessionMemoryInfoCount,
++      pBindSessionMemoryInfos);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateVideoSessionParametersKHR(
++   VkDevice device,
++   const VkVideoSessionParametersCreateInfoKHR *pCreateInfo,
++   const VkAllocationCallbacks *pAllocator,
++   VkVideoSessionParametersKHR *pVideoSessionParameters)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   struct vn_video_session_parameters *params =
++      vk_zalloc(alloc, sizeof(*params), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!params)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&params->base,
++                       VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR,
++                       &dev->base);
++
++   VkVideoSessionParametersKHR params_handle =
++      vn_video_session_parameters_to_handle(params);
++   VkResult result = vn_call_vkCreateVideoSessionParametersKHR(
++      dev->primary_ring, device, pCreateInfo, NULL, &params_handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&params->base);
++      vk_free(alloc, params);
++      return vn_error(dev->instance, result);
++   }
++
++   *pVideoSessionParameters = params_handle;
++
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_UpdateVideoSessionParametersKHR(
++   VkDevice device,
++   VkVideoSessionParametersKHR videoSessionParameters,
++   const VkVideoSessionParametersUpdateInfoKHR *pUpdateInfo)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkUpdateVideoSessionParametersKHR(
++      dev->primary_ring, device, videoSessionParameters, pUpdateInfo);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyVideoSessionParametersKHR(
++   VkDevice device,
++   VkVideoSessionParametersKHR videoSessionParameters,
++   const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_video_session_parameters *params =
++      vn_video_session_parameters_from_handle(videoSessionParameters);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   if (!params)
++      return;
++
++   vn_async_vkDestroyVideoSessionParametersKHR(
++      dev->primary_ring, device, videoSessionParameters, NULL);
++
++   vn_object_base_fini(&params->base);
++   vk_free(alloc, params);
++}
+diff --git a/src/virtio/vulkan/vn_video.h b/src/virtio/vulkan/vn_video.h
+new file mode 100644
+index 0000000..25baee6
+--- /dev/null
++++ b/src/virtio/vulkan/vn_video.h
+@@ -0,0 +1,27 @@
++/*
++ * Copyright 2026 RenkuOS contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef VN_VIDEO_H
++#define VN_VIDEO_H
++
++#include "vn_common.h"
++
++struct vn_video_session {
++   struct vn_object_base base;
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_video_session,
++                               base.vk,
++                               VkVideoSessionKHR,
++                               VK_OBJECT_TYPE_VIDEO_SESSION_KHR)
++
++struct vn_video_session_parameters {
++   struct vn_object_base base;
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_video_session_parameters,
++                               base.vk,
++                               VkVideoSessionParametersKHR,
++                               VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR)
++
++#endif /* VN_VIDEO_H */
+-- 
+2.56.1
+
+From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:20:40 -0600
+Subject: [PATCH 2/2] venus: reject video codec operations other than decode
+
+The protocol carries no encode structs, so encode profiles cannot be
+queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
+in the driver.
+
+Generated-by: LLM
+---
+ src/virtio/vulkan/vn_video.c | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+index d6a8c6b..2ab2c64 100644
+--- a/src/virtio/vulkan/vn_video.c
++++ b/src/virtio/vulkan/vn_video.c
+@@ -19,6 +19,24 @@
+ #include "vn_instance.h"
+ #include "vn_physical_device.h"
+ 
++/* Venus carries the decode operations only (no encode structs in the
++ * protocol), so other operations are rejected here rather than sent to the
++ * renderer.
++ */
++static bool
++vn_video_codec_operation_supported(VkVideoCodecOperationFlagBitsKHR op)
++{
++   switch (op) {
++   case VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+    VkPhysicalDevice physicalDevice,
+@@ -29,6 +47,9 @@ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   if (!vn_video_codec_operation_supported(pVideoProfile->videoCodecOperation))
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    VkResult result = vn_call_vkGetPhysicalDeviceVideoCapabilitiesKHR(
+       ring, physicalDevice, pVideoProfile, pCapabilities);
+ 
+@@ -46,6 +67,14 @@ vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   const VkVideoProfileListInfoKHR *list = vk_find_struct_const(
++      pVideoFormatInfo->pNext, VIDEO_PROFILE_LIST_INFO_KHR);
++   for (uint32_t i = 0; list && i < list->profileCount; i++) {
++      if (!vn_video_codec_operation_supported(
++             list->pProfiles[i].videoCodecOperation))
++         return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++   }
++
+    VkResult result = vn_call_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
+       ring, physicalDevice, pVideoFormatInfo, pVideoFormatPropertyCount,
+       pVideoFormatProperties);
+-- 
+2.56.1
+
