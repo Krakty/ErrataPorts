@@ -66,3 +66,46 @@ index d4a6ee3..a1e02c5 100644
 -- 
 2.19.0
 
+
+From 986f6debcb52f678b3e7ca28b8d4cf328b59c4c1 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:23:40 -0600
+Subject: [PATCH] Include boost/bind.hpp where the bind placeholders are used
+
+Boost 1.73 and later only put _1, _2... in the global namespace when
+<boost/bind.hpp> is included with BOOST_BIND_GLOBAL_PLACEHOLDERS defined;
+these files got boost::bind from other headers.
+---
+ lib/src/ptb/code/player.cpp               | 2 ++
+ lib/src/ptb/item/castle/code/catapult.cpp | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/lib/src/ptb/code/player.cpp b/lib/src/ptb/code/player.cpp
+index 4839e45..2d4e207 100644
+--- a/lib/src/ptb/code/player.cpp
++++ b/lib/src/ptb/code/player.cpp
+@@ -95,6 +95,8 @@
+ 
+ #include <claw/tween/easing/easing_linear.hpp>
+ 
++#include <boost/bind.hpp>
++
+ /*----------------------------------------------------------------------------*/
+ const double ptb::player::s_max_oxygen_gauge = 10000;
+ const double ptb::player::s_max_heat_gauge = 10000;
+diff --git a/lib/src/ptb/item/castle/code/catapult.cpp b/lib/src/ptb/item/castle/code/catapult.cpp
+index 5372370..342300b 100644
+--- a/lib/src/ptb/item/castle/code/catapult.cpp
++++ b/lib/src/ptb/item/castle/code/catapult.cpp
+@@ -25,6 +25,8 @@
+ #include <claw/tween/easing/easing_elastic.hpp>
+ #include <claw/tween/easing/easing_linear.hpp>
+ 
++#include <boost/bind.hpp>
++
+ BASE_ITEM_EXPORT( catapult, ptb )
+ 
+ const double ptb::catapult::s_initial_stop_angle = -0.175;
+-- 
+2.56.1
+

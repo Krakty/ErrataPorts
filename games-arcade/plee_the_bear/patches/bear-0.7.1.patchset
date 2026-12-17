@@ -151,3 +151,46 @@ index 99ea2f8..0435b5a 100644
 -- 
 2.19.0
 
+
+From 77a90b290235f1e1a5123152dd840b8d9891cb1e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:23:40 -0600
+Subject: [PATCH] Include boost/bind.hpp where the bind placeholders are used
+
+Boost 1.73 and later only put _1, _2... in the global namespace when
+<boost/bind.hpp> is included with BOOST_BIND_GLOBAL_PLACEHOLDERS defined;
+these files got boost::bind from other headers.
+---
+ bear-engine/core/src/engine/code/game_network.cpp | 2 ++
+ bear-engine/core/src/net/code/client.cpp          | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/bear-engine/core/src/engine/code/game_network.cpp b/bear-engine/core/src/engine/code/game_network.cpp
+index a6abff1..8d7fcc0 100644
+--- a/bear-engine/core/src/engine/code/game_network.cpp
++++ b/bear-engine/core/src/engine/code/game_network.cpp
+@@ -16,6 +16,8 @@
+ #include "engine/network/client_connection.hpp"
+ #include "engine/network/message/sync.hpp"
+ 
++#include <boost/bind.hpp>
++
+ /*----------------------------------------------------------------------------*/
+ /**
+  * \brief Constructor.
+diff --git a/bear-engine/core/src/net/code/client.cpp b/bear-engine/core/src/net/code/client.cpp
+index e7d55b7..e16a3b8 100644
+--- a/bear-engine/core/src/net/code/client.cpp
++++ b/bear-engine/core/src/net/code/client.cpp
+@@ -16,6 +16,8 @@
+ #include "net/connection_task.hpp"
+ #include "net/message/message.hpp"
+ 
++#include <boost/bind.hpp>
++
+ /*----------------------------------------------------------------------------*/
+ /**
+  * \brief Constructor.
+-- 
+2.56.1
+
