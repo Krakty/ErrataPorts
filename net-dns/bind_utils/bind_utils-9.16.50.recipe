@@ -3,7 +3,7 @@ DESCRIPTION="bind_utils is a collection of DNS troubleshooting applications"
 HOMEPAGE="https://isc.org"
 COPYRIGHT="Internet Systems Consortium, Inc. ('ISC')"
 LICENSE="MPL v2.0"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="ftp://ftp.isc.org/isc/bind9/$portVersion/bind-$portVersion.tar.xz"
 CHECKSUM_SHA256="816dbaa3c115019f30fcebd9e8ef8f7637f4adde91c79daa099b035255a15795"
 SOURCE_DIR="bind-$portVersion"
@@ -54,7 +54,7 @@ BUILD_PREREQUIRES="
 
 BUILD()
 {
-	CFLAGS='-DRESOLV_CONF="\"/boot/system/settings/network/resolv.conf\""' \
+	CFLAGS='-O2 -DRESOLV_CONF="\"/boot/system/settings/network/resolv.conf\""' \
 	runConfigure --omit-dirs binDir ./configure \
 		--bindir=$commandBinDir \
 		--without-python
