@@ -1,7 +1,7 @@
 From 0311b962ddfb3d965e3e006c5052ecc238b81da6 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 14:12:04 -0600
-Subject: [PATCH 01/12] virgl/haiku: fences from the render node's sync objects
+Subject: [PATCH 01/13] virgl/haiku: fences from the render node's sync objects
 
 Render node ioctl version 2 has asynchronous EXECBUFFER and fences as
 sync object handles in place of sync files. Ask for version 2, report
@@ -362,7 +362,7 @@ index 821db84..ccc2261 100644
 From df2cedf8ddb948329a337d93a72b3e28965a3a40 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:10:31 -0600
-Subject: [PATCH 02/12] virtio/haiku: one render node shim for virgl and vdrm
+Subject: [PATCH 02/13] virtio/haiku: one render node shim for virgl and vdrm
 
 The DRM_IOCTL_VIRTGPU_* to VIRTGPU_RENDER_* translation, mmap of
 blob resources, fence waits and a util_sync_provider over the render
@@ -1075,7 +1075,7 @@ index 0000000..610247d
 From f83b10e5d0dfe1ec70e1f0c2ca11c6663beb5dcc Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:10:47 -0600
-Subject: [PATCH 03/12] util: os_same_file_description() on Haiku
+Subject: [PATCH 03/13] util: os_same_file_description() on Haiku
 
 Haiku has neither kcmp() nor F_DUPFD_QUERY. File status flags belong to
 the open file description, so toggle O_NONBLOCK on the first descriptor
@@ -1125,7 +1125,7 @@ index 7d99383..ca9ab73 100644
 From c5711488e9ff858ef06e13a5f7367a746fd3372c Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:10:47 -0600
-Subject: [PATCH 04/12] vdrm: build on Haiku over the RenkuOS render node
+Subject: [PATCH 04/13] vdrm: build on Haiku over the RenkuOS render node
 
 The virtgpu backend goes through libvirtgpu_haiku for its ioctls and
 blob mappings, and waits for and releases EXECBUFFER fences as render
@@ -1258,7 +1258,7 @@ index bccd4a5..62d865a 100644
 From 62de3f9f790f31721133d2c2297f313760e68af8 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:10:47 -0600
-Subject: [PATCH 05/12] amd: amdgpu native context on RenkuOS
+Subject: [PATCH 05/13] amd: amdgpu native context on RenkuOS
 
 The Haiku ac_drm backend gains a virtio_gpu device: when the render
 node is virtio_gpu, every ac_drm call goes to the amdvgpu_* native
@@ -2871,7 +2871,7 @@ index eecfd6a..d4823a8 100644
 From 2930335432d9d2e21e50695a2f992cec47b8a29a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:11:03 -0600
-Subject: [PATCH 06/12] egl/haiku: radeonsi over a virtio_gpu amdgpu native
+Subject: [PATCH 06/13] egl/haiku: radeonsi over a virtio_gpu amdgpu native
  context
 
 With no radeon_hd device, haiku_radeonsi_open() falls back to the
@@ -2986,7 +2986,7 @@ index 124e833..c480463 100644
 From 30c293c114b4aeb29d9c3169c3e0802cf331b7cf Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:11:03 -0600
-Subject: [PATCH 07/12] vulkan/runtime: DRM sync objects without sync files
+Subject: [PATCH 07/13] vulkan/runtime: DRM sync objects without sync files
 
 A util_sync_provider can lack sync-file and fd export, as the RenkuOS
 render node's does. The vk_sync type then offers neither, so no
@@ -3132,7 +3132,7 @@ index 57de98e..4f23ece 100644
 From 08b8d35becdd9a5ddaab6a7003b086bd251324a5 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:11:16 -0600
-Subject: [PATCH 08/12] radv: RenkuOS over a virtio_gpu amdgpu native context
+Subject: [PATCH 08/13] radv: RenkuOS over a virtio_gpu amdgpu native context
 
 - Enumeration: with no drmGetDevices2(), a physical-device enumerate
   hook offers /dev/gpu/virtio_gpu/0 as a virtio device when its
@@ -3483,7 +3483,7 @@ index bf1236b..33953d0 100644
 From 0e8d09064d46a33a7a0b63501f0d8ae66d742e0a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 15:11:16 -0600
-Subject: [PATCH 09/12] vulkan/wsi/renku: wait for the GPU before copying a
+Subject: [PATCH 09/13] vulkan/wsi/renku: wait for the GPU before copying a
  presented image
 
 Only software drivers had the common code wait for the image's fence
@@ -3526,7 +3526,7 @@ index 79aac38..fe8e961 100644
 From a676b27021424451f736754baa582f9f0ac5babf Mon Sep 17 00:00:00 2001
 From: anonymix007 <48598263+anonymix007@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 02:20:32 +0300
-Subject: [PATCH 10/12] radv: Enable threaded submit on device if needed
+Subject: [PATCH 10/13] radv: Enable threaded submit on device if needed
 
 In a case separate SPARSE queue is created, radv_queue_init calls
 vk_queue_enable_submit_thread without first calling
@@ -3564,7 +3564,7 @@ index f86bf55..95ddc6f 100644
 From 1da172aa0ff4b5aa21497b95f9d84f04aa6be475 Mon Sep 17 00:00:00 2001
 From: Julia Zhang <julia.zhang@amd.com>
 Date: Fri, 20 Nov 2026 18:01:05 +0800
-Subject: [PATCH 11/12] radv: return early from vkQueueSubmit before virtio
+Subject: [PATCH 11/13] radv: return early from vkQueueSubmit before virtio
  host sync
 
 Let all the queues on virtio driver use the runtime submit thread to
@@ -3613,7 +3613,7 @@ index 80cfc66..160fe2b 100644
 From 73977123969bb1e62d56873ed8e1c66cc4f1d0a9 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 16:28:41 -0600
-Subject: [PATCH 12/12] radv: only tear down RGP tracing when it was set up
+Subject: [PATCH 12/13] radv: only tear down RGP tracing when it was set up
 
 radv_device_finish_rgp() called radv_sqtt_finish() for every device,
 also when RADV_TRACE_MODE_RGP is off and radv_sqtt_init() never ran.
@@ -3650,6 +3650,510 @@ index 95ddc6f..cfd80a2 100644
     radv_sqtt_finish(device);
     radv_spm_finish(device);
  }
+-- 
+2.56.1
+
+
+From a3a18b9345c52d56961fc2d0e7c020a866a8710e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 23:31:02 -0600
+Subject: [PATCH 13/13] venus: RenkuOS over the virtio_gpu render node
+
+- The virtgpu renderer opens /dev/gpu/virtio_gpu/N instead of
+  enumerating DRM devices, and sends its requests through
+  libvirtgpu_haiku. Mappings cannot be placed at a chosen address.
+- Fences are the render node's binary sync objects: each submission
+  gets one out-syncobj per renderer sync, and the simulated sync
+  objects wait for and release those instead of polling sync files.
+- No dma-buf import/export and no external sync files, as with vtest.
+- VK_RENKU_surface through the common WSI, which takes the CPU image
+  path without dma-buf.
+- find_thread() for the thread ID.
+
+Builds on Haiku (venus-only and with the rest of the stack). Without a
+venus capset on the device the renderer fails cleanly and RADV and
+lavapipe still enumerate. On a QEMU virtio-gpu with venus=on, blob and
+hostmem (host: virglrenderer 1.3.0, AMD W7600), vulkaninfo lists
+"Virtio-GPU Venus (AMD Radeon Pro W7600 (RADV NAVI33))"; a triangle
+and a textured, depth-tested cube render correctly offscreen and
+present in a window through VK_RENKU_surface (60 fps FIFO, 700-860 fps
+IMMEDIATE), also with two clients at once.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/meson.build                             |   6 +-
+ src/virtio/vulkan/meson.build               |   8 +-
+ src/virtio/vulkan/vn_common.h               |   7 ++
+ src/virtio/vulkan/vn_instance.c             |   3 +
+ src/virtio/vulkan/vn_renderer.h             |   4 +-
+ src/virtio/vulkan/vn_renderer_sim_syncobj.c |  93 +++++++++++++----
+ src/virtio/vulkan/vn_renderer_sim_syncobj.h |   5 +
+ src/virtio/vulkan/vn_renderer_virtgpu.c     | 105 ++++++++++++++++++++
+ 8 files changed, 204 insertions(+), 27 deletions(-)
+
+diff --git a/src/meson.build b/src/meson.build
+index 64baf36..e4b2e1a 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -77,12 +77,12 @@ endif
+ if with_any_vk or with_gallium_zink
+   subdir('vulkan')
+ endif
++if with_platform_haiku and (with_virgl_haiku or with_amdgpu_virtio or with_virtio_vk)
++  subdir('virtio/haiku')
++endif
+ if with_virtio_vk
+   subdir('virtio/vulkan')
+ endif
+-if with_platform_haiku and (with_virgl_haiku or with_amdgpu_virtio)
+-  subdir('virtio/haiku')
+-endif
+ if with_vdrm
+   subdir('virtio/vdrm')
+ endif
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index ff48d24..64d6f08 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -134,11 +134,17 @@ if system_has_kms_drm
+     'vn_renderer_virtgpu.c',
+   )
+   vn_deps += dep_libdrm
++elif with_platform_haiku
++  libvn_files += files(
++    'vn_renderer_sim_syncobj.c',
++    'vn_renderer_virtgpu.c',
++  )
++  vn_deps += idep_virtgpu_haiku
+ endif
+ 
+ if with_platform_wayland or with_platform_x11 or \
+    (system_has_kms_drm and not with_platform_android) or \
+-   with_platform_windows
++   with_platform_windows or with_platform_haiku
+   libvn_files += files('vn_wsi.c')
+   vn_c_args += '-DVN_USE_WSI_PLATFORM'
+ endif
+diff --git a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
+index 86235f6..be712a6 100644
+--- a/src/virtio/vulkan/vn_common.h
++++ b/src/virtio/vulkan/vn_common.h
+@@ -51,6 +51,11 @@
+ 
+ #if DETECT_OS_WINDOWS
+ #include <processthreadsapi.h>
++#elif DETECT_OS_HAIKU
++#include <OS.h>
++
++#include "drm-uapi/drm_fourcc.h"
++#include "util/libsync.h"
+ #else
+ #include <sys/syscall.h>
+ 
+@@ -648,6 +653,8 @@ vn_gettid(void)
+    return syscall(SYS_thr_self);
+ #elif DETECT_OS_WINDOWS
+    return GetCurrentThreadId();
++#elif DETECT_OS_HAIKU
++   return find_thread(NULL);
+ #else
+    return syscall(SYS_gettid);
+ #endif
+diff --git a/src/virtio/vulkan/vn_instance.c b/src/virtio/vulkan/vn_instance.c
+index 3af0561..408d9a1 100644
+--- a/src/virtio/vulkan/vn_instance.c
++++ b/src/virtio/vulkan/vn_instance.c
+@@ -56,6 +56,9 @@ static const struct vk_instance_extension_table
+ #ifdef VK_USE_PLATFORM_XLIB_XRANDR_EXT
+       .EXT_acquire_xlib_display = true,
+ #endif
++#ifdef VK_USE_PLATFORM_RENKU
++      .RENKU_surface = true,
++#endif
+ #ifndef VK_USE_PLATFORM_WIN32_KHR
+       .EXT_headless_surface = true,
+ #endif
+diff --git a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
+index ea224ea..8733502 100644
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -213,7 +213,7 @@ struct vn_renderer {
+    struct vn_renderer_sync_ops sync_ops;
+ };
+ 
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) || defined(__HAIKU__)
+ VkResult
+ vn_renderer_create_virtgpu(struct vn_instance *instance,
+                            const VkAllocationCallbacks *alloc,
+@@ -230,7 +230,7 @@ vn_renderer_create(struct vn_instance *instance,
+                    const VkAllocationCallbacks *alloc,
+                    struct vn_renderer **renderer)
+ {
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) || defined(__HAIKU__)
+    VkResult result;
+    if (VN_DEBUG(VTEST)) {
+       result = vn_renderer_create_vtest(instance, alloc, renderer);
+diff --git a/src/virtio/vulkan/vn_renderer_sim_syncobj.c b/src/virtio/vulkan/vn_renderer_sim_syncobj.c
+index 39e56ac..14e7cd1 100644
+--- a/src/virtio/vulkan/vn_renderer_sim_syncobj.c
++++ b/src/virtio/vulkan/vn_renderer_sim_syncobj.c
+@@ -9,6 +9,10 @@
+ #include <poll.h>
+ #include <unistd.h>
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#endif
++
+ #include "drm-uapi/drm.h"
+ #include "util/hash_table.h"
+ #include "util/os_file.h"
+@@ -21,6 +25,9 @@ struct sim_sync_provider {
+    mtx_t mutex;
+    struct hash_table *syncobjs;
+    struct util_idalloc ida;
++#ifdef __HAIKU__
++   int render_fd;
++#endif
+ };
+ 
+ struct sim_syncobj {
+@@ -32,6 +39,41 @@ struct sim_syncobj {
+    struct sim_sync_provider *sim;
+ };
+ 
++#ifdef __HAIKU__
++static bool
++sim_syncobj_poll(struct sim_sync_provider *sim, int fence, int poll_timeout)
++{
++   return virtgpu_haiku_fence_wait(sim->render_fd, fence, poll_timeout) == 0;
++}
++
++static void
++sim_syncobj_close_pending(struct sim_sync_provider *sim, int fence)
++{
++   virtgpu_haiku_fence_close(sim->render_fd, fence);
++}
++#else
++static bool
++sim_syncobj_poll(struct sim_sync_provider *sim, int fd, int poll_timeout)
++{
++   struct pollfd pollfd = {
++      .fd = fd,
++      .events = POLLIN,
++   };
++   int ret;
++   do {
++      ret = poll(&pollfd, 1, poll_timeout);
++   } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
++
++   return ret > 0 && (pollfd.revents & POLLIN);
++}
++
++static void
++sim_syncobj_close_pending(struct sim_sync_provider *sim, int fd)
++{
++   close(fd);
++}
++#endif
++
+ static int
+ sim_syncobj_create(struct util_sync_provider *p,
+                    uint32_t flags,
+@@ -66,7 +108,7 @@ sim_syncobj_destroy_locked(struct hash_entry *entry)
+    util_idalloc_free(&syncobj->sim->ida, handle - 1);
+ 
+    if (syncobj->pending_fd >= 0)
+-      close(syncobj->pending_fd);
++      sim_syncobj_close_pending(syncobj->sim, syncobj->pending_fd);
+ 
+    mtx_destroy(&syncobj->mutex);
+    free(syncobj);
+@@ -89,27 +131,12 @@ sim_syncobj_destroy(struct util_sync_provider *p, uint32_t handle)
+    return 0;
+ }
+ 
+-static bool
+-sim_syncobj_poll(int fd, int poll_timeout)
+-{
+-   struct pollfd pollfd = {
+-      .fd = fd,
+-      .events = POLLIN,
+-   };
+-   int ret;
+-   do {
+-      ret = poll(&pollfd, 1, poll_timeout);
+-   } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
+-
+-   return ret > 0 && (pollfd.revents & POLLIN);
+-}
+-
+ static void
+ sim_syncobj_update_locked(struct sim_syncobj *syncobj, int poll_timeout)
+ {
+    if (syncobj->pending_fd >= 0) {
+-      if (sim_syncobj_poll(syncobj->pending_fd, poll_timeout)) {
+-         close(syncobj->pending_fd);
++      if (sim_syncobj_poll(syncobj->sim, syncobj->pending_fd, poll_timeout)) {
++         sim_syncobj_close_pending(syncobj->sim, syncobj->pending_fd);
+          syncobj->pending_fd = -1;
+          syncobj->signaled = true;
+       }
+@@ -147,7 +174,7 @@ sim_syncobj_reset(struct util_sync_provider *p,
+       syncobj->signaled = false;
+ 
+       if (syncobj->pending_fd >= 0) {
+-         close(syncobj->pending_fd);
++         sim_syncobj_close_pending(sim, syncobj->pending_fd);
+          syncobj->pending_fd = -1;
+       }
+       mtx_unlock(&syncobj->mutex);
+@@ -240,6 +267,10 @@ sim_syncobj_export_sync_file(struct util_sync_provider *p,
+    if (!syncobj)
+       return -1;
+ 
++#ifdef __HAIKU__
++   errno = ENOTSUP;
++   return -errno;
++#else
+    int fd = -1;
+    mtx_lock(&syncobj->mutex);
+    if (syncobj->pending_fd >= 0)
+@@ -249,6 +280,7 @@ sim_syncobj_export_sync_file(struct util_sync_provider *p,
+    *out_sync_file_fd = fd;
+ 
+    return 0;
++#endif
+ }
+ 
+ static int
+@@ -259,16 +291,24 @@ sim_syncobj_import_sync_file(struct util_sync_provider *p,
+    struct sim_sync_provider *sim = (struct sim_sync_provider *)p;
+ 
+    struct sim_syncobj *syncobj = sim_syncobj_lookup(sim, handle);
+-   if (!syncobj)
++   if (!syncobj) {
++#ifdef __HAIKU__
++      sim_syncobj_close_pending(sim, sync_file_fd);
++#endif
+       return 0;
++   }
+ 
++#ifdef __HAIKU__
++   int pending_fd = sync_file_fd;
++#else
+    int pending_fd = os_dupfd_cloexec(sync_file_fd);
+    if (pending_fd < 0)
+       return -errno;
++#endif
+ 
+    mtx_lock(&syncobj->mutex);
+    if (syncobj->pending_fd >= 0)
+-      close(syncobj->pending_fd);
++      sim_syncobj_close_pending(sim, syncobj->pending_fd);
+    syncobj->pending_fd = pending_fd;
+    syncobj->signaled = false;
+    mtx_unlock(&syncobj->mutex);
+@@ -325,3 +365,14 @@ vn_renderer_sim_syncobj_get_sync(void)
+ 
+    return &s->base;
+ }
++
++#ifdef __HAIKU__
++struct util_sync_provider *
++vn_renderer_sim_syncobj_get_render_node_sync(int render_fd)
++{
++   struct util_sync_provider *p = vn_renderer_sim_syncobj_get_sync();
++   if (p)
++      ((struct sim_sync_provider *)p)->render_fd = render_fd;
++   return p;
++}
++#endif
+diff --git a/src/virtio/vulkan/vn_renderer_sim_syncobj.h b/src/virtio/vulkan/vn_renderer_sim_syncobj.h
+index b24e2c3..e098c8b 100644
+--- a/src/virtio/vulkan/vn_renderer_sim_syncobj.h
++++ b/src/virtio/vulkan/vn_renderer_sim_syncobj.h
+@@ -13,4 +13,9 @@ struct util_sync_provider;
+ struct util_sync_provider *
+ vn_renderer_sim_syncobj_get_sync(void);
+ 
++#ifdef __HAIKU__
++struct util_sync_provider *
++vn_renderer_sim_syncobj_get_render_node_sync(int render_fd);
++#endif
++
+ #endif /* VN_RENDERER_SIM_SYNCOBJ_H */
+diff --git a/src/virtio/vulkan/vn_renderer_virtgpu.c b/src/virtio/vulkan/vn_renderer_virtgpu.c
+index e2739dc..6d594cd 100644
+--- a/src/virtio/vulkan/vn_renderer_virtgpu.c
++++ b/src/virtio/vulkan/vn_renderer_virtgpu.c
+@@ -27,6 +27,13 @@
+ #include "vn_renderer_internal.h"
+ #include "vn_renderer_sim_syncobj.h"
+ 
++#ifdef __HAIKU__
++#include "virtgpu_haiku.h"
++#define drmIoctl virtgpu_haiku_ioctl
++#define mmap virtgpu_haiku_mmap
++#define munmap virtgpu_haiku_munmap
++#endif
++
+ /* All guest allocations happen via virtgpu dedicated heap. */
+ #ifndef VIRTGPU_PARAM_GUEST_VRAM
+ #define VIRTGPU_PARAM_GUEST_VRAM 9
+@@ -274,6 +281,11 @@ virtgpu_ioctl_map(struct virtgpu *gpu,
+       .handle = gem_handle,
+    };
+ 
++#ifdef __HAIKU__
++   if (placed_addr)
++      return NULL;
++#endif
++
+    if (virtgpu_ioctl(gpu, DRM_IOCTL_VIRTGPU_MAP, &args)) {
+       vn_log(gpu->instance, "MAP failed: handle=%u, err=%s", gem_handle,
+              strerror(errno));
+@@ -832,6 +844,34 @@ virtgpu_submit(struct vn_renderer *renderer,
+       .command = (uintptr_t)batch->cs_data,
+       .ring_idx = batch->ring_idx,
+    };
++#ifdef __HAIKU__
++   int ret = 0;
++   uint32_t fence_count = 0;
++   for (; fence_count < batch->sync_count; fence_count++) {
++      struct drm_syncobj_create create = { 0 };
++      ret = virtgpu_ioctl(gpu, DRM_IOCTL_SYNCOBJ_CREATE, &create);
++      if (ret)
++         break;
++      out_syncobjs[fence_count].handle = create.handle;
++      out_syncobjs[fence_count].point = 0;
++   }
++   if (!ret && batch->sync_count) {
++      args.syncobj_stride = sizeof(struct drm_virtgpu_execbuffer_syncobj);
++      args.num_out_syncobjs = batch->sync_count;
++      args.out_syncobjs = (uintptr_t)out_syncobjs;
++   }
++   if (!ret)
++      ret = virtgpu_ioctl(gpu, DRM_IOCTL_VIRTGPU_EXECBUFFER, &args);
++
++   uint32_t imported = 0;
++   for (; !ret && imported < batch->sync_count; imported++) {
++      ret = gpu->sync->import_sync_file(
++         gpu->sync, batch->syncs[imported]->syncobj_handle,
++         out_syncobjs[imported].handle);
++   }
++   for (uint32_t i = imported; i < fence_count; i++)
++      virtgpu_haiku_fence_close(gpu->fd, out_syncobjs[i].handle);
++#else
+    if (renderer->info.has_timeline_sync) {
+       args.syncobj_stride = sizeof(struct drm_virtgpu_execbuffer_syncobj);
+       args.num_out_syncobjs = batch->sync_count;
+@@ -852,6 +892,7 @@ virtgpu_submit(struct vn_renderer *renderer,
+ 
+       close(args.fence_fd);
+    }
++#endif
+ 
+    STACK_ARRAY_FINISH(out_syncobjs);
+ 
+@@ -888,8 +929,13 @@ virtgpu_init_renderer_info(struct virtgpu *gpu)
+       };
+    }
+ 
++#ifdef __HAIKU__
++   info->has_dma_buf_import = false;
++   info->has_external_sync = false;
++#else
+    info->has_dma_buf_import = true;
+    info->has_external_sync = true;
++#endif
+ 
+    assert(gpu->sync);
+    info->has_timeline_sync =
+@@ -976,6 +1022,10 @@ virtgpu_init_shmem_blob_mem(ASSERTED struct virtgpu *gpu)
+ static inline void
+ virtgpu_init_sync_provider(struct virtgpu *gpu)
+ {
++#ifdef __HAIKU__
++   gpu->sync = vn_renderer_sim_syncobj_get_render_node_sync(gpu->fd);
++   return;
++#endif
+    /* Without virtgpu syncobj uAPI support (before 6.6 kernel), fallback to
+     * simulated syncobj. Here we rely on util_sync_provider::timeline_signal
+     * being conditioned upon DRM_CAP_SYNCOBJ_TIMELINE.
+@@ -1097,6 +1147,60 @@ virtgpu_init_params(struct virtgpu *gpu)
+    return VK_SUCCESS;
+ }
+ 
++#ifdef __HAIKU__
++static VkResult
++virtgpu_open_render_node(struct virtgpu *gpu, const char *node_path)
++{
++   int fd = open(node_path, O_RDWR | O_CLOEXEC);
++   if (fd < 0) {
++      if (VN_DEBUG(INIT))
++         vn_log(gpu->instance, "failed to open %s", node_path);
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++
++   drmVersionPtr version = virtgpu_haiku_get_version(fd);
++   if (!version || strcmp(version->name, "virtio_gpu")) {
++      if (VN_DEBUG(INIT))
++         vn_log(gpu->instance, "%s is not a virtio_gpu render node",
++                node_path);
++      virtgpu_haiku_free_version(version);
++      close(fd);
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++   virtgpu_haiku_free_version(version);
++
++   gpu->fd = fd;
++
++   if (!virtgpu_ioctl_getparam(gpu, VIRTGPU_PARAM_3D_FEATURES)) {
++      if (VN_DEBUG(INIT))
++         vn_log(gpu->instance, "skipping %s without 3D features", node_path);
++      close(fd);
++      gpu->fd = -1;
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++
++   gpu->has_primary = false;
++   gpu->bustype = -1;
++
++   if (VN_DEBUG(INIT))
++      vn_log(gpu->instance, "using render node %s", node_path);
++
++   return VK_SUCCESS;
++}
++
++static VkResult
++virtgpu_open(struct virtgpu *gpu)
++{
++   for (int i = 0; i < 8; i++) {
++      char path[64];
++      snprintf(path, sizeof(path), "/dev/gpu/virtio_gpu/%d", i);
++      if (virtgpu_open_render_node(gpu, path) == VK_SUCCESS)
++         return VK_SUCCESS;
++   }
++
++   return VK_ERROR_INITIALIZATION_FAILED;
++}
++#else
+ static VkResult
+ virtgpu_open_device(struct virtgpu *gpu, const drmDevicePtr dev)
+ {
+@@ -1218,6 +1322,7 @@ virtgpu_open(struct virtgpu *gpu)
+ 
+    return result;
+ }
++#endif
+ 
+ static VkResult
+ virtgpu_init(struct virtgpu *gpu)
 -- 
 2.56.1
 

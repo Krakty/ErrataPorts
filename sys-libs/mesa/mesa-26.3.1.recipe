@@ -6,9 +6,12 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="12"
+REVISION="13"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
+SOURCE_URI_2="git+https://gitlab.freedesktop.org/virgl/venus-protocol.git#commit=ca19b6358d7cc491bc3e4de76f04c6700876a8fa"
+SOURCE_DIR_2="venus-protocol-1.1.3"
+CHECKSUM_SHA256_2="04c974767429b93fc79050d177b81a309b9e3c7b0fc67651ca6c9d780aa47d9e"
 PATCHES="mesa-$portVersion.patchset
 	mesa-$portVersion-amdgpu-nctx.patchset"
 
@@ -83,6 +86,21 @@ REQUIRES_radv="
 	lib:libexpat$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
+
+SUMMARY_venus="Venus virtio-gpu Vulkan driver"
+DESCRIPTION_venus="Venus is Mesa's Vulkan driver for virtual machines: \
+it forwards Vulkan to the host's driver through a virtio-gpu whose host \
+runs virglrenderer's venus renderer (QEMU virtio-gpu with venus=on, \
+blob=on and host memory)."
+
+PROVIDES_venus="
+	mesa${secondaryArchSuffix}_venus = $portVersion
+	"
+REQUIRES_venus="
+	haiku$secondaryArchSuffix
+	lib:libexpat$secondaryArchSuffix
+	lib:libz$secondaryArchSuffix
+	"
 # We require libglvnd_devel for now for clairity since there is no
 # libglvnd.so and mesa 22.x provides our devel:libGL
 BUILD_REQUIRES="
@@ -116,6 +134,7 @@ defineDebugInfoPackage mesa$secondaryArchSuffix \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_eglvnd}/opengl/egl_vendor.d/libEGL_mesa.so.0" \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_lavapipe}/vulkan/icd.d/libvulkan_lvp.so" \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_radv}/vulkan/icd.d/libvulkan_radeon.so" \
+	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_venus}/vulkan/icd.d/libvulkan_virtio.so" \
 
 BUILD()
 {
@@ -125,6 +144,14 @@ BUILD()
 
 	mkdir -p build
 
+	if [ ! -e subprojects/venus-protocol-1.1.3 ]; then
+		ln -s "$sourceDir2" subprojects/venus-protocol-1.1.3
+	fi
+	# venus-protocol looks for "python3" with mako: the one with mako_python310
+	mkdir -p python3bin
+	ln -sf "$(which python3.10)" python3bin/python3
+	export PATH="$PWD/python3bin:$PATH"
+
 	# radeonsi on RenkuOS's radeon_hd render node, x86_64 only. It
 	# compiles shaders with ACO; LLVM stays for llvmpipe and lavapipe.
 	# The amdgpu virtio native context serves radeonsi and RADV in a
@@ -132,7 +159,7 @@ BUILD()
 	local galliumDrivers=llvmpipe vulkanDrivers=swrast amdOptions=
 	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
 		galliumDrivers=llvmpipe,radeonsi,virgl
-		vulkanDrivers=swrast,amd
+		vulkanDrivers=swrast,amd,virtio
 		amdOptions="-Damdgpu-haiku=true -Damdgpu-virtio=true -Damd-use-llvm=false -Dvirgl-haiku=true"
 	fi
 
@@ -171,6 +198,13 @@ INSTALL()
 			$addOnsDir/vulkan/icd.d/radeon_icd.x86_64.json
 	fi
 
+	# Vulkan Venus driver
+	if [ -e $libDir/libvulkan_virtio.so ]; then
+		mv $libDir/libvulkan_virtio.so "$addOnsDir/vulkan/icd.d"
+		sed -i "s/\/packages\/mesa-.*\/.self\/lib\/libvulkan_virtio.so/.\/libvulkan_virtio.so/" \
+			$addOnsDir/vulkan/icd.d/virtio_icd.x86_64.json
+	fi
+
 	# remove stock glvnd json
 	rm -rf $dataDir/glvnd
 	# remove dri stuff
@@ -192,6 +226,10 @@ INSTALL()
 	if [ -e "$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" ]; then
 		setversion "$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" -app $appVersion -long \
 			"AMD Radeon Vulkan driver"
+	fi
+	if [ -e "$addOnsDir/vulkan/icd.d/libvulkan_virtio.so" ]; then
+		setversion "$addOnsDir/vulkan/icd.d/libvulkan_virtio.so" -app $appVersion -long \
+			"Venus virtio-gpu Vulkan driver"
 	fi
 	fixPkgconfig
 
@@ -216,6 +254,9 @@ INSTALL()
 		packageEntries radv \
 			"$addOnsDir/vulkan/icd.d/libvulkan_radeon.so" \
 			"$addOnsDir/vulkan/icd.d/radeon_icd.x86_64.json"
+		packageEntries venus \
+			"$addOnsDir/vulkan/icd.d/libvulkan_virtio.so" \
+			"$addOnsDir/vulkan/icd.d/virtio_icd.x86_64.json"
 	fi
 
 	# Remove empty directories from mesa package
