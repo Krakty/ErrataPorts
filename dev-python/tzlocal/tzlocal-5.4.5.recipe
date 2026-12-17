@@ -1,0 +1,61 @@
+SUMMARY="tzinfo object for the local timezone"
+DESCRIPTION="tzlocal returns a tzinfo object (zoneinfo) with the local timezone \
+information."
+HOMEPAGE="https://github.com/regebro/tzlocal"
+COPYRIGHT="2011-2025 Lennart Regebro"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/tzlocal/tzlocal-5.4.5-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="ecab534f6d65d9deb4c4ea52c121ab6dd5958e9b878e71dcb102578269752454"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix tzlocal-5.4.5-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/tzlocal-5.4.5-py3-none-any.whl" \
+			python$pythonVersion -c "import tzlocal; print(tzlocal.get_localzone_name())"
+	done
+}
