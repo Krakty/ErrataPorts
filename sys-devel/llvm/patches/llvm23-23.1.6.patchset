@@ -607,3 +607,36 @@ index c5da19d..66a6907 100644
 -- 
 2.54.0
 
+From 0975971df647515292699bb104be189fcbca96ee Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:34:11 -0600
+Subject: [PATCH] openmp: only restore signals that are in the set
+
+__kmp_remove_signals() goes through every number below NSIG and takes
+sigismember()'s answer as a boolean. For a number that is not a valid
+signal sigismember() returns -1, which counted as a member: on Haiku,
+where NSIG is 65 and the last signal is 40, the runtime called
+sigaction(41) at shutdown, got EINVAL and aborted every OpenMP program
+with "OMP: Error #179: Function sigaction failed".
+---
+ openmp/runtime/src/z_Linux_util.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/openmp/runtime/src/z_Linux_util.cpp b/openmp/runtime/src/z_Linux_util.cpp
+index c7fe064..6477da7 100644
+--- a/openmp/runtime/src/z_Linux_util.cpp
++++ b/openmp/runtime/src/z_Linux_util.cpp
+@@ -1222,7 +1222,9 @@ static void __kmp_install_one_handler(int sig, sig_func_t handler_func,
+ 
+ static void __kmp_remove_one_handler(int sig) {
+   KB_TRACE(60, ("__kmp_remove_one_handler( %d )\n", sig));
+-  if (sigismember(&__kmp_sigset, sig)) {
++  // sigismember() returns -1 for a number that is not a valid signal, as some
++  // below NSIG are (on Haiku, NSIG is 65 but the last signal is 40).
++  if (sigismember(&__kmp_sigset, sig) == 1) {
+     struct sigaction old;
+     KMP_MB(); // Flush all pending memory write invalidates.
+     __kmp_sigaction(sig, &__kmp_sighldrs[sig], &old);
+-- 
+2.56.1
+
