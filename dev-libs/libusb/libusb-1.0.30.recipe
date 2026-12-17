@@ -14,10 +14,12 @@ and USB 4.0, are supported."
 HOMEPAGE="https://libusb.info"
 COPYRIGHT="2007-2026 The libusb developers"
 LICENSE="GNU LGPL v2.1"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/libusb/libusb/archive/v$portVersion.tar.gz"
 CHECKSUM_SHA256="2ae28adb0bb9558c86135c4e1c11b320b0805461e207a64a6e520a114094bf07"
 SOURCE_FILENAME="libusb-$portVersion.tar.gz"
+PATCHES="libusb-$portVersion.patchset"
+ADDITIONAL_FILES="libusb-exit-test.c"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -32,7 +34,6 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libatomic$secondaryArchSuffix
 	"
 
 PROVIDES_devel="
@@ -61,7 +62,6 @@ PROVIDES_examples="
 REQUIRES_examples="
 	libusb$secondaryArchSuffix == $portVersion base
 	haiku$secondaryArchSuffix
-	lib:libatomic$secondaryArchSuffix
 	"
 
 BUILD_REQUIRES="
@@ -86,7 +86,11 @@ defineDebugInfoPackage libusb$secondaryArchSuffix \
 BUILD()
 {
 	sh bootstrap.sh
-	runConfigure ./configure --disable-static CXXFLAGS="-std=c++23"
+	# CXXFLAGS replaces autoconf's default "-g -O2": keep them, or the C++
+	# backend is built without optimization and debug info. (runConfigure
+	# splits arguments on spaces: pass it in the environment.)
+	export CXXFLAGS="-g -O2 -std=c++23"
+	runConfigure ./configure --disable-static
 	# multiple jobs are not reliable
 	make
 	make -C doc docs
@@ -131,4 +135,24 @@ INSTALL()
 TEST()
 {
 	tests/stress
+
+	# Haiku #19171: the backend's roster looper must stop cleanly in every
+	# way a program can end: libusb_exit() before exit, no libusb_exit(),
+	# libusb_exit() from a fini function after the static destructors
+	# (libusb-compat does this), dlopen()/dlclose(); run with the guarded
+	# heap so a use after free of the looper or libbe's looper list shows.
+	gcc -o libusb-exit-test $portDir/additional-files/libusb-exit-test.c \
+		-Ilibusb -Llibusb/.libs -lusb-1.0 || return 1
+	local mode result=0
+	for mode in exit noexit fini fini-init dlclose dlclose-noexit; do
+		if LIBRARY_PATH=$PWD/libusb/.libs:${LIBRARY_PATH:-/boot/system/lib} \
+				LD_PRELOAD=libroot_debug.so MALLOC_DEBUG=g \
+				timeout 60 ./libusb-exit-test $mode; then
+			echo "libusb exit test $mode: OK"
+		else
+			echo "libusb exit test $mode: FAILED ($?)"
+			result=1
+		fi
+	done
+	return $result
 }

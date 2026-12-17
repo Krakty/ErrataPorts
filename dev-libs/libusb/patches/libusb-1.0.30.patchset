@@ -1,0 +1,99 @@
+From c905676ba434695cbffc20144e17cd89df5c8ef3 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 12:34:24 -0600
+Subject: Haiku: stop the roster looper before libbe goes away at exit
+
+The backend kept its device roster in a static USBRoster whose
+destructor stopped the RosterLooper. libusb-compat calls libusb_exit()
+from a fini function, which runs at exit() after all static destructors
+(libbe's looper list included): haiku_exit() then called Stop() on the
+destroyed roster. With an optimized build GCC drops the "fLooper = NULL"
+store in the destructor as dead, so Stop() ran RosterLooper::Stop() on
+the deleted looper: crashes in WatchedEntry::~WatchedEntry() or, with
+the guarded heap, a use after free in BLooperList::IsLooperValid()
+(Haiku #19171, avrdude after every run).
+
+Keep the USBRoster in static storage that is never destroyed, stop the
+looper from a separate static object's destructor (constructed after
+libbe's statics, so destroyed before them; also runs at dlclose()), and
+refuse to start the backend again after that. Also undo the init count
+when starting the roster fails.
+---
+ libusb/os/haiku_usb_raw.cpp | 45 +++++++++++++++++++++++++++++++++----
+ 1 file changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/libusb/os/haiku_usb_raw.cpp b/libusb/os/haiku_usb_raw.cpp
+index 620b5b5..ad1ab45 100644
+--- a/libusb/os/haiku_usb_raw.cpp
++++ b/libusb/os/haiku_usb_raw.cpp
+@@ -26,9 +26,40 @@
+ 
+ #include "haiku_usb.h"
+ 
+-USBRoster gUsbRoster;
++/*
++ * The roster object is never destroyed: libusb_exit() can still run after
++ * the static destructors (libusb-compat calls it from a fini function at
++ * exit), and it then used a destroyed USBRoster to stop a looper that was
++ * already gone (GCC may drop the "fLooper = NULL" store in the destructor as
++ * dead), crashing in RosterLooper::Stop() or BLooperList::IsLooperValid().
++ */
++alignas(USBRoster) static char sRosterStorage[sizeof(USBRoster)];
++static USBRoster *const sRoster = new(sRosterStorage) USBRoster;
++
++static USBRoster &
++usb_roster()
++{
++	return *sRoster;
++}
++
+ int32 gInitCount = 0;
+ 
++/*
++ * Stop the roster looper while libbe can still handle it. At exit() the
++ * static destructors run in reverse order of construction, so this one runs
++ * before libbe's looper list is destroyed; at dlclose() it runs before the
++ * library is unmapped. After that the backend does not start again.
++ */
++static bool sTerminated = false;
++
++static struct RosterTerminator {
++	~RosterTerminator()
++	{
++		sTerminated = true;
++		usb_roster().Stop();
++	}
++} sRosterTerminator;
++
+ static int haiku_get_config_descriptor(struct libusb_device *, uint8_t,
+     void *, size_t);
+ 
+@@ -36,8 +67,14 @@ static int
+ haiku_init(struct libusb_context *ctx)
+ {
+ 	UNUSED(ctx);
+-	if (atomic_add(&gInitCount, 1) == 0)
+-		return gUsbRoster.Start();
++	if (sTerminated)
++		return LIBUSB_ERROR_NOT_SUPPORTED;
++	if (atomic_add(&gInitCount, 1) == 0) {
++		int result = usb_roster().Start();
++		if (result != LIBUSB_SUCCESS)
++			atomic_add(&gInitCount, -1);
++		return result;
++	}
+ 	return LIBUSB_SUCCESS;
+ }
+ 
+@@ -46,7 +83,7 @@ haiku_exit(struct libusb_context *ctx)
+ {
+ 	UNUSED(ctx);
+ 	if (atomic_add(&gInitCount, -1) == 1)
+-		gUsbRoster.Stop();
++		usb_roster().Stop();
+ }
+ 
+ static int
+-- 
+2.56.1
+
