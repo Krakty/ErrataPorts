@@ -19,7 +19,7 @@ COPYRIGHT="2005-2020 Transmission authors and contributors
 LICENSE="Transmission
 	MIT
 	GNU GPL v2"
-REVISION="6"
+REVISION="7"
 SOURCE_URI="https://github.com/transmission/transmission-releases/raw/master/transmission-$portVersion.tar.xz"
 CHECKSUM_SHA256="9144652fe742f7f7dd6657716e378da60b751aaeda8bef8344b3eefc4db255f2"
 PATCHES="transmission-$portVersion.patchset"
@@ -57,7 +57,6 @@ REQUIRES="
 	lib:libdht$secondaryArchSuffix
 	lib:libevent_2.1$secondaryArchSuffix
 	lib:libiconv$secondaryArchSuffix
-	lib:libintl$secondaryArchSuffix
 	lib:libminiupnpc$secondaryArchSuffix
 	lib:libnatpmp$secondaryArchSuffix >= 1
 	lib:libQt5Core$secondaryArchSuffix
@@ -112,6 +111,11 @@ BUILD()
 {
 	mkdir -p build
 	cd build
+	# CMake 4 refuses cmake_minimum_required() below 3.5, here and in the
+	# bundled third-party projects (b64), so set it in the environment.
+	export CMAKE_POLICY_VERSION_MINIMUM=3.5
+	# GCC 14+ makes incompatible pointer types an error (utp callbacks).
+	export CFLAGS="-std=gnu17 -Wno-error=incompatible-pointer-types"
 	cmake \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		$cmakeDirArgs \

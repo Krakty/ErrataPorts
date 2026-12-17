@@ -10,12 +10,13 @@ HOMEPAGE="http://www.libevent.org/"
 COPYRIGHT="2000-2007 Niels Provos
 	2005 Nick Mathewson, and other contributors."
 LICENSE="BSD (3-clause)"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/libevent/libevent/releases/download/release-$portVersion-stable/libevent-$portVersion-stable.tar.gz"
 CHECKSUM_SHA256="f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c"
 SOURCE_DIR="libevent-${portVersion}-stable"
 
 PATCHES="libevent-${portVersion}.patchset"
+ADDITIONAL_FILES="evdns-system-resolv-conf-test.c"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -119,4 +120,27 @@ INSTALL()
 	packageEntries devel \
 		$binDir \
 		$developDir
+}
+
+TEST()
+{
+	# evdns must find Haiku's resolv.conf (haikuports#1859). haikuporter's
+	# chroot has no network settings, so provide a resolv.conf there for the
+	# duration of the test. The program exits with 77 if there is none.
+	gcc $portDir/additional-files/evdns-system-resolv-conf-test.c \
+		-o evdns-system-resolv-conf-test -Iinclude -L.libs -levent
+	local resolvConf=$(finddir B_SYSTEM_SETTINGS_DIRECTORY)/network/resolv.conf
+	local createdResolvConf=
+	if [ ! -e "$resolvConf" ]; then
+		mkdir -p "$(dirname "$resolvConf")"
+		echo "nameserver 127.0.0.1" > "$resolvConf"
+		createdResolvConf=1
+	fi
+	local status=0
+	LIBRARY_PATH="$sourceDir/.libs:${LIBRARY_PATH:-/boot/system/lib}" \
+		./evdns-system-resolv-conf-test || status=$?
+	if [ -n "$createdResolvConf" ]; then
+		rm -f "$resolvConf"
+	fi
+	return $status
 }
