@@ -69,3 +69,53 @@ index 147d161..0b7facc 100644
 -- 
 2.45.1
 
+From 51a8ed5fd22b54287f087dbb6bd8f12a7303103d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:43:24 -0600
+Subject: Backend: call PERL_SYS_INIT3 before creating the interpreter
+
+perlembed requires PERL_SYS_INIT3() before perl_alloc(). Without it the
+interpreter-global PL_perlio_mutex is never initialized, and on Haiku the
+first PerlIO operation in perl_parse() aborts with
+"mutex->owner == -1" (haikuports/haikuports#15207).
+---
+ src/Backend.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/src/Backend.cpp b/src/Backend.cpp
+index 1831ecf..2214769 100644
+--- a/src/Backend.cpp
++++ b/src/Backend.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include <string>
+ #include <stdarg.h>
++#include <unistd.h>
+ #include "MszPerl.h"
+ 
+ 
+@@ -165,6 +166,21 @@ bool Backend::Construct()
+ //	int perl_argc = 3;
+ 	char *perl_argv[] = {"", "Backend.pl"};
+ 	int perl_argc = 2;
++
++	// perlembed: PERL_SYS_INIT3() must run once before perl_alloc(). It
++	// initializes interpreter-global state such as PL_perlio_mutex; without
++	// it that mutex is only zero-filled, which is not a valid mutex on
++	// every platform (Haiku asserts on the first lock).
++	static bool s_bPerlSysInited = false;
++	if ( !s_bPerlSysInited )
++	{
++		int iArgc = perl_argc;
++		char** ppcArgv = perl_argv;
++		char** ppcEnv = environ;
++		PERL_SYS_INIT3( &iArgc, &ppcArgv, &ppcEnv );
++		s_bPerlSysInited = true;
++	}
++
+ 	my_perl = perl_alloc();
+ 	if ( my_perl == NULL )
+ 	{
+-- 
+2.56.1
+
