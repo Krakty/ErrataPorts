@@ -46,12 +46,16 @@ HOMEPAGE="https://fonts.google.com/noto/"
 COPYRIGHT="2015-2020 Google Inc.
 2014, 2015 Adobe Systems Incorporated (http://www.adobe.com/)"
 LICENSE="SIL Open Font License v1.1"
-REVISION="1"
+REVISION="2"
 notoVersion="2026.02.01"
 SOURCE_URI="https://github.com/notofonts/notofonts.github.io/archive/refs/tags/noto-monthly-release-${notoVersion}.tar.gz#noarchive"
 CHECKSUM_SHA256="d531eacd8ffc4c842474220b025ef7953c4bae329ecc8792a697d55a9f6a5204"
-SOURCE_URI_2="https://github.com/notofonts/NotoSansDisplay/archive/main.tar.gz"
-CHECKSUM_SHA256_2="9b306273e585b3854db8f182760a9a6e4cb5af97e17d0430fe44963a15cb5700"
+# The repository has no releases: pin its last commit, as the main branch
+# archive changes whenever the branch does.
+displayCommit="c12b52b062a03cb914ca17eb18612df34fcd6782"
+SOURCE_URI_2="https://github.com/notofonts/NotoSansDisplay/archive/$displayCommit.tar.gz"
+CHECKSUM_SHA256_2="dc3d2960bb99d9c76afe9efdbc0f5e22028793a623accdfb11c4d2aea42b9001"
+SOURCE_DIR_2="NotoSansDisplay-$displayCommit"
 
 ARCHITECTURES="any"
 DISABLE_SOURCE_PACKAGE="yes"
@@ -84,7 +88,7 @@ INSTALL()
 	FONTDIR=$fontsDir/ttfonts
 	mkdir -p $FONTDIR
 
-	cp $sourceDir2/NotoSansDisplay-main/fonts/ttf/hinted/instance_ttf/*.ttf $FONTDIR
+	cp $sourceDir2/fonts/ttf/hinted/instance_ttf/*.ttf $FONTDIR
 	tar xvf noto-monthly-release-${notoVersion}.tar.gz -C $FONTDIR --wildcards --transform='s/.*\///' \
 		notofonts.github.io-noto-monthly-release-${notoVersion}/fonts/*/hinted/ttf/*.ttf
 	rm -f $FONTDIR/*UI*.ttf
