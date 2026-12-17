@@ -77,7 +77,18 @@ PROVIDES_devel="
 	"
 REQUIRES_devel="
 	qt6_webengine == $portVersion base
+	# the modules' CMake configs look these up (Qt6*Dependencies.cmake)
 	devel:libQt6Core == $libVersion
+	devel:libQt6Gui == $libVersion
+	devel:libQt6Network == $libVersion
+	devel:libQt6Positioning == $libVersion
+	devel:libQt6PrintSupport == $libVersion
+	devel:libQt6Qml == $libVersion
+	devel:libQt6Quick == $libVersion
+	devel:libQt6QuickWidgets == $libVersion
+	devel:libQt6WebChannel == $libVersion
+	devel:libQt6WebChannelQuick == $libVersion
+	devel:libQt6Widgets == $libVersion
 	"
 
 BUILD_REQUIRES="
