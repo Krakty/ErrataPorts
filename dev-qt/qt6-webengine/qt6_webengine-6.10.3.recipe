@@ -22,6 +22,10 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
+ADDITIONAL_FILES="
+	swiftshader-third_party-86cf34f5.tar.xz
+	swiftshader-third_party-haiku.patch
+	"
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -122,7 +126,7 @@ PATCH()
 	tar xJf $portDir/additional-files/swiftshader-third_party-86cf34f5.tar.xz \
 		--strip-components=1 -C $sourceDir
 	patch -p1 -d $sourceDir \
-		< $portDir/patches/qt6_webengine-$portVersion-swiftshader-third_party.patch
+		< $portDir/additional-files/swiftshader-third_party-haiku.patch
 }
 
 BUILD()
