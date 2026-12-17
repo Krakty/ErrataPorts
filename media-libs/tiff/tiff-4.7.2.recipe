@@ -7,7 +7,7 @@ HOMEPAGE="http://www.libtiff.org/"
 COPYRIGHT="1988-1997 Sam Leffler
 	1991-1997 Silicon Graphics, Inc."
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://download.osgeo.org/libtiff/tiff-$portVersion.tar.gz"
 CHECKSUM_SHA256="672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a"
 
@@ -41,6 +41,12 @@ REQUIRES_devel="
 	"
 
 if [ -z "$secondaryArchSuffix" ]; then
+	SUMMARY_doc="The libtiff HTML documentation"
+	ARCHITECTURES_doc="any"
+	PROVIDES_doc="
+		tiff_doc = $portVersion
+		"
+
 	SUMMARY_tools="The TIFF tools"
 	PROVIDES_tools="
 		tiff_tools = $portVersion
@@ -117,6 +123,15 @@ INSTALL()
 		libtiff \
 		libtiffxx
 	fixPkgconfig
+
+	# The HTML documentation (most of the devel package) gets its own
+	# package; the secondary architecture does not need a copy.
+	if [ -z "$secondaryArchSuffix" ]; then
+		packageEntries doc \
+			$developDocDir
+	else
+		rm -rf $developDocDir
+	fi
 
 	# devel package
 	packageEntries devel \
