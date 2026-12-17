@@ -1,0 +1,46 @@
+From b7bcb076412480ebad1ce509a0ae0fd4dd6939a7 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 22:05:50 -0600
+Subject: [PATCH] generate_version: only import versioneer when needed
+
+The sdist ships _version_meson.py, so versioneer is only needed when
+building from a git checkout. Import it lazily so the sdist can be built
+without a versioneer package.
+---
+ generate_version.py | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/generate_version.py b/generate_version.py
+index 5ee9ffb..39cf3d8 100644
+--- a/generate_version.py
++++ b/generate_version.py
+@@ -5,8 +5,6 @@ import argparse
+ import os
+ import sys
+ 
+-import versioneer
+-
+ sys.path.insert(0, "")
+ 
+ 
+@@ -20,6 +18,8 @@ def write_version_info(path) -> None:
+         version = _version_meson.__version__
+         git_version = _version_meson.__git_version__
+     except ImportError:
++        import versioneer
++
+         version = versioneer.get_version()
+         git_version = versioneer.get_versions()["full-revisionid"]
+     if os.environ.get("MESON_DIST_ROOT"):
+@@ -62,6 +62,8 @@ def main() -> None:
+ 
+             version = _version_meson.__version__
+         except ImportError:
++            import versioneer
++
+             version = versioneer.get_version()
+         print(version)
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,50 @@
+From a67d3d51b49bc2a1b9faa4d27b4e6b8fb94a6d71 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 23:44:45 -0600
+Subject: [PATCH] uarray: fall back to threading.get_ident() without
+ get_native_id()
+
+threading.get_native_id() is not available on Haiku, which made
+scipy.fft.set_backend() and skip_backend() raise AttributeError.
+The value is only used as a per-thread cache key, so get_ident() is
+an equivalent substitute.
+---
+ scipy/_lib/_uarray/_backend.py | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/scipy/_lib/_uarray/_backend.py b/scipy/_lib/_uarray/_backend.py
+index 87ea719..f13c3a7 100644
+--- a/scipy/_lib/_uarray/_backend.py
++++ b/scipy/_lib/_uarray/_backend.py
+@@ -8,6 +8,10 @@ import pickle
+ import contextlib
+ import threading
+ 
++# threading.get_native_id() is not available on every platform (e.g. Haiku);
++# get_ident() is equally suitable as a per-thread cache key.
++_get_thread_id = getattr(threading, "get_native_id", threading.get_ident)
++
+ from ._uarray import (  # type: ignore
+     BackendNotImplementedError,
+     _Function,
+@@ -267,7 +271,7 @@ def set_backend(backend, coerce=False, only=False):
+     skip_backend: A context manager that allows skipping of backends.
+     set_global_backend: Set a single, global backend for a domain.
+     """
+-    tid = threading.get_native_id()
++    tid = _get_thread_id()
+     try:
+         return backend.__ua_cache__[tid, "set", coerce, only]
+     except AttributeError:
+@@ -296,7 +300,7 @@ def skip_backend(backend):
+     set_backend: A context manager that allows setting of backends.
+     set_global_backend: Set a single, global backend for a domain.
+     """
+-    tid = threading.get_native_id()
++    tid = _get_thread_id()
+     try:
+         return backend.__ua_cache__[tid, "skip"]
+     except AttributeError:
+-- 
+2.56.1
+

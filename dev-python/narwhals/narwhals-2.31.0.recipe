@@ -1,0 +1,52 @@
+SUMMARY="Lightweight compatibility layer between dataframe libraries"
+DESCRIPTION="Narwhals is an extremely lightweight and extensible compatibility layer between \
+dataframe libraries (pandas, Polars, PyArrow, Modin, cuDF, DuckDB, and more). \
+It has no required dependencies."
+HOMEPAGE="https://github.com/narwhals-dev/narwhals"
+COPYRIGHT="2024-2026 Marco Gorelli"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portVersionedName-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="0c24d825592f8dee23e9fc869d7a129456481f6e7708def3091d04f68efafde6"
+
+ARCHITECTURES="any"
+DISABLE_SOURCE_PACKAGE="yes"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix $portName-$portVersion-*-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}

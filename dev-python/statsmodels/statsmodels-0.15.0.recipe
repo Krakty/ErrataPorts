@@ -1,0 +1,96 @@
+SUMMARY="Statistical computations and models for Python"
+DESCRIPTION="statsmodels is a Python package that provides a complement to scipy for \
+statistical computations including descriptive statistics and estimation and inference \
+for statistical models. It covers linear regression, generalized linear models, \
+discrete choice models, robust linear models, time series analysis (ARIMA, state space, \
+VAR), nonparametric methods, statistical tests and much more."
+HOMEPAGE="https://www.statsmodels.org/"
+COPYRIGHT="2006-2008 Scipy Developers
+	2009-2012 Statsmodels Developers
+	2006 Jonathan E. Taylor"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/source/${portName:0:1}/$portName/$portVersionedName.tar.gz"
+CHECKSUM_SHA256="5d257fe58d0772bc46a557880ca78e2a8e07fec7bfd9d11074aef8e33e1aecbc"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:cython
+	cmd:gcc$secondaryArchSuffix
+	cmd:meson
+	cmd:ninja
+	cmd:patchelf # needed by meson_python for setting the rpath
+	cmd:pkg_config$secondaryArchSuffix
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku$secondaryArchSuffix
+		formulaic_$pythonPackage	# >=1.1.0
+		numpy_$pythonPackage		# >=1.23.5,<3
+		packaging_$pythonPackage	# >=21.3
+		pandas_$pythonPackage		# >=1.4,!=2.1.0
+		patsy_$pythonPackage		# >=0.5.6
+		scipy_$pythonPackage		# >=1.8,!=1.9.2
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		build_$pythonPackage
+		installer_$pythonPackage
+		meson_python_$pythonPackage
+		numpy_$pythonPackage
+		packaging_$pythonPackage
+		scipy_$pythonPackage			# cython_blas/cython_lapack are cimported
+		setuptools_scm_$pythonPackage	# used by statsmodels/_build/git_version.py
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+BUILD()
+{
+	# The sources are not a git checkout of statsmodels; don't let setuptools_scm
+	# derive the version from haikuporter's work-tree repository.
+	export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_STATSMODELS=$portVersion
+
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		python=python$pythonVersion
+
+		$python -m build --wheel --skip-dependency-check --no-isolation \
+			-C compile-args=$jobArgs \
+			-C builddir="build-$pythonVersion"
+			# Using a explicit build dir here to stop meson from auto-cleaning it on error.
+	done
+}
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix dist/$portName-$portVersion-cp${pythonVersion//.}-*.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}

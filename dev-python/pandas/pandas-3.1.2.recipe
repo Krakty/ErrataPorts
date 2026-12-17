@@ -1,0 +1,97 @@
+SUMMARY="A powerful data analysis library for Python"
+DESCRIPTION="Pandas is a Python package providing fast, flexible \
+and expressive data structures designed to make working with \
+\"relational\" or \"labeled\" data both easy and intuitive. \
+It aims to be the fundamental high-level building block for \
+doing practical, real world data analysis in Python."
+HOMEPAGE="https://pandas.pydata.org/"
+COPYRIGHT="2008-2011 AQR Capital Management, LLC
+	2011-2012 Lambda Foundry, Inc. and PyData Development Team
+	2011-2026 Open source contributors"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/source/${portName:0:1}/$portName/$portVersionedName.tar.gz"
+CHECKSUM_SHA256="66c6613dbc2b5e47c1e716d8b74e78849e19ec8ef61b60d4752e725bf61e758b"
+PATCHES="pandas-$portVersion.patchset"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:cython
+	cmd:gcc$secondaryArchSuffix
+	cmd:g++$secondaryArchSuffix
+	cmd:meson
+	cmd:ninja
+	cmd:patchelf # needed by meson_python for setting the rpath
+	cmd:pkg_config$secondaryArchSuffix
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	if [ "$targetArchitecture" = x86_gcc2 ]; then
+		eval "PROVIDES_$pythonPackage+=\"
+			pandas_python$pythonVersion = $portVersion
+			pandas_$pythonPackage = $portVersion
+			\""
+	fi
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku$secondaryArchSuffix
+		lib:libstdc++$secondaryArchSuffix
+		numpy_$pythonPackage			# >=2.3.3 for Python 3.14
+		python_dateutil_$pythonPackage	# >=2.9.0
+		tzdata_$pythonPackage			# Haiku has no system zoneinfo database
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		build_$pythonPackage
+		installer_$pythonPackage
+		meson_python_$pythonPackage		# >=0.19.0,<1
+		numpy_$pythonPackage			# >=2.0.0,!=2.5.0
+		wheel_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+BUILD()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		python=python$pythonVersion
+
+		$python -m build --wheel --skip-dependency-check --no-isolation \
+			-C compile-args=$jobArgs \
+			-C builddir="build-$pythonVersion"
+			# Using a explicit build dir here to stop meson from auto-cleaning it on error.
+	done
+}
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix dist/$portName-$portVersion-cp${pythonVersion//.}-*.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}
