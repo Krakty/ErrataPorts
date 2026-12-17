@@ -171,7 +171,7 @@ INSTALL()
 	# Spellcheck dictionary (Chromium's .bdic format) from myspell's en_US.
 	mkdir -p $dataDir/Qt6/qtwebengine_dictionaries
 	LIBRARY_PATH=$libDir:$LIBRARY_PATH \
-		$(find $prefix -name qwebengine_convert_dict -type f | head -1) \
+		$libDir/Qt6/qwebengine_convert_dict \
 		$(finddir B_SYSTEM_DATA_DIRECTORY)/hunspell/en_US.dic \
 		$dataDir/Qt6/qtwebengine_dictionaries/en-US.bdic
 
