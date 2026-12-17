@@ -4,11 +4,13 @@ instead of sending output to a printer."
 HOMEPAGE="https://github.com/HaikuArchives/PDFWriter"
 COPYRIGHT="2003 Phillipe Houdoin, Michael Pfeiffer, Simon Gauvin"
 LICENSE="MIT"
-REVISION="4"
+REVISION="5"
 srcGitRev="ec11100d870e967d04fd1b89bc6964beddbe0122"
 SOURCE_URI="$HOMEPAGE/archive/$srcGitRev.tar.gz"
 CHECKSUM_SHA256="046eacb405b715a2565d5ccd4ad5045f70e9daefc2f85b4e82332fb5401d2423"
 SOURCE_DIR="PDFWriter-$srcGitRev"
+PATCHES="pdfwriter-$portVersion.patchset"
+ADDITIONAL_FILES="pdfwriter-child-windows-test.cpp"
 
 ARCHITECTURES="all"
 
@@ -43,4 +45,16 @@ INSTALL()
 	cp -a objects/PDF\ Writer $addOnsDir/Print/
 	mkdir -p $dataDir/PDF\ Writer
 	cp encoding/* $dataDir/PDF\ Writer/
+}
+
+TEST()
+{
+	# Haiku #12058: closing the paper/job setup window while its Fonts,
+	# Advanced settings or Document information window is open must close
+	# that window too before config_page()/config_job() return (the
+	# print_addon_server unloads the add-on next). Needs a running desktop.
+	g++ -o pdfwriter-child-windows-test \
+		$portDir/additional-files/pdfwriter-child-windows-test.cpp -lbe \
+		|| return 1
+	./pdfwriter-child-windows-test "objects/PDF Writer" test-spool
 }
