@@ -1,0 +1,66 @@
+SUMMARY="Pretty-print tabular data in Python"
+DESCRIPTION="tabulate pretty-prints tabular data in Python, a library and a command line \
+utility, with many output formats (plain text, grid, Markdown, HTML, LaTeX \
+and others)."
+HOMEPAGE="https://github.com/astanin/python-tabulate"
+COPYRIGHT="2011-2025 Sergey Astanin and contributors"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/tabulate/tabulate-0.10.0-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		cmd:tabulate = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		wcwidth_$pythonPackage
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		wcwidth_$pythonPackage
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix tabulate-0.10.0-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python* \
+			$prefix/bin/tabulate
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/tabulate-0.10.0-py3-none-any.whl" \
+			python$pythonVersion -c "from tabulate import tabulate; t = tabulate([[1, 'x']], headers=['n', 's']); print(t); assert 'x' in t"
+	done
+}
