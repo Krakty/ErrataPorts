@@ -1,0 +1,69 @@
+SUMMARY="Helpers for building command-line apps"
+DESCRIPTION="CLI Helpers is a Python package with common functions for command line \
+interfaces: tabular output formats, config file handling and other utilities. \
+It is used by the dbcli tools (pgcli, mycli, litecli)."
+HOMEPAGE="https://github.com/dbcli/cli_helpers"
+COPYRIGHT="2017-2025 dbcli"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/cli_helpers/cli_helpers-2.15.7-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="061a681457f6d4672ad586ef0d0492c9afd11ee27b9f3edaae999227d8523f4a"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		configobj_$pythonPackage
+		tabulate_$pythonPackage
+		pygments_$pythonPackage
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		configobj_$pythonPackage
+		tabulate_$pythonPackage
+		pygments_$pythonPackage
+		wcwidth_$pythonPackage
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix cli_helpers-2.15.7-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/cli_helpers-2.15.7-py3-none-any.whl" \
+			python$pythonVersion -c "from cli_helpers.tabular_output import TabularOutputFormatter as F; print('\\n'.join(F().format_output([[1, 'x']], ['n', 's'], format_name='ascii')))"
+	done
+}
