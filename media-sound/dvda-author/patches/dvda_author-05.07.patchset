@@ -252,3 +252,153 @@ index dd47594..e31ed4c 100644
 -- 
 2.56.1
 
+From 78cf138d2322eb33f0ce617ad1950ee7e3d9dcd1 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 12:10:18 -0600
+Subject: Parse WAV headers chunk by chunk, accept
+ WAVE_FORMAT_EXTENSIBLE
+
+wav_getinfo() assumed the canonical 44-byte header: format, rate, bits
+and data size at fixed offsets and the samples at byte 44. A
+WAVE_FORMAT_EXTENSIBLE file (fmt chunk of 40 bytes, as written by sox,
+ffmpeg and others for 24 bit or more than 2 channels) put the data size
+and the first samples elsewhere, so dvda read cbSize/valid bits as the
+length and 24 bytes of header as audio. Files with LIST or fact chunks
+before data broke the same way.
+
+Walk the RIFF chunks, accept PCM and EXTENSIBLE with the PCM subformat
+GUID, reject other formats and valid bits that differ from the container
+size, and start reading at the data chunk.
+---
+ src/audio.c | 85 +++++++++++++++++++++++++++++++++++++++++++++--------
+ src/audio.h |  1 +
+ 2 files changed, 73 insertions(+), 13 deletions(-)
+
+diff --git a/src/audio.c b/src/audio.c
+index 3a6ac03..3762797 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -169,28 +169,87 @@ int flac_getinfo(fileinfo_t* info) {
+   return(0);
+ }
+ 
++static uint32_t le32_at(const unsigned char* p) {
++  return p[0]|(p[1]<<8)|(p[2]<<16)|((uint32_t)p[3]<<24);
++}
++
++static uint16_t le16_at(const unsigned char* p) {
++  return p[0]|(p[1]<<8);
++}
++
++/* Parse a RIFF/WAVE header chunk by chunk.  Accepts WAVE_FORMAT_PCM and
++   WAVE_FORMAT_EXTENSIBLE with the PCM subformat, skips unknown chunks
++   (LIST, fact, ...) and records where the "data" chunk starts. */
+ int wav_getinfo(fileinfo_t* info) {
+-  unsigned char header[44]; // Assume 44-byte canonical headers for now...
++  static const unsigned char pcm_guid_tail[14]=
++    {0x00,0x00,0x00,0x00,0x10,0x00,0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71};
++  unsigned char header[12];
++  unsigned char chunk[8];
++  unsigned char fmt[40];
++  int have_fmt=0;
++  uint32_t size;
++  long pos;
+   FILE* fp;
+ 
+   fp=fopen(info->filename,"rb");
+   if (!fp) { return(1); }
+-  fread(header,44,1,fp);
+-  fclose(fp);
+-
+-  if ((memcmp(header,"RIFF",4)!=0) || (memcmp(&header[8],"WAVEfmt",7)!=0)) {
++  if ((fread(header,12,1,fp)!=1) || (memcmp(header,"RIFF",4)!=0)
++      || (memcmp(&header[8],"WAVE",4)!=0)) {
++    fclose(fp);
+     return(1);
+   }
+ 
+-  info->type=AFMT_WAVE;
++  for (;;) {
++    if (fread(chunk,8,1,fp)!=1) { fclose(fp); return(1); }
++    size=le32_at(&chunk[4]);
++    pos=ftell(fp);
++    if (memcmp(chunk,"fmt ",4)==0) {
++      uint16_t format;
++      if ((size<16) || (fread(fmt,size<40?size:40,1,fp)!=1)) {
++        fclose(fp);
++        return(1);
++      }
++      format=le16_at(&fmt[0]);
++      if (format==0xfffe) {
++        /* WAVE_FORMAT_EXTENSIBLE: cbSize>=22, subformat GUID must be PCM */
++        if ((size<40) || (le16_at(&fmt[16])<22)
++            || (le16_at(&fmt[24])!=1) || (memcmp(&fmt[26],pcm_guid_tail,14)!=0)) {
++          fclose(fp);
++          return(2);
++        }
++      } else if (format!=1) {
++        fclose(fp);
++        return(2);
++      }
++      info->channels=le16_at(&fmt[2]);
++      info->samplerate=le32_at(&fmt[4]);
++      info->bitspersample=le16_at(&fmt[14]);
++      if ((format==0xfffe) && (le16_at(&fmt[18])!=0)
++          && (le16_at(&fmt[18])!=info->bitspersample)) {
++        /* valid bits differ from the container size (e.g. 20 in 24) */
++        fclose(fp);
++        return(2);
++      }
++      have_fmt=1;
++    } else if (memcmp(chunk,"data",4)==0) {
++      if (!have_fmt) { fclose(fp); return(1); }
++      info->dataoffset=pos;
++      info->numbytes=size;
++      /* clamp a too large (e.g. streamed 0xffffffff) size to the file */
++      if ((fseek(fp,0,SEEK_END)==0) && (ftell(fp)-pos < (long)size)) {
++        info->numbytes=ftell(fp)-pos;
++      }
++      break;
++    }
++    /* chunks are word aligned */
++    if (fseek(fp,pos+size+(size&1),SEEK_SET)!=0) { fclose(fp); return(1); }
++  }
++  fclose(fp);
+ 
+-  // FIX: Correctly parse WAV header.  For now, assume canonical 44-byte header
+-  info->samplerate=header[24]|(header[25]<<8)|(header[26]<<16)|(header[27]<<24);
+-  info->bitspersample=header[34];
+-  info->channels=header[22];
+-  info->numbytes=(header[40]|(header[41]<<8)|(header[42]<<16)|(header[43]<<24));
++  info->type=AFMT_WAVE;
+ 
+-  if (((info->bitspersample!=16) && (info->bitspersample!=24)) || (info->channels > 2)) {
++  if (((info->bitspersample!=16) && (info->bitspersample!=24)) || (info->channels > 2)
++      || (info->channels < 1)) {
+     return(2);
+   }
+ 
+@@ -207,7 +266,7 @@ int audio_open(fileinfo_t* info) {
+     if (info->audio->fp==0) {
+       return(1);
+     }
+-    fseek(info->audio->fp,44,SEEK_SET);
++    fseek(info->audio->fp,info->dataoffset,SEEK_SET);
+     info->audio->bytesread=0;
+   } else if (info->type==AFMT_FLAC) {
+     info->audio->flac=FLAC__stream_decoder_new();
+diff --git a/src/audio.h b/src/audio.h
+index e31ed4c..5846ab8 100644
+--- a/src/audio.h
++++ b/src/audio.h
+@@ -61,6 +61,7 @@ typedef struct {
+   uint64_t first_PTS;
+   uint64_t PTS_length;
+   int audio_format; // Pointer to the audio format record
++  long dataoffset; // WAV: file offset of the first sample
+   audio_input_t* audio;  // Used whilst decoding.
+ } fileinfo_t;
+ 
+-- 
+2.56.1
+
