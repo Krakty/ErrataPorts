@@ -101,3 +101,43 @@ index 82aeac9..91b58d8 100644
 -- 
 2.19.1
 
+
+From 05b9156ee31c9a9e8bca0a359dcf66b2b2b4ccd8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:19:45 -0600
+Subject: [PATCH] Find FreeType with pkg-config when there is no
+ freetype-config
+
+FreeType 2.9.1 and later no longer install freetype-config.
+---
+ configure.in | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/configure.in b/configure.in
+index 91b58d8..3bbe2a0 100644
+--- a/configure.in
++++ b/configure.in
+@@ -418,8 +418,18 @@ AC_MSG_CHECKING([for freetype-config library])
+ AC_PATH_PROG(FREETYPE, freetype-config, no)
+ 
+ if test "$FREETYPE" = "no"; then
+-  AC_MSG_ERROR(Cannot find freetype2: Is freetype-config in path?)
+-  have_FREETYPE=no
++  dnl FreeType 2.9.1 and later install no freetype-config: use pkg-config
++  AC_MSG_CHECKING([for freetype2 with pkg-config])
++  if pkg-config --exists freetype2; then
++    FREETYPE_CFLAGS=`pkg-config --cflags freetype2`
++    FREETYPE_LIBS=`pkg-config --libs freetype2`
++    have_FREETYPE=yes
++    AC_MSG_RESULT(yes)
++  else
++    AC_MSG_RESULT(no)
++    AC_MSG_ERROR(Cannot find freetype2: neither freetype-config nor pkg-config freetype2)
++    have_FREETYPE=no
++  fi
+ else
+   FREETYPE_CFLAGS=`freetype-config --cflags`
+   FREETYPE_LIBS=`freetype-config --libs`
+-- 
+2.56.1
+
