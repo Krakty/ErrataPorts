@@ -7582,3 +7582,1104 @@ index f5d6a24..9aa2836 100644
 -- 
 2.56.1
 
+From 73f3a1abc18de901999da3b8600f2e4cdd4f622d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Tue, 15 Dec 2026 21:18:36 -0600
+Subject: [PATCH] egl/haiku: virgl on the RenkuOS virtio_gpu render node
+
+Generated-by: LLM
+---
+ include/haiku-libdrm/virtgpu_render.h         | 223 ++++++++++++++++++
+ meson.build                                   |   7 +
+ meson.options                                 |   7 +
+ src/egl/drivers/haiku/egl_haiku.cpp           |  38 ++-
+ src/egl/drivers/haiku/haiku_virgl.c           |  63 +++++
+ src/egl/drivers/haiku/haiku_virgl.h           |  21 ++
+ src/egl/meson.build                           |   6 +
+ src/gallium/drivers/virgl/meson.build         |   7 +-
+ src/gallium/winsys/virgl/drm/meson.build      |  11 +-
+ .../winsys/virgl/drm/virgl_drm_winsys.c       |   4 +
+ .../winsys/virgl/drm/virgl_haiku_drm.c        | 123 ++++++++++
+ .../winsys/virgl/drm/virgl_haiku_drm.h        |  28 +++
+ 12 files changed, 532 insertions(+), 6 deletions(-)
+ create mode 100644 include/haiku-libdrm/virtgpu_render.h
+ create mode 100644 src/egl/drivers/haiku/haiku_virgl.c
+ create mode 100644 src/egl/drivers/haiku/haiku_virgl.h
+ create mode 100644 src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+ create mode 100644 src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+
+diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
+new file mode 100644
+index 0000000..0be6faf
+--- /dev/null
++++ b/include/haiku-libdrm/virtgpu_render.h
+@@ -0,0 +1,223 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * Distributed under the terms of the MIT License.
++ *
++ * The virtio-gpu render node, /dev/gpu/virtio_gpu/<n>: 3D (virgl, venus)
++ * contexts for userland drivers such as Mesa's virgl.
++ *
++ * Every request takes the same structure as the Linux virtio-gpu DRM ioctl
++ * of the same name (include/uapi/drm/virtgpu_drm.h), byte for byte, so a
++ * driver written for Linux needs only its ioctl numbers translated. The
++ * ioctl length argument is the size of the caller's structure: callers built
++ * against an older, shorter structure are accepted, the missing fields read
++ * as zero.
++ *
++ * Differences from Linux:
++ * - Buffer handles are the host resource IDs (bo_handle == res_handle).
++ * - VIRTGPU_RENDER_MAP maps the buffer into the calling team itself and
++ *   returns the area and its address; there is no mmap() on devices.
++ * - No fence file descriptors and no sync objects: VIRTGPU_EXECBUF_FENCE_FD_*
++ *   and syncobjs are refused. Use VIRTGPU_RENDER_WAIT on a buffer instead.
++ * - No buffer sharing between teams (no GEM names, no PRIME).
++ */
++#ifndef _VIRTGPU_RENDER_H
++#define _VIRTGPU_RENDER_H
++
++
++#include <Drivers.h>
++
++
++#define VIRTGPU_RENDER_DEVICE_DIRECTORY	"/dev/gpu/virtio_gpu"
++#define VIRTGPU_RENDER_IOCTL_VERSION	1
++
++
++enum {
++	VIRTGPU_RENDER_GET_VERSION = B_DEVICE_OP_CODES_END + 0x7600,
++	VIRTGPU_RENDER_MAP,
++	VIRTGPU_RENDER_EXECBUFFER,
++	VIRTGPU_RENDER_GETPARAM,
++	VIRTGPU_RENDER_RESOURCE_CREATE,
++	VIRTGPU_RENDER_RESOURCE_INFO,
++	VIRTGPU_RENDER_TRANSFER_FROM_HOST,
++	VIRTGPU_RENDER_TRANSFER_TO_HOST,
++	VIRTGPU_RENDER_WAIT,
++	VIRTGPU_RENDER_GET_CAPS,
++	VIRTGPU_RENDER_RESOURCE_CREATE_BLOB,
++	VIRTGPU_RENDER_CONTEXT_INIT,
++	VIRTGPU_RENDER_CLOSE_HANDLE,
++};
++
++
++#define VIRTGPU_EXECBUF_FENCE_FD_IN		0x01
++#define VIRTGPU_EXECBUF_FENCE_FD_OUT	0x02
++#define VIRTGPU_EXECBUF_RING_IDX		0x04
++
++#define VIRTGPU_PARAM_3D_FEATURES			1
++#define VIRTGPU_PARAM_CAPSET_QUERY_FIX		2
++#define VIRTGPU_PARAM_RESOURCE_BLOB			3
++#define VIRTGPU_PARAM_HOST_VISIBLE			4
++#define VIRTGPU_PARAM_CROSS_DEVICE			5
++#define VIRTGPU_PARAM_CONTEXT_INIT			6
++#define VIRTGPU_PARAM_SUPPORTED_CAPSET_IDs	7
++#define VIRTGPU_PARAM_EXPLICIT_DEBUG_NAME	8
++
++#define VIRTGPU_WAIT_NOWAIT	1
++
++#define VIRTGPU_BLOB_MEM_GUEST			0x0001
++#define VIRTGPU_BLOB_MEM_HOST3D			0x0002
++#define VIRTGPU_BLOB_MEM_HOST3D_GUEST	0x0003
++
++#define VIRTGPU_BLOB_FLAG_USE_MAPPABLE		0x0001
++#define VIRTGPU_BLOB_FLAG_USE_SHAREABLE		0x0002
++#define VIRTGPU_BLOB_FLAG_USE_CROSS_DEVICE	0x0004
++
++#define VIRTGPU_CONTEXT_PARAM_CAPSET_ID			0x0001
++#define VIRTGPU_CONTEXT_PARAM_NUM_RINGS			0x0002
++#define VIRTGPU_CONTEXT_PARAM_POLL_RINGS_MASK	0x0003
++#define VIRTGPU_CONTEXT_PARAM_DEBUG_NAME		0x0004
++
++
++// VIRTGPU_RENDER_GET_VERSION
++struct virtgpu_render_version {
++	uint32	version;		// out: VIRTGPU_RENDER_IOCTL_VERSION
++	uint32	pad;
++};
++
++// VIRTGPU_RENDER_MAP: drm_virtgpu_map's layout, but "offset" is the address
++// in the calling team, "area" the area the kernel created there for it.
++// Unmapped by VIRTGPU_RENDER_CLOSE_HANDLE (do not delete the area).
++struct virtgpu_render_map {
++	uint64	address;		// out
++	uint32	handle;			// in
++	int32	area;			// out
++};
++
++struct virtgpu_render_execbuffer {
++	uint32	flags;
++	uint32	size;
++	uint64	command;		// user pointer
++	uint64	bo_handles;		// user pointer to uint32[num_bo_handles]
++	uint32	num_bo_handles;
++	int32	fence_fd;
++	uint32	ring_idx;
++	uint32	syncobj_stride;
++	uint32	num_in_syncobjs;
++	uint32	num_out_syncobjs;
++	uint64	in_syncobjs;
++	uint64	out_syncobjs;
++};
++
++struct virtgpu_render_getparam {
++	uint64	param;
++	uint64	value;			// user pointer to an int (as in Linux)
++};
++
++struct virtgpu_render_resource_create {
++	uint32	target;
++	uint32	format;
++	uint32	bind;
++	uint32	width;
++	uint32	height;
++	uint32	depth;
++	uint32	array_size;
++	uint32	last_level;
++	uint32	nr_samples;
++	uint32	flags;
++	uint32	bo_handle;		// out
++	uint32	res_handle;		// out
++	uint32	size;			// in: size of the guest backing
++	uint32	stride;
++};
++
++struct virtgpu_render_resource_info {
++	uint32	bo_handle;
++	uint32	res_handle;		// out
++	uint32	size;			// out
++	uint32	blob_mem;		// out
++};
++
++struct virtgpu_render_box {
++	uint32	x;
++	uint32	y;
++	uint32	z;
++	uint32	w;
++	uint32	h;
++	uint32	d;
++};
++
++struct virtgpu_render_transfer {
++	uint32	bo_handle;
++	struct virtgpu_render_box box;
++	uint32	level;
++	uint32	offset;
++	uint32	stride;
++	uint32	layer_stride;
++};
++
++struct virtgpu_render_wait {
++	uint32	handle;
++	uint32	flags;
++};
++
++struct virtgpu_render_get_caps {
++	uint32	cap_set_id;
++	uint32	cap_set_ver;
++	uint64	addr;			// user pointer
++	uint32	size;
++	uint32	pad;
++};
++
++struct virtgpu_render_resource_create_blob {
++	uint32	blob_mem;
++	uint32	blob_flags;
++	uint32	bo_handle;		// out
++	uint32	res_handle;		// out
++	uint64	size;
++	uint32	pad;
++	uint32	cmd_size;
++	uint64	cmd;			// user pointer, submitted before the blob
++	uint64	blob_id;
++	uint32	blob_hints;
++	uint32	pad2;
++};
++
++struct virtgpu_render_context_set_param {
++	uint64	param;
++	uint64	value;
++};
++
++struct virtgpu_render_context_init {
++	uint32	num_params;
++	uint32	pad;
++	uint64	ctx_set_params;	// user pointer to virtgpu_render_context_set_param[]
++};
++
++// VIRTGPU_RENDER_CLOSE_HANDLE: drm_gem_close's layout.
++struct virtgpu_render_close_handle {
++	uint32	handle;
++	uint32	pad;
++};
++
++
++#ifdef __cplusplus
++// The Linux sizes, so that the structures stay interchangeable.
++static_assert(sizeof(virtgpu_render_map) == 16, "drm_virtgpu_map");
++static_assert(sizeof(virtgpu_render_execbuffer) == 64,
++	"drm_virtgpu_execbuffer");
++static_assert(sizeof(virtgpu_render_getparam) == 16, "drm_virtgpu_getparam");
++static_assert(sizeof(virtgpu_render_resource_create) == 56,
++	"drm_virtgpu_resource_create");
++static_assert(sizeof(virtgpu_render_resource_info) == 16,
++	"drm_virtgpu_resource_info");
++static_assert(sizeof(virtgpu_render_transfer) == 44,
++	"drm_virtgpu_3d_transfer_to_host");
++static_assert(sizeof(virtgpu_render_wait) == 8, "drm_virtgpu_3d_wait");
++static_assert(sizeof(virtgpu_render_get_caps) == 24, "drm_virtgpu_get_caps");
++static_assert(sizeof(virtgpu_render_resource_create_blob) == 56,
++	"drm_virtgpu_resource_create_blob");
++static_assert(sizeof(virtgpu_render_context_init) == 16,
++	"drm_virtgpu_context_init");
++#endif
++
++
++#endif	// _VIRTGPU_RENDER_H
+diff --git a/meson.build b/meson.build
+index af8ad22..97e2c3f 100644
+--- a/meson.build
++++ b/meson.build
+@@ -219,6 +219,13 @@ if with_amdgpu_haiku
+   endif
+   pre_args += '-DHAVE_AMDGPU_HAIKU'
+ endif
++with_virgl_haiku = get_option('virgl-haiku')
++if with_virgl_haiku
++  if host_machine.system() != 'haiku'
++    error('virgl-haiku is only for Haiku hosts.')
++  endif
++  pre_args += '-DHAVE_VIRGL_HAIKU'
++endif
+ with_panfrost_vdrm = get_option('panfrost-virtio')
+ 
+ with_gallium_radeonsi = gallium_drivers.contains('radeonsi')
+diff --git a/meson.options b/meson.options
+index 4df4d87..24e4428 100644
+--- a/meson.options
++++ b/meson.options
+@@ -227,6 +227,13 @@ option(
+   description : 'radeonsi on the RenkuOS radeon_hd render node (Haiku only)',
+ )
+ 
++option(
++  'virgl-haiku',
++  type : 'boolean',
++  value : false,
++  description : 'virgl on the RenkuOS virtio_gpu render node /dev/gpu/virtio_gpu/N.'
++)
++
+ option(
+   'panfrost-virtio',
+   type : 'boolean',
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index d28c630..8ffa675 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -65,6 +65,9 @@ extern "C" {
+ #ifdef HAVE_AMDGPU_HAIKU
+ #include "haiku_radeonsi.h"
+ #endif
++#ifdef HAVE_VIRGL_HAIKU
++#include "haiku_virgl.h"
++#endif
+ }
+ 
+ #if MESA_DEBUG
+@@ -441,6 +444,31 @@ haiku_present_pipelined(struct haiku_egl_surface *hgl_surf, struct pipe_context
+    hgl_surf->stagingPendingShown = atOnce;
+ }
+ 
++static void
++haiku_get_st_visual(_EGLDisplay *disp, struct st_visual *visual)
++{
++   memset(visual, 0, sizeof(*visual));
++   hgl_get_st_visual(visual, HAIKU_VISUAL);
++
++   static const enum pipe_format formats[] = {
++      PIPE_FORMAT_Z24_UNORM_S8_UINT,
++      PIPE_FORMAT_S8_UINT_Z24_UNORM,
++      PIPE_FORMAT_Z32_FLOAT_S8X24_UINT,
++      PIPE_FORMAT_Z24X8_UNORM,
++      PIPE_FORMAT_X8Z24_UNORM,
++      PIPE_FORMAT_Z16_UNORM,
++   };
++   struct haiku_egl_display *hgl_dpy = haiku_egl_display(disp);
++   struct pipe_screen *screen = hgl_dpy->disp->fscreen->screen;
++   for (unsigned i = 0; i < ARRAY_SIZE(formats); i++) {
++      if (screen->is_format_supported(screen, formats[i], PIPE_TEXTURE_2D, 0,
++                                      0, PIPE_BIND_DEPTH_STENCIL)) {
++         visual->depth_stencil_format = formats[i];
++         return;
++      }
++   }
++}
++
+ // #pragma mark EGLSurface
+ 
+ // Called via eglCreateWindowSurface(), drv->CreateWindowSurface().
+@@ -463,7 +491,7 @@ haiku_create_window_surface(_EGLDisplay *disp, _EGLConfig *conf,
+    }
+ 
+    struct st_visual visual;
+-   hgl_get_st_visual(&visual, HAIKU_VISUAL);
++   haiku_get_st_visual(disp, &visual);
+ 
+    wgl_surf->fb =
+       hgl_create_st_framebuffer(hgl_dpy->disp, &visual, native_window);
+@@ -508,7 +536,7 @@ haiku_create_pbuffer_surface(_EGLDisplay *disp, _EGLConfig *conf,
+    }
+ 
+    struct st_visual visual;
+-   hgl_get_st_visual(&visual, HAIKU_VISUAL);
++   haiku_get_st_visual(disp, &visual);
+ 
+    wgl_surf->fb = hgl_create_st_framebuffer(hgl_dpy->disp, &visual, NULL);
+    if (!wgl_surf->fb) {
+@@ -735,6 +763,10 @@ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+     * or with RENKU_RADEONSI=0. */
+    if (debug_get_bool_option("RENKU_RADEONSI", true))
+       screen = haiku_radeonsi_screen_create();
++#endif
++#ifdef HAVE_VIRGL_HAIKU
++   if (!screen && debug_get_bool_option("RENKU_VIRGL", true))
++      screen = haiku_virgl_screen_create();
+ #endif
+    if (!screen) {
+       struct sw_winsys *winsys = hgl_create_sw_winsys();
+@@ -835,7 +867,7 @@ static bool
+ haiku_context_attribs(const _EGLContext *ctx, struct st_context_attribs *attribs)
+ {
+    memset(attribs, 0, sizeof(*attribs));
+-   hgl_get_st_visual(&attribs->visual, HAIKU_VISUAL);
++   haiku_get_st_visual(ctx->Resource.Display, &attribs->visual);
+    attribs->major = ctx->ClientMajorVersion;
+    attribs->minor = ctx->ClientMinorVersion;
+ 
+diff --git a/src/egl/drivers/haiku/haiku_virgl.c b/src/egl/drivers/haiku/haiku_virgl.c
+new file mode 100644
+index 0000000..700368a
+--- /dev/null
++++ b/src/egl/drivers/haiku/haiku_virgl.c
+@@ -0,0 +1,63 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "haiku_virgl.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "pipe/p_screen.h"
++#include "util/driconf.h"
++#include "util/macros.h"
++#include "util/xmlconfig.h"
++#include "virgl/drm/virgl_drm_public.h"
++
++static const driOptionDescription haiku_virgl_driconf[] = {
++#include "pipe-loader/driinfo_gallium.h"
++#include "virgl/virgl_driinfo.h.in"
++};
++
++static driOptionCache haiku_virgl_option_info;
++static driOptionCache haiku_virgl_option_cache;
++
++struct pipe_screen *
++haiku_virgl_screen_create(void)
++{
++   int fd = open("/dev/gpu/virtio_gpu/0", O_RDWR | O_CLOEXEC);
++   if (fd < 0) {
++      if (errno != ENOENT)
++         fprintf(stderr,
++                 "egl/haiku: can't open the virtio_gpu render node (%s), "
++                 "using software\n", strerror(errno));
++      return NULL;
++   }
++
++   if (!haiku_virgl_option_info.info) {
++      driParseOptionInfo(&haiku_virgl_option_info, haiku_virgl_driconf,
++                         ARRAY_SIZE(haiku_virgl_driconf));
++      driParseConfigFiles(
++         &haiku_virgl_option_cache, &haiku_virgl_option_info,
++         &(driConfigFileParseParams){.driverName = "virtio_gpu"});
++   }
++
++   struct pipe_screen_config config = {
++      .options = &haiku_virgl_option_cache,
++      .options_info = &haiku_virgl_option_info,
++   };
++
++   struct pipe_screen *screen = virgl_drm_screen_create(fd, &config);
++   close(fd);
++   if (!screen) {
++      fprintf(stderr,
++              "egl/haiku: virgl_drm_screen_create failed, using software\n");
++      return NULL;
++   }
++
++   screen->flush_frontbuffer = NULL;
++   return screen;
++}
+diff --git a/src/egl/drivers/haiku/haiku_virgl.h b/src/egl/drivers/haiku/haiku_virgl.h
+new file mode 100644
+index 0000000..b0f3516
+--- /dev/null
++++ b/src/egl/drivers/haiku/haiku_virgl.h
+@@ -0,0 +1,21 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef HAIKU_VIRGL_H
++#define HAIKU_VIRGL_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct pipe_screen;
++
++struct pipe_screen *
++haiku_virgl_screen_create(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/egl/meson.build b/src/egl/meson.build
+index d6e8f7b..124e833 100644
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -142,6 +142,12 @@ elif with_platform_haiku
+     deps_for_egl += [driver_radeonsi, idep_xmlconfig]
+     link_for_egl += [libgalliumvl]
+   endif
++  if with_virgl_haiku and with_gallium_virgl
++    files_egl += files('drivers/haiku/haiku_virgl.c')
++    incs_for_egl += [inc_gallium_aux, inc_gallium_drivers, inc_gallium_winsys, include_directories('../gallium/auxiliary/pipe-loader')]
++    deps_for_egl += [driver_virgl, idep_xmlconfig]
++    link_for_egl += [libgalliumvl]
++  endif
+ elif with_platform_windows
+   c_args_for_egl += [
+     '-DEGLAPI=', '-DPUBLIC='
+diff --git a/src/gallium/drivers/virgl/meson.build b/src/gallium/drivers/virgl/meson.build
+index 7ddcc90..c1e1497 100644
+--- a/src/gallium/drivers/virgl/meson.build
++++ b/src/gallium/drivers/virgl/meson.build
+@@ -16,11 +16,16 @@ files_libvirgl = files(
+   'virgl_video.c',
+ )
+ 
++incs_libvirgl = [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_virtio]
++if with_virgl_haiku
++  incs_libvirgl += include_directories('../../../../include/haiku-libdrm')
++endif
++
+ libvirgl = static_library(
+   'virgl',
+   [ files_libvirgl ],
+   gnu_symbol_visibility : 'hidden',
+-  include_directories : [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_virtio],
++  include_directories : incs_libvirgl,
+   dependencies : [dep_libdrm, idep_mesautil, idep_xmlconfig, idep_nir],
+ )
+ 
+diff --git a/src/gallium/winsys/virgl/drm/meson.build b/src/gallium/winsys/virgl/drm/meson.build
+index c78821c..af70d98 100644
+--- a/src/gallium/winsys/virgl/drm/meson.build
++++ b/src/gallium/winsys/virgl/drm/meson.build
+@@ -1,10 +1,17 @@
+ # Copyright © 2017 Intel Corporation
+ # SPDX-License-Identifier: MIT
+ 
++files_virgldrm = files('virgl_drm_winsys.c')
++incs_virgldrm = [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_gallium_drivers, inc_virtio]
++if with_virgl_haiku
++  files_virgldrm += files('virgl_haiku_drm.c')
++  incs_virgldrm += include_directories('../../../../../include/haiku-libdrm')
++endif
++
+ libvirgldrm = static_library(
+   'virgldrm',
+-  'virgl_drm_winsys.c',
+-  include_directories : [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_gallium_drivers, inc_virtio],
++  files_virgldrm,
++  include_directories : incs_virgldrm,
+   dependencies : [dep_libdrm, dep_libvirglcommon, idep_mesautil, idep_nir_headers],
+   gnu_symbol_visibility : 'hidden',
+ )
+diff --git a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+index 9258a4d..c16e401 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
++++ b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+@@ -49,6 +49,10 @@
+ #include "virgl_drm_winsys.h"
+ #include "virgl_drm_public.h"
+ 
++#ifdef __HAIKU__
++#include "virgl_haiku_drm.h"
++#endif
++
+ #define VIRGL_DRM_VERSION(major, minor) ((major) << 16 | (minor))
+ #define VIRGL_DRM_VERSION_FENCE_FD      VIRGL_DRM_VERSION(0, 1)
+ 
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+new file mode 100644
+index 0000000..85ee5fd
+--- /dev/null
++++ b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.c
+@@ -0,0 +1,123 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++#include "xf86drm.h"
++#include "drm-uapi/virtgpu_drm.h"
++#include "virtgpu_render.h"
++
++#include "virgl_haiku_drm.h"
++
++static int
++render_ioctl(int fd, uint32_t op, void *arg, size_t size)
++{
++   return ioctl(fd, op, arg, size) < 0 ? -1 : 0;
++}
++
++int
++virgl_haiku_drm_ioctl(int fd, unsigned long request, void *arg)
++{
++   switch (request) {
++   case DRM_IOCTL_VIRTGPU_GETPARAM:
++      return render_ioctl(fd, VIRTGPU_RENDER_GETPARAM, arg,
++                          sizeof(struct drm_virtgpu_getparam));
++   case DRM_IOCTL_VIRTGPU_GET_CAPS:
++      return render_ioctl(fd, VIRTGPU_RENDER_GET_CAPS, arg,
++                          sizeof(struct drm_virtgpu_get_caps));
++   case DRM_IOCTL_VIRTGPU_CONTEXT_INIT:
++      return render_ioctl(fd, VIRTGPU_RENDER_CONTEXT_INIT, arg,
++                          sizeof(struct drm_virtgpu_context_init));
++   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE, arg,
++                          sizeof(struct drm_virtgpu_resource_create));
++   case DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_CREATE_BLOB, arg,
++                          sizeof(struct drm_virtgpu_resource_create_blob));
++   case DRM_IOCTL_VIRTGPU_RESOURCE_INFO:
++      return render_ioctl(fd, VIRTGPU_RENDER_RESOURCE_INFO, arg,
++                          sizeof(struct drm_virtgpu_resource_info));
++   case DRM_IOCTL_VIRTGPU_EXECBUFFER:
++      return render_ioctl(fd, VIRTGPU_RENDER_EXECBUFFER, arg,
++                          sizeof(struct drm_virtgpu_execbuffer));
++   case DRM_IOCTL_VIRTGPU_WAIT:
++      return render_ioctl(fd, VIRTGPU_RENDER_WAIT, arg,
++                          sizeof(struct drm_virtgpu_3d_wait));
++   case DRM_IOCTL_VIRTGPU_TRANSFER_TO_HOST:
++      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_TO_HOST, arg,
++                          sizeof(struct drm_virtgpu_3d_transfer_to_host));
++   case DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST:
++      return render_ioctl(fd, VIRTGPU_RENDER_TRANSFER_FROM_HOST, arg,
++                          sizeof(struct drm_virtgpu_3d_transfer_from_host));
++   case DRM_IOCTL_VIRTGPU_MAP: {
++      struct drm_virtgpu_map *map = arg;
++      struct virtgpu_render_map request = { .handle = map->handle };
++      if (render_ioctl(fd, VIRTGPU_RENDER_MAP, &request, sizeof(request)))
++         return -1;
++      map->offset = request.address;
++      return 0;
++   }
++   case DRM_IOCTL_GEM_CLOSE: {
++      struct drm_gem_close *gem_close = arg;
++      return virgl_haiku_drm_close_buffer_handle(fd, gem_close->handle);
++   }
++   default:
++      errno = ENOSYS;
++      return -1;
++   }
++}
++
++drmVersionPtr
++virgl_haiku_drm_get_version(int fd)
++{
++   struct virtgpu_render_version version = { 0 };
++   if (render_ioctl(fd, VIRTGPU_RENDER_GET_VERSION, &version, sizeof(version)))
++      return NULL;
++   if (version.version != VIRTGPU_RENDER_IOCTL_VERSION)
++      return NULL;
++
++   drmVersionPtr result = calloc(1, sizeof(*result));
++   if (!result)
++      return NULL;
++   result->name = strdup("virtio_gpu");
++   result->name_len = result->name ? strlen(result->name) : 0;
++   return result;
++}
++
++void
++virgl_haiku_drm_free_version(drmVersionPtr version)
++{
++   if (!version)
++      return;
++   free(version->name);
++   free(version);
++}
++
++int
++virgl_haiku_drm_close_buffer_handle(int fd, uint32_t handle)
++{
++   struct virtgpu_render_close_handle request = { .handle = handle };
++   return render_ioctl(fd, VIRTGPU_RENDER_CLOSE_HANDLE, &request,
++                       sizeof(request));
++}
++
++void *
++virgl_haiku_drm_mmap(void *addr, size_t length, int prot, int flags, int fd,
++                     int64_t offset)
++{
++   (void)addr; (void)length; (void)prot; (void)flags; (void)fd;
++   return (void *)(uintptr_t)offset;
++}
++
++int
++virgl_haiku_drm_munmap(void *addr, size_t length)
++{
++   (void)addr; (void)length;
++   return 0;
++}
+diff --git a/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+new file mode 100644
+index 0000000..821db84
+--- /dev/null
++++ b/src/gallium/winsys/virgl/drm/virgl_haiku_drm.h
+@@ -0,0 +1,28 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef VIRGL_HAIKU_DRM_H
++#define VIRGL_HAIKU_DRM_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "xf86drm.h"
++
++int virgl_haiku_drm_ioctl(int fd, unsigned long request, void *arg);
++drmVersionPtr virgl_haiku_drm_get_version(int fd);
++void virgl_haiku_drm_free_version(drmVersionPtr version);
++int virgl_haiku_drm_close_buffer_handle(int fd, uint32_t handle);
++void *virgl_haiku_drm_mmap(void *addr, size_t length, int prot, int flags,
++                           int fd, int64_t offset);
++int virgl_haiku_drm_munmap(void *addr, size_t length);
++
++#define drmIoctl virgl_haiku_drm_ioctl
++#define drmGetVersion virgl_haiku_drm_get_version
++#define drmFreeVersion virgl_haiku_drm_free_version
++#define drmCloseBufferHandle virgl_haiku_drm_close_buffer_handle
++#define os_mmap virgl_haiku_drm_mmap
++#define os_munmap virgl_haiku_drm_munmap
++
++#endif
+-- 
+2.56.1
+
+From bb7acf4c45299235552b745aae1ec9d2a90362f8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:22:39 -0600
+Subject: [PATCH] egl/haiku: offer OpenGL ES in the config
+
+The only config had RenderableType 0x8 (EGL_OPENGL_BIT), so
+eglChooseConfig found nothing for EGL_OPENGL_ES2_BIT and ANGLE, and so
+Chromium, could not start on the Haiku EGL display. The display already
+reports OpenGL ES in EGL_CLIENT_APIS.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/egl/drivers/haiku/egl_haiku.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index 8ffa675..c8562b8 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -693,7 +693,9 @@ haiku_add_configs_for_visuals(_EGLDisplay *disp)
+    conf->base.NativeRenderable = EGL_TRUE; // Let's say yes
+    conf->base.NativeVisualID = 0;          // No visual
+    conf->base.NativeVisualType = EGL_NONE; // No visual
+-   conf->base.RenderableType = 0x8;
++   conf->base.RenderableType = EGL_OPENGL_BIT | EGL_OPENGL_ES_BIT |
++                               EGL_OPENGL_ES2_BIT | EGL_OPENGL_ES3_BIT_KHR;
++   conf->base.Conformant = conf->base.RenderableType;
+    conf->base.SampleBuffers = 0; // TODO: How to get the right value ?
+    conf->base.Samples = conf->base.SampleBuffers == 0 ? 0 : 0;
+    conf->base.DepthSize = 24;
+-- 
+2.56.1
+
+From 88ee9c767fd9cc39ad9f94ca836720f10ae22b80 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:40:37 -0600
+Subject: [PATCH] hgl: plain memory for display targets without an app_server
+ connection
+
+The software winsys made every display target a BBitmap, which needs a
+BApplication's app_server connection; libbe stopped the process with
+"You need to have a valid app_server connection first!" when a program
+without one made an EGL pbuffer or surfaceless context current on
+softpipe or llvmpipe. Such a program has no window to show the target
+in, so plain memory is enough.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp b/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
+index db026df..36e7ce0 100644
+--- a/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
++++ b/src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp
+@@ -39,6 +39,7 @@
+ 
+ #include "hgl_sw_winsys.h"
+ 
++#include <Application.h>
+ #include <Bitmap.h>
+ #include <OS.h>
+ 
+@@ -128,7 +129,10 @@ hgl_winsys_displaytarget_create(struct sw_winsys* winsys,
+ 	haikuDisplayTarget->stride = align(formatStride, alignment);
+ 	haikuDisplayTarget->size = haikuDisplayTarget->stride * blockSize;
+ 
+-	if (textureUsage & PIPE_BIND_DISPLAY_TARGET) {
++	// A BBitmap needs an app_server connection, which only a BApplication
++	// has. Without one there is no window to show the target in either
++	// (EGL pbuffers and surfaceless contexts), so plain memory will do.
++	if ((textureUsage & PIPE_BIND_DISPLAY_TARGET) != 0 && be_app != NULL) {
+ 		haikuDisplayTarget->data = NULL;
+ 		haikuDisplayTarget->bitmap = new BBitmap(
+ 			BRect(0, 0, width - 1, height - 1),
+@@ -222,6 +226,9 @@ hgl_winsys_displaytarget_display(struct sw_winsys* winsys,
+ 	struct haiku_displaytarget* haikuDisplayTarget
+ 		= hgl_sw_displaytarget(displayTarget);
+ 
++	if (haikuDisplayTarget->bitmap == NULL)
++		return;
++
+ 	BitmapHook *context = (BitmapHook*)contextPrivate;
+ 	context->SetBitmap(haikuDisplayTarget->bitmap);
+ }
+-- 
+2.56.1
+
+From a97b0b06eef1f68a16a9c277b555faa4eff05197 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:52:23 -0600
+Subject: [PATCH] egl/haiku: EGLImages from OpenGL textures
+
+EGL_KHR_image_base and EGL_KHR_gl_texture_2D_image, with the frontend
+screen's get_egl_image and validate_egl_image, so glEGLImageTargetTexture2DOES
+gives one context's texture to another that does not share with it: a
+toolkit compositing a web engine's frames, for one.
+
+Generated-by: LLM
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/egl/drivers/haiku/egl_haiku.cpp     | 107 ++++++++++++++++++++++++
+ src/gallium/frontends/hgl/hgl.c         |  69 ++++++++++++++-
+ src/gallium/frontends/hgl/hgl_context.h |   9 ++
+ 3 files changed, 183 insertions(+), 2 deletions(-)
+
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index c8562b8..e92d3fc 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -49,6 +49,7 @@
+ #include "util/macros.h"
+ #include "util/u_atomic.h"
+ #include "util/box.h"
++#include "util/u_inlines.h"
+ #include "mesa/glapi/glapi/glapi.h"
+ 
+ #include "hgl/hgl_sw_winsys.h"
+@@ -90,6 +91,15 @@ _EGL_DRIVER_STANDARD_TYPECASTS(haiku_egl)
+ struct haiku_egl_display {
+    int ref_count;
+    struct hgl_display *disp;
++   _EGLDisplay *egl_disp;
++};
++
++/* An EGLImage made from a GL texture (EGL_KHR_gl_texture_2D_image). */
++struct haiku_egl_image {
++   _EGLImage base;
++   struct pipe_resource *texture;
++   unsigned level;
++   unsigned internal_format;
+ };
+ 
+ struct haiku_egl_config {
+@@ -746,6 +756,95 @@ haiku_display_destroy(_EGLDisplay *disp)
+    free(hgl_dpy);
+ }
+ 
++// #pragma mark EGLImage
++
++static _EGLImage *
++haiku_create_image(_EGLDisplay *disp, _EGLContext *ctx, EGLenum target,
++                   EGLClientBuffer buffer, const EGLint *attr_list)
++{
++   if (target != EGL_GL_TEXTURE_2D_KHR) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++   if (ctx == NULL || ctx->Resource.Display != disp) {
++      _eglError(EGL_BAD_CONTEXT, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   _EGLImageAttribs attrs;
++   if (!_eglParseImageAttribList(&attrs, disp, attr_list))
++      return NULL;
++
++   const unsigned texture = (unsigned)(uintptr_t)buffer;
++   if (texture == 0) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   struct hgl_context *context = haiku_egl_context(ctx)->ctx;
++   unsigned internalFormat = 0;
++   struct pipe_resource *resource =
++      hgl_texture_resource(context, texture, attrs.GLTextureLevel, &internalFormat);
++   if (resource == NULL) {
++      _eglError(EGL_BAD_PARAMETER, "eglCreateImageKHR");
++      return NULL;
++   }
++
++   struct haiku_egl_image *image =
++      (struct haiku_egl_image *)calloc(1, sizeof(*image));
++   if (image == NULL) {
++      _eglError(EGL_BAD_ALLOC, "eglCreateImageKHR");
++      return NULL;
++   }
++   _eglInitImage(&image->base, disp);
++   pipe_resource_reference(&image->texture, resource);
++   image->level = attrs.GLTextureLevel;
++   image->internal_format = internalFormat;
++
++   // What the context drew into the texture so far is seen by the
++   // contexts the image goes to.
++   st_context_flush(context->st, 0, NULL, NULL, NULL);
++
++   return &image->base;
++}
++
++static EGLBoolean
++haiku_destroy_image(_EGLDisplay *disp, _EGLImage *img)
++{
++   struct haiku_egl_image *image = (struct haiku_egl_image *)img;
++   pipe_resource_reference(&image->texture, NULL);
++   free(image);
++   return EGL_TRUE;
++}
++
++static bool
++haiku_validate_image(void *data, void *handle)
++{
++   _EGLDisplay *disp = _eglLockDisplay((EGLDisplay)data);
++   _EGLImage *img = _eglLookupImage((EGLImage)handle, disp);
++   _eglUnlockDisplay(disp);
++
++   if (img == NULL) {
++      _eglError(EGL_BAD_PARAMETER, "haiku_validate_image");
++      return false;
++   }
++   return true;
++}
++
++static bool
++haiku_get_image(void *data, void *handle, struct st_egl_image *out)
++{
++   struct haiku_egl_image *image = (struct haiku_egl_image *)handle;
++
++   out->texture = NULL;
++   pipe_resource_reference(&out->texture, image->texture);
++   out->format = image->texture->format;
++   out->level = image->level;
++   out->layer = 0;
++   out->internalformat = image->internal_format;
++   return true;
++}
++
+ static EGLBoolean
+ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+ {
+@@ -782,6 +881,10 @@ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+       return _eglError(EGL_NOT_INITIALIZED, "eglInitialize");
+    }
+    hgl_dpy->disp = hgl_create_display(screen);
++   hgl_dpy->egl_disp = disp;
++   hgl_dpy->disp->image_data = disp;
++   hgl_dpy->disp->validate_image = haiku_validate_image;
++   hgl_dpy->disp->get_image = haiku_get_image;
+ 
+    disp->ClientAPIs = 0;
+    if (_eglIsApiValid(EGL_OPENGL_API))
+@@ -811,6 +914,8 @@ haiku_initialize_impl(_EGLDisplay *disp, void *platformDisplay)
+    disp->Extensions.KHR_create_context = EGL_TRUE;
+    disp->Extensions.KHR_create_context_no_error = EGL_TRUE;
+    disp->Extensions.KHR_reusable_sync = EGL_TRUE;
++   disp->Extensions.KHR_image_base = EGL_TRUE;
++   disp->Extensions.KHR_gl_texture_2D_image = EGL_TRUE;
+ 
+    haiku_add_configs_for_visuals(disp);
+ 
+@@ -1005,4 +1110,6 @@ extern "C" const _EGLDriver _eglDriver = {
+    .CreatePbufferSurface = haiku_create_pbuffer_surface,
+    .DestroySurface = haiku_destroy_surface,
+    .SwapBuffers = haiku_swap_buffers,
++   .CreateImageKHR = haiku_create_image,
++   .DestroyImageKHR = haiku_destroy_image,
+ };
+diff --git a/src/gallium/frontends/hgl/hgl.c b/src/gallium/frontends/hgl/hgl.c
+index 9aa2836..1bdef8d 100644
+--- a/src/gallium/frontends/hgl/hgl.c
++++ b/src/gallium/frontends/hgl/hgl.c
+@@ -17,6 +17,9 @@
+ #include "util/u_memory.h"
+ #include "util/u_inlines.h"
+ #include "state_tracker/st_context.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
++#include "main/texobj.h"
+ 
+ 
+ #if MESA_DEBUG
+@@ -332,15 +335,77 @@ hgl_get_st_visual(struct st_visual* visual, ulong options)
+ }
+ 
+ 
++struct pipe_resource*
++hgl_texture_resource(struct hgl_context* context, unsigned texture,
++	unsigned level, unsigned* internalFormat)
++{
++	struct gl_context* ctx = context->st->ctx;
++	struct gl_texture_object* object;
++	struct gl_texture_image* image;
++
++	_mesa_glthread_finish(ctx);
++
++	object = _mesa_lookup_texture(ctx, texture);
++	if (object == NULL || object->Target != GL_TEXTURE_2D)
++		return NULL;
++
++	_mesa_test_texobj_completeness(ctx, object);
++	if (!object->_BaseComplete || (level > 0 && !object->_MipmapComplete))
++		return NULL;
++	if (level < object->Attrib.BaseLevel || level > object->_MaxLevel)
++		return NULL;
++
++	image = object->Image[0][level];
++	if (image == NULL || image->pt == NULL)
++		return NULL;
++
++	*internalFormat = image->InternalFormat;
++	return image->pt;
++}
++
++
++struct hgl_frontend_screen
++{
++	struct pipe_frontend_screen base;
++	struct hgl_display* display;
++};
++
++
++static bool
++hgl_get_egl_image(struct pipe_frontend_screen* fscreen, void* image,
++	struct st_egl_image* out)
++{
++	struct hgl_display* display = ((struct hgl_frontend_screen*)fscreen)->display;
++	if (display->get_image == NULL)
++		return false;
++	return display->get_image(display->image_data, image, out);
++}
++
++
++static bool
++hgl_validate_egl_image(struct pipe_frontend_screen* fscreen, void* image)
++{
++	struct hgl_display* display = ((struct hgl_frontend_screen*)fscreen)->display;
++	if (display->validate_image == NULL)
++		return false;
++	return display->validate_image(display->image_data, image);
++}
++
++
+ struct hgl_display*
+ hgl_create_display(struct pipe_screen* screen)
+ {
+ 	struct hgl_display* display;
++	struct hgl_frontend_screen* fscreen;
+ 
+ 	display = CALLOC_STRUCT(hgl_display);
+ 	assert(display);
+-	display->fscreen = CALLOC_STRUCT(pipe_frontend_screen);
+-	assert(display->fscreen);
++	fscreen = CALLOC_STRUCT(hgl_frontend_screen);
++	assert(fscreen);
++	fscreen->display = display;
++	fscreen->base.get_egl_image = hgl_get_egl_image;
++	fscreen->base.validate_egl_image = hgl_validate_egl_image;
++	display->fscreen = &fscreen->base;
+ 	display->fscreen->screen = screen;
+ 	display->fscreen->broken_invalidate = true;
+ 	// display->fscreen->st_screen is used by llvmpipe
+diff --git a/src/gallium/frontends/hgl/hgl_context.h b/src/gallium/frontends/hgl/hgl_context.h
+index f8ae650..6a5cc38 100644
+--- a/src/gallium/frontends/hgl/hgl_context.h
++++ b/src/gallium/frontends/hgl/hgl_context.h
+@@ -65,6 +65,11 @@ struct hgl_display
+ 	mtx_t mutex;
+ 
+ 	struct pipe_frontend_screen *fscreen;
++
++	/* EGLImages, from the EGL driver: for glEGLImageTargetTexture2DOES */
++	void *image_data;
++	bool (*validate_image)(void *data, void *image);
++	bool (*get_image)(void *data, void *image, struct st_egl_image *out);
+ };
+ 
+ 
+@@ -87,6 +92,10 @@ void hgl_get_st_visual(struct st_visual* visual, ulong options);
+ 
+ // hgl display
+ struct hgl_display* hgl_create_display(struct pipe_screen* screen);
++
++/* The resource behind a texture of the context, for an EGLImage. */
++struct pipe_resource* hgl_texture_resource(struct hgl_context* context,
++	unsigned texture, unsigned level, unsigned* internalFormat);
+ void hgl_destroy_display(struct hgl_display *display);
+ 
+ 
+-- 
+2.56.1
+

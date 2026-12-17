@@ -6,7 +6,7 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="6"
+REVISION="11"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 PATCHES="mesa-$portVersion.patchset"
@@ -27,10 +27,6 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libz$secondaryArchSuffix
-	lib:libLLVM$secondaryArchSuffix
-	lib:libexpat$secondaryArchSuffix
-	lib:libGL$secondaryArchSuffix
 	"
 
 PROVIDES_devel="
@@ -44,15 +40,19 @@ REQUIRES_devel="
 SUMMARY_eglvnd="The Mesa glvnd rendering drivers"
 DESCRIPTION_eglvnd="This glvnd rendering driver package provides \
 software pipe rendering (with LLVM-boosted performance) and, on x86_64, \
-hardware rendering with radeonsi on AMD GPUs that RenkuOS's radeon_hd \
+hardware rendering: virgl through a virtio-gpu with 3D (a virtual \
+machine's host GPU), and radeonsi on AMD GPUs that RenkuOS's radeon_hd \
 render node supports (Stoney so far)."
 
 PROVIDES_eglvnd="
 	mesa${secondaryArchSuffix}_eglvnd = $portVersion
 	"
 REQUIRES_eglvnd="
+	haiku$secondaryArchSuffix
 	mesa$secondaryArchSuffix == $portVersion base
+	lib:libexpat$secondaryArchSuffix
 	lib:libLLVM$secondaryArchSuffix
+	lib:libz$secondaryArchSuffix
 	"
 
 SUMMARY_lavapipe="Vulkan software rasteriser driver"
@@ -63,7 +63,10 @@ PROVIDES_lavapipe="
 	mesa${secondaryArchSuffix}_lavapipe = $portVersion
 	"
 REQUIRES_lavapipe="
+	haiku$secondaryArchSuffix
+	lib:libexpat$secondaryArchSuffix
 	lib:libLLVM$secondaryArchSuffix >= $llvmMajor
+	lib:libz$secondaryArchSuffix
 	"
 # We require libglvnd_devel for now for clairity since there is no
 # libglvnd.so and mesa 22.x provides our devel:libGL
@@ -110,8 +113,8 @@ BUILD()
 	# compiles shaders with ACO; LLVM stays for llvmpipe and lavapipe.
 	local galliumDrivers=llvmpipe amdOptions=
 	if [ "$effectiveTargetArchitecture" = x86_64 ]; then
-		galliumDrivers=llvmpipe,radeonsi
-		amdOptions="-Damdgpu-haiku=true -Damd-use-llvm=false"
+		galliumDrivers=llvmpipe,radeonsi,virgl
+		amdOptions="-Damdgpu-haiku=true -Damd-use-llvm=false -Dvirgl-haiku=true"
 	fi
 
 	meson build \
