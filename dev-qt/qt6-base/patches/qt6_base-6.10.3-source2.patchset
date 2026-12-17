@@ -250,3 +250,638 @@ index 0744ff9..1c388f9 100644
 -- 
 2.56.0
 
+From 585989272217eb581b13214c22651bd8d8c3fcc0 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:22:18 -0600
+Subject: [PATCH] OpenGL: keep the right context current with several contexts
+
+Creating or deleting a BGLView makes Mesa switch the calling thread's
+current context. Qt still believed its own context was current and
+issued glCreateShader and friends into the new view's context, so the
+RHI's shaders "failed to compile" with an empty log and QRhiGles2
+crashed on the missing pipeline (QQuickWidget, QWebEngineView).
+
+Re-bind the current context after a BGLView is created or deleted,
+unlock the previous context's view when another one is made current,
+and make OSMesaMakeCurrent(NULL) release the current context.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/platform/osmesa_bgl.h | 40 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/src/platform/osmesa_bgl.h b/src/platform/osmesa_bgl.h
+index 124e294..4b5910d 100644
+--- a/src/platform/osmesa_bgl.h
++++ b/src/platform/osmesa_bgl.h
+@@ -152,6 +152,20 @@ static std::map<OSMesaContext, OSMesaContextRec*> g_contexts;
+ static OSMesaContext g_currentContext = NULL;
+ static BLocker g_contextLock("OSMesa Context Lock");
+ 
++// Creating a BGLView makes Mesa switch the calling thread's current context
++// behind the caller's back. Qt still believes its context is current and
++// goes on issuing GL calls (e.g. glCreateShader) into the wrong context, so
++// shaders "fail to compile" with an empty log. Re-bind whatever was current.
++static void RebindCurrentContext() {
++	if (!g_currentContext)
++		return;
++	std::map<OSMesaContext, OSMesaContextRec*>::iterator it = g_contexts.find(g_currentContext);
++	if (it == g_contexts.end() || !it->second->glView || !it->second->contextLocked)
++		return;
++	it->second->glView->UnlockGL();
++	it->second->glView->LockGL();
++}
++
+ static ulong GetBGLOptions(GLint depthBits, GLint stencilBits, GLint accumBits, GLboolean shareContext) {
+ 	ulong options = BGL_SINGLE | BGL_RGB | BGL_ALPHA;
+ 	
+@@ -190,6 +204,7 @@ OSMesaCreateContextExt(GLenum format, GLint depthBits, GLint stencilBits, GLint
+ 	
+ 	ctx->glView = new BGLView(BRect(0, 0, ctx->maxWidth - 1, ctx->maxHeight - 1), 
+ 							 "OSMesa", B_FOLLOW_NONE, B_WILL_DRAW, options);
++	RebindCurrentContext();
+ 	
+ 	if (!ctx->glView) {
+ 		delete ctx;
+@@ -257,6 +272,8 @@ OSMesaDestroyContext(OSMesaContext ctx) {
+ 		}
+ 		delete it->second;
+ 		g_contexts.erase(it);
++		// Deleting a BGLView also changes Mesa's current context.
++		RebindCurrentContext();
+ 	}
+ #endif
+ }
+@@ -264,11 +281,32 @@ OSMesaDestroyContext(OSMesaContext ctx) {
+ GLAPI GLboolean GLAPIENTRY
+ OSMesaMakeCurrent(OSMesaContext ctx, void *buffer, GLenum type, GLsizei width, GLsizei height) {
+ #ifdef __cplusplus
+-	if (!ctx || !buffer || width < 1 || height < 1 || type != GL_UNSIGNED_BYTE) {
++	if (!ctx) {
++		// OSMesaMakeCurrent(NULL, ...) releases the current context.
++		BAutolock lock(g_contextLock);
++		std::map<OSMesaContext, OSMesaContextRec*>::iterator cur = g_contexts.find(g_currentContext);
++		if (cur != g_contexts.end() && cur->second->contextLocked && cur->second->glView) {
++			cur->second->glView->UnlockGL();
++			cur->second->contextLocked = GL_FALSE;
++		}
++		g_currentContext = NULL;
++		return GL_TRUE;
++	}
++
++	if (!buffer || width < 1 || height < 1 || type != GL_UNSIGNED_BYTE) {
+ 		return GL_FALSE;
+ 	}
+ 	
+ 	BAutolock lock(g_contextLock);
++
++	// Release the previously current context so its view lock does not leak.
++	if (g_currentContext != NULL && g_currentContext != ctx) {
++		std::map<OSMesaContext, OSMesaContextRec*>::iterator prev = g_contexts.find(g_currentContext);
++		if (prev != g_contexts.end() && prev->second->contextLocked && prev->second->glView) {
++			prev->second->glView->UnlockGL();
++			prev->second->contextLocked = GL_FALSE;
++		}
++	}
+ 	
+ 	std::map<OSMesaContext, OSMesaContextRec*>::iterator it = g_contexts.find(ctx);
+ 	if (it == g_contexts.end()) {
+-- 
+2.56.1
+
+From 6050c6f9af088b4dc7bb5d40a3b023fdd9235d14 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 09:48:52 -0600
+Subject: [PATCH] Offscreen surfaces for OpenGL
+
+QHaikuOffscreenSurface existed but the integration never created it,
+so every QOffscreenSurface (Qt Quick's RHI asks for one) became a hidden
+QWindow and BWindow. Creating that window flushes the window system
+events, so other windows repainted through the RHI while Qt Quick was
+still setting up its context, and llvmpipe crashed in
+lp_rast_shade_quads_mask_sample (Falkon, QQuickWidget with QtWebEngine).
+
+Create offscreen surfaces with a buffer of at least 1x1 pixels and
+make them current at that size.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/platform/qhaikuglcontext.cpp        |  6 ++++--
+ src/platform/qhaikuintegration.cpp      | 15 +++++++++++++++
+ src/platform/qhaikuintegration.h        |  1 +
+ src/platform/qhaikuoffscreensurface.cpp |  6 ++++--
+ src/platform/qhaikuoffscreensurface.h   |  2 ++
+ 5 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/src/platform/qhaikuglcontext.cpp b/src/platform/qhaikuglcontext.cpp
+index f039ebd..f92214d 100644
+--- a/src/platform/qhaikuglcontext.cpp
++++ b/src/platform/qhaikuglcontext.cpp
+@@ -147,12 +147,14 @@ bool QHaikuGLContext::makeCurrent(QPlatformSurface *surface)
+ 
+ 	if (surfaceClass == QSurface::Window) {
+ 		QHaikuWindow *window = dynamic_cast<QHaikuWindow *>(surface);
+-		if (window->makeCurrent())
++		if (window && window->makeCurrent())
+ 			pixelBuffer = window->openGLBuffer();
+ 	} else {
+ 		QHaikuOffscreenSurface *offscreenSurface = dynamic_cast<QHaikuOffscreenSurface *>(surface);
+-		if (offscreenSurface->isValid())
++		if (offscreenSurface && offscreenSurface->isValid()) {
+ 			pixelBuffer = offscreenSurface->openGLBuffer();
++			size = offscreenSurface->bufferSize();
++		}
+ 	}
+ 
+ 	if (pixelBuffer == NULL)
+diff --git a/src/platform/qhaikuintegration.cpp b/src/platform/qhaikuintegration.cpp
+index d47b38f..8b4736e 100644
+--- a/src/platform/qhaikuintegration.cpp
++++ b/src/platform/qhaikuintegration.cpp
+@@ -336,6 +336,21 @@ QPlatformOpenGLContext *QHaikuIntegration::createPlatformOpenGLContext(QOpenGLCo
+ 	return nullptr;
+ }
+ 
++// Without this, QOffscreenSurface falls back to a hidden QWindow, and so a
++// BWindow whose creation flushes the window system events: Qt Quick then
++// repaints other windows in the middle of setting up its own context.
++QPlatformOffscreenSurface *QHaikuIntegration::createPlatformOffscreenSurface(QOffscreenSurface *surface) const
++{
++	if (!m_openGlEnabled)
++		return nullptr;
++	QHaikuOffscreenSurface *offscreenSurface = new QHaikuOffscreenSurface(surface);
++	if (!offscreenSurface->isValid()) {
++		delete offscreenSurface;
++		return nullptr;
++	}
++	return offscreenSurface;
++}
++
+ QAbstractEventDispatcher *QHaikuIntegration::createEventDispatcher() const
+ {
+     return createUnixEventDispatcher();
+diff --git a/src/platform/qhaikuintegration.h b/src/platform/qhaikuintegration.h
+index 1d4a8c2..057af86 100644
+--- a/src/platform/qhaikuintegration.h
++++ b/src/platform/qhaikuintegration.h
+@@ -78,6 +78,7 @@ public:
+     QPlatformWindow *createPlatformWindow(QWindow *window) const override;
+     QPlatformBackingStore *createPlatformBackingStore(QWindow *window) const override;
+     QPlatformOpenGLContext *createPlatformOpenGLContext(QOpenGLContext *context) const override;
++    QPlatformOffscreenSurface *createPlatformOffscreenSurface(QOffscreenSurface *surface) const override;
+     
+     QPlatformClipboard *clipboard() const override;
+ 
+diff --git a/src/platform/qhaikuoffscreensurface.cpp b/src/platform/qhaikuoffscreensurface.cpp
+index 3409e62..75752c7 100644
+--- a/src/platform/qhaikuoffscreensurface.cpp
++++ b/src/platform/qhaikuoffscreensurface.cpp
+@@ -45,8 +45,10 @@ QT_BEGIN_NAMESPACE
+ QHaikuOffscreenSurface::QHaikuOffscreenSurface(QOffscreenSurface *offscreenSurface)
+ 	: QPlatformOffscreenSurface(offscreenSurface)
+ {
+-	QSize size = offscreenSurface->size();
+-	m_offscreenBuffer = malloc(size.width() * size.height() * 4);
++	// An offscreen surface is usually only made current to work on
++	// framebuffer objects, so its size is often empty.
++	m_bufferSize = offscreenSurface->size().expandedTo(QSize(1, 1));
++	m_offscreenBuffer = malloc(m_bufferSize.width() * m_bufferSize.height() * 4);
+ }
+ 
+ QHaikuOffscreenSurface::~QHaikuOffscreenSurface()
+diff --git a/src/platform/qhaikuoffscreensurface.h b/src/platform/qhaikuoffscreensurface.h
+index fd86f40..7c75bfe 100644
+--- a/src/platform/qhaikuoffscreensurface.h
++++ b/src/platform/qhaikuoffscreensurface.h
+@@ -58,9 +58,11 @@ public:
+     bool isValid() const override { return m_offscreenBuffer != NULL; }
+ 
+ 	void *openGLBuffer() { return m_offscreenBuffer; }
++	QSize bufferSize() const { return m_bufferSize; }
+ 
+ private:
+ 	void* m_offscreenBuffer;
++	QSize m_bufferSize;
+ };
+ 
+ QT_END_NAMESPACE
+-- 
+2.56.1
+
+From e671acffcc9922943b0eaa5f9d998bb52d7cc8e2 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 13:07:55 -0600
+Subject: [PATCH] OpenGL through EGL
+
+Contexts and offscreen surfaces come from EGL on the default display when
+it initializes, so they live with every other EGL user in the process:
+QtWebEngine's GPU thread can hand its frames over as EGLImages. Windows
+render into a pbuffer that swapBuffers() reads into the window's bitmap,
+shown as before. The OSMesa path stays for a system without EGL, or with
+QT_HAIKU_GL=osmesa. The integration gives out the EGL display as
+"egldisplay".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/platform/platform.pro              |   5 +-
+ src/platform/qhaikueglcontext.cpp      | 147 +++++++++++++++++++++++++
+ src/platform/qhaikueglcontext.h        |  36 ++++++
+ src/platform/qhaikuglcontext.cpp       |   7 ++
+ src/platform/qhaikuglcontext.h         |   2 +
+ src/platform/qhaikuintegration.cpp     |  33 +++++-
+ src/platform/qhaikunativeinterface.cpp |   6 +-
+ src/platform/qhaikuwindow.cpp          |   3 +
+ src/platform/qhaikuwindow.h            |   6 +
+ 9 files changed, 240 insertions(+), 5 deletions(-)
+ create mode 100644 src/platform/qhaikueglcontext.cpp
+ create mode 100644 src/platform/qhaikueglcontext.h
+
+diff --git a/src/platform/platform.pro b/src/platform/platform.pro
+index 6c50dab..0885704 100644
+--- a/src/platform/platform.pro
++++ b/src/platform/platform.pro
+@@ -6,7 +6,8 @@ load(qt_plugin)
+ 
+ QT += widgets-private core-private gui-private
+ 
+-LIBS += -lbe -lroot -ltracker -lgame -lGL -lGLU
++LIBS += -lbe -lroot -ltracker -lgame -lGL -lGLU -lEGL
++DEFINES += QT_EGL_NO_X11
+ 
+ CONFIG += plugin
+ 
+@@ -23,6 +24,7 @@ SOURCES =   main.cpp \
+ 			qhaikuclipboard.cpp \
+ 			qhaikucursor.cpp \
+ 			qhaikuglcontext.cpp \
++			qhaikueglcontext.cpp \
+ 			qhaikuintegration.cpp \
+ 			qhaikunativeinterface.cpp \
+ 			qhaikuoffscreensurface.cpp \
+@@ -38,6 +40,7 @@ SOURCES =   main.cpp \
+             ../../3rdparty/simplecrypt/simplecrypt.cpp
+ 
+ HEADERS =	qhaikuapplication.h \
++			qhaikueglcontext.h \
+ 			qhaikubackingstore.h \
+ 			qhaikuclipboard.h \
+ 			qhaikucursor.h \
+diff --git a/src/platform/qhaikueglcontext.cpp b/src/platform/qhaikueglcontext.cpp
+new file mode 100644
+index 0000000..a1b99ff
+--- /dev/null
++++ b/src/platform/qhaikueglcontext.cpp
+@@ -0,0 +1,147 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * Distributed under the terms of the MIT License.
++ */
++
++#include "qhaikueglcontext.h"
++#include "qhaikuglcontext.h"
++#include "qhaikuwindow.h"
++
++#include <QtGui/QOpenGLContext>
++#include <QtGui/QOpenGLFunctions>
++#include <QtGui/private/qeglconvenience_p.h>
++#include <QtGui/private/qeglpbuffer_p.h>
++
++#include <string.h>
++
++#ifndef GL_BGRA
++#define GL_BGRA 0x80E1
++#endif
++
++QT_BEGIN_NAMESPACE
++
++
++QHaikuEGLContext::QHaikuEGLContext(const QSurfaceFormat &format,
++	QPlatformOpenGLContext *share, EGLDisplay display, EGLConfig config)
++	: QEGLPlatformContext(format, share, display, &config)
++{
++}
++
++
++EGLDisplay
++QHaikuEGLContext::sharedDisplay()
++{
++	static EGLDisplay sDisplay = EGL_NO_DISPLAY;
++	static bool sTried = false;
++	if (sTried)
++		return sDisplay;
++	sTried = true;
++
++	if (qEnvironmentVariable("QT_HAIKU_GL") == QLatin1String("osmesa"))
++		return sDisplay;
++
++	EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++	EGLint major = 0, minor = 0;
++	if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor))
++		return sDisplay;
++	if (!eglBindAPI(EGL_OPENGL_API)) {
++		eglTerminate(display);
++		return sDisplay;
++	}
++	sDisplay = display;
++	return sDisplay;
++}
++
++
++EGLConfig
++QHaikuEGLContext::chooseConfig(EGLDisplay display, const QSurfaceFormat &format)
++{
++	return q_configFromGLFormat(display, format, false, EGL_PBUFFER_BIT);
++}
++
++
++EGLSurface
++QHaikuEGLContext::eglSurfaceForPlatformSurface(QPlatformSurface *surface)
++{
++	if (surface->surface()->surfaceClass() != QSurface::Window)
++		return static_cast<QEGLPbuffer *>(surface)->pbuffer();
++
++	QHaikuWindow *window = static_cast<QHaikuWindow *>(surface);
++	if (!window->makeCurrent())
++		return EGL_NO_SURFACE;
++
++	const QSize size = window->window()->size().expandedTo(QSize(1, 1));
++	EGLSurface eglSurface = (EGLSurface)window->eglSurface();
++	if (eglSurface != EGL_NO_SURFACE && window->eglSurfaceSize() == size)
++		return eglSurface;
++
++	if (eglSurface != EGL_NO_SURFACE) {
++		if (eglGetCurrentSurface(EGL_DRAW) == eglSurface)
++			eglMakeCurrent(eglDisplay(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++		eglDestroySurface(eglDisplay(), eglSurface);
++	}
++
++	const EGLint attributes[] = {
++		EGL_WIDTH, size.width(),
++		EGL_HEIGHT, size.height(),
++		EGL_NONE
++	};
++	eglSurface = eglCreatePbufferSurface(eglDisplay(), eglConfig(), attributes);
++	window->setEGLSurface(eglSurface, size);
++	return eglSurface;
++}
++
++
++void
++QHaikuEGLContext::destroyWindowSurface(QHaikuWindow *window)
++{
++	EGLSurface eglSurface = (EGLSurface)window->eglSurface();
++	if (eglSurface == EGL_NO_SURFACE)
++		return;
++	EGLDisplay eglDisplay = sharedDisplay();
++	if (eglGetCurrentSurface(EGL_DRAW) == eglSurface)
++		eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++	eglDestroySurface(eglDisplay, eglSurface);
++	window->setEGLSurface(EGL_NO_SURFACE, QSize());
++}
++
++
++void
++QHaikuEGLContext::swapBuffers(QPlatformSurface *surface)
++{
++	if (surface->surface()->surfaceClass() != QSurface::Window)
++		return;
++
++	QHaikuWindow *window = static_cast<QHaikuWindow *>(surface);
++	QOpenGLContext *context = QOpenGLContext::currentContext();
++	void *buffer = window->openGLBuffer();
++	if (context == nullptr || buffer == nullptr)
++		return;
++
++	const QSize size = window->eglSurfaceSize();
++	if (size != window->window()->size())
++		return;
++	const int stride = size.width() * 4;
++	QOpenGLFunctions *gl = context->functions();
++
++	GLint framebuffer = 0;
++	gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
++	gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
++	gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
++
++	// OpenGL rows go bottom up, the bitmap's top down.
++	QByteArray pixels(stride * size.height(), Qt::Uninitialized);
++	gl->glReadPixels(0, 0, size.width(), size.height(), GL_BGRA,
++		GL_UNSIGNED_BYTE, pixels.data());
++	gl->glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
++
++	uint8 *destination = (uint8 *)buffer;
++	for (int y = 0; y < size.height(); y++) {
++		memcpy(destination + y * stride,
++			pixels.constData() + (size.height() - 1 - y) * stride, stride);
++	}
++
++	QHaikuGLContext::presentWindow(window);
++}
++
++QT_END_NAMESPACE
+diff --git a/src/platform/qhaikueglcontext.h b/src/platform/qhaikueglcontext.h
+new file mode 100644
+index 0000000..ea40439
+--- /dev/null
++++ b/src/platform/qhaikueglcontext.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright 2026, RenkuOS contributors.
++ * Distributed under the terms of the MIT License.
++ */
++#ifndef QHAIKUEGLCONTEXT_H
++#define QHAIKUEGLCONTEXT_H
++
++#include <QtGui/private/qeglplatformcontext_p.h>
++
++QT_BEGIN_NAMESPACE
++
++class QHaikuWindow;
++
++// OpenGL through EGL, on the same EGL display as everything else in the
++// process (QtWebEngine's GPU thread among them), so contexts can share.
++// Windows render into a pbuffer that swapBuffers() reads back into the
++// window's bitmap.
++class QHaikuEGLContext : public QEGLPlatformContext
++{
++public:
++	QHaikuEGLContext(const QSurfaceFormat &format, QPlatformOpenGLContext *share,
++		EGLDisplay display, EGLConfig config);
++
++	void swapBuffers(QPlatformSurface *surface) override;
++
++	static EGLDisplay sharedDisplay();
++	static EGLConfig chooseConfig(EGLDisplay display, const QSurfaceFormat &format);
++	static void destroyWindowSurface(QHaikuWindow *window);
++
++protected:
++	EGLSurface eglSurfaceForPlatformSurface(QPlatformSurface *surface) override;
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/platform/qhaikuglcontext.cpp b/src/platform/qhaikuglcontext.cpp
+index f92214d..9b87d78 100644
+--- a/src/platform/qhaikuglcontext.cpp
++++ b/src/platform/qhaikuglcontext.cpp
+@@ -192,6 +192,13 @@ void QHaikuGLContext::swapBuffers(QPlatformSurface *surface)
+ 
+ 	OSMesaSwapBuffers(m_mesaContext);
+ 
++	presentWindow(window);
++}
++
++
++// Shows the window's OpenGL render buffer, which the context has filled.
++void QHaikuGLContext::presentWindow(QHaikuWindow *window)
++{
+ 	QHaikuSurfaceView *view = QHaikuWindow::viewForWinId(window->window()->winId());
+ 	window->swapBuffers();
+ 
+diff --git a/src/platform/qhaikuglcontext.h b/src/platform/qhaikuglcontext.h
+index 5225cd0..4ee6066 100644
+--- a/src/platform/qhaikuglcontext.h
++++ b/src/platform/qhaikuglcontext.h
+@@ -90,6 +90,8 @@ public:
+ 
+     OSMesaContext nativeContext() const { return m_mesaContext; }
+ 
++    static void presentWindow(QHaikuWindow *window);
++
+ 	OSMesaContext m_mesaContext;
+ 	OSMesaContext m_shareContext;
+    
+diff --git a/src/platform/qhaikuintegration.cpp b/src/platform/qhaikuintegration.cpp
+index 8b4736e..6c2d268 100644
+--- a/src/platform/qhaikuintegration.cpp
++++ b/src/platform/qhaikuintegration.cpp
+@@ -52,6 +52,8 @@
+ #include <qpa/qplatformservices.h>
+ #include <qpa/qplatformopenglcontext.h>
+ 
++#include "qhaikueglcontext.h"
++#include <QtGui/private/qeglpbuffer_p.h>
+ #include "qhaikuintegration.h"
+ 
+ QT_BEGIN_INCLUDE_NAMESPACE
+@@ -331,9 +333,25 @@ QPlatformBackingStore *QHaikuIntegration::createPlatformBackingStore(QWindow *wi
+ 
+ QPlatformOpenGLContext *QHaikuIntegration::createPlatformOpenGLContext(QOpenGLContext *context) const
+ {
+-	if (m_openGlEnabled)
+-		return new QHaikuGLContext(context);
+-	return nullptr;
++	if (!m_openGlEnabled)
++		return nullptr;
++
++	EGLDisplay display = QHaikuEGLContext::sharedDisplay();
++	if (display != EGL_NO_DISPLAY) {
++		QSurfaceFormat format = context->format();
++		if (format.renderableType() == QSurfaceFormat::DefaultRenderableType)
++			format.setRenderableType(QSurfaceFormat::OpenGL);
++		EGLConfig config = QHaikuEGLContext::chooseConfig(display, format);
++		if (config != nullptr) {
++			QHaikuEGLContext *eglContext = new QHaikuEGLContext(format,
++				context->shareHandle(), display, config);
++			if (eglContext->isValid())
++				return eglContext;
++			delete eglContext;
++		}
++	}
++
++	return new QHaikuGLContext(context);
+ }
+ 
+ // Without this, QOffscreenSurface falls back to a hidden QWindow, and so a
+@@ -343,6 +361,15 @@ QPlatformOffscreenSurface *QHaikuIntegration::createPlatformOffscreenSurface(QOf
+ {
+ 	if (!m_openGlEnabled)
+ 		return nullptr;
++
++	EGLDisplay display = QHaikuEGLContext::sharedDisplay();
++	if (display != EGL_NO_DISPLAY) {
++		QSurfaceFormat format = surface->requestedFormat();
++		if (format.renderableType() == QSurfaceFormat::DefaultRenderableType)
++			format.setRenderableType(QSurfaceFormat::OpenGL);
++		return new QEGLPbuffer(display, format, surface);
++	}
++
+ 	QHaikuOffscreenSurface *offscreenSurface = new QHaikuOffscreenSurface(surface);
+ 	if (!offscreenSurface->isValid()) {
+ 		delete offscreenSurface;
+diff --git a/src/platform/qhaikunativeinterface.cpp b/src/platform/qhaikunativeinterface.cpp
+index f434a36..854be6c 100644
+--- a/src/platform/qhaikunativeinterface.cpp
++++ b/src/platform/qhaikunativeinterface.cpp
+@@ -38,6 +38,7 @@
+ ****************************************************************************/
+ 
+ #include "qhaikunativeinterface.h"
++#include "qhaikueglcontext.h"
+ 
+ #include "qhaikubackingstore.h"
+ #include "qhaikuwindow.h"
+@@ -72,7 +73,10 @@ void *QHaikuNativeInterface::nativeResourceForScreen(const QByteArray &resource,
+ 
+ void *QHaikuNativeInterface::nativeResourceForIntegration(const QByteArray &resource)
+ {
+-	Q_UNUSED(resource)
++	if (resource == "egldisplay") {
++		EGLDisplay display = QHaikuEGLContext::sharedDisplay();
++		return display != EGL_NO_DISPLAY ? display : nullptr;
++	}
+     return 0;
+ }
+ 
+diff --git a/src/platform/qhaikuwindow.cpp b/src/platform/qhaikuwindow.cpp
+index 65365a9..dfbd9b7 100644
+--- a/src/platform/qhaikuwindow.cpp
++++ b/src/platform/qhaikuwindow.cpp
+@@ -38,6 +38,7 @@
+ **
+ ****************************************************************************/
+ 
++#include "qhaikueglcontext.h"
+ #include "qhaikuwindow.h"
+ #include "qhaikukeymap.h"
+ #include "qhaikusettings.h"
+@@ -369,6 +370,8 @@ QHaikuWindow::QHaikuWindow(QWindow *wnd)
+ 
+ QHaikuWindow::~QHaikuWindow()
+ {
++	QHaikuEGLContext::destroyWindowSurface(this);
++
+ 	if (m_window != NULL) {
+ 		m_window->Lock();
+ 		m_window->Quit();
+diff --git a/src/platform/qhaikuwindow.h b/src/platform/qhaikuwindow.h
+index 1c388f9..5046034 100644
+--- a/src/platform/qhaikuwindow.h
++++ b/src/platform/qhaikuwindow.h
+@@ -166,6 +166,10 @@ public:
+ 	void *openGLBuffer() {
+ 		return m_openGLRenderBitmap != NULL ? m_openGLRenderBitmap->Bits() : NULL;
+ 	}
++	void *eglSurface() const { return m_eglSurface; }
++	QSize eglSurfaceSize() const { return m_eglSurfaceSize; }
++	void setEGLSurface(void *surface, const QSize &size)
++		{ m_eglSurface = surface; m_eglSurfaceSize = size; }
+ 	QList<QHaikuWindow*> *fakeChildList() { return &m_fakeChildWindow; }
+ 	BRegion getClippingRegion();
+ 
+@@ -196,6 +200,8 @@ private:
+ 
+ 	BBitmap *m_openGLBufferBitmap;
+ 	BBitmap *m_openGLRenderBitmap;
++	void *m_eglSurface = nullptr;
++	QSize m_eglSurfaceSize;
+ private Q_SLOTS:
+ 	void platformWindowQuitRequested();
+ 	void platformWindowMoved(const QPoint &pos);
+-- 
+2.56.1
+

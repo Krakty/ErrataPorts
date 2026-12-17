@@ -1,0 +1,99 @@
+From dc529deee9c0abf6b96aa19e7cf3effaaa54067c Mon Sep 17 00:00:00 2001
+From: Jerome Duval <jerome.duval@gmail.com>
+Date: Wed, 16 Dec 2026 09:23:40 -0600
+Subject: [PATCH 1/3] Haiku patch
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ CMakeLists.txt         | 2 +-
+ src/lib/CMakeLists.txt | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c9b82dd..8f83e34 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -69,7 +69,7 @@ if (NOT DISABLE_DBUS)
+     find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS DBus)
+ endif()
+ 
+-if (UNIX AND NOT APPLE AND NOT NO_X11)
++if (UNIX AND NOT APPLE AND NOT HAIKU AND NOT NO_X11)
+     add_definitions(-DQZ_WS_X11)
+     find_package(XCB REQUIRED COMPONENTS XCB UTIL)
+ endif()
+diff --git a/src/lib/CMakeLists.txt b/src/lib/CMakeLists.txt
+index 9181ac5..5f66e1f 100644
+--- a/src/lib/CMakeLists.txt
++++ b/src/lib/CMakeLists.txt
+@@ -626,7 +626,7 @@ if (HAVE_LIBINTL)
+ endif()
+ 
+ if (UNIX AND NOT APPLE)
+-    if (NOT NO_X11)
++    if (NOT NO_X11 AND NOT HAIKU)
+         target_link_libraries(FalkonPrivate XCB::XCB)
+     endif()
+ 
+-- 
+2.56.1
+
+
+From 1926ce7638ea30f383c4406aa0d64ea2117b73b2 Mon Sep 17 00:00:00 2001
+From: Gerasim Troeglazov <3dEyes@gmail.com>
+Date: Wed, 16 Dec 2026 09:23:40 -0600
+Subject: [PATCH 2/3] Set default theme for Haiku
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/lib/app/qzcommon.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/lib/app/qzcommon.h b/src/lib/app/qzcommon.h
+index 518a065..c0e4483 100644
+--- a/src/lib/app/qzcommon.h
++++ b/src/lib/app/qzcommon.h
+@@ -135,6 +135,8 @@ enum ColorScheme {
+ #define DEFAULT_THEME_NAME QSL("windows")
+ #elif defined(Q_OS_MACOS)
+ #define DEFAULT_THEME_NAME QSL("mac")
++#elif defined(Q_OS_HAIKU)
++#define DEFAULT_THEME_NAME QSL("haiku")
+ #elif defined(Q_OS_UNIX)
+ #define DEFAULT_THEME_NAME QSL("linux")
+ #else
+-- 
+2.56.1
+
+
+From 7fa51a09d6f39f6b3df86ab596af53828d5cc20c Mon Sep 17 00:00:00 2001
+From: Gerasim Troeglazov <3dEyes@gmail.com>
+Date: Wed, 16 Dec 2026 09:23:40 -0600
+Subject: [PATCH 3/3] Enable experimental features by default
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ src/main/main.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/main/main.cpp b/src/main/main.cpp
+index 1d10e08..8ade84e 100644
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -51,6 +51,10 @@ int main(int argc, char* argv[])
+ #ifndef Q_OS_WIN
+     qInstallMessageHandler(&msgHandler);
+ #endif
++#ifdef Q_OS_HAIKU
++    if (!qEnvironmentVariableIsSet("QTWEBENGINE_CHROMIUM_FLAGS"))
++        qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--enable-experimental-web-platform-features");
++#endif
+ 
+     // Hack to fix QT_STYLE_OVERRIDE with QProxyStyle
+     const QByteArray style = qgetenv("QT_STYLE_OVERRIDE");
+-- 
+2.56.1
+
