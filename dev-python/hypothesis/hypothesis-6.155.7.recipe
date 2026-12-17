@@ -1,0 +1,61 @@
+SUMMARY="Property-based testing library for Python"
+DESCRIPTION="Hypothesis is a library for property-based testing. You write tests \
+that should pass for all inputs in whatever range you describe, and Hypothesis \
+generates the inputs, including edge cases you might not have thought of, and \
+shrinks any failing example to a minimal one.
+
+The 'hypothesis' command line tool needs the optional click and black modules, \
+so it is not installed."
+HOMEPAGE="https://hypothesis.works/"
+COPYRIGHT="2013-2026 David R. MacIver and other contributors"
+LICENSE="MPL v2.0"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portVersionedName-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="9f634bdb1f9e9b8ab6ba09431cf2deedb750c96978125a6fb3c5a0f6c6db4131"
+
+ARCHITECTURES="any"
+DISABLE_SOURCE_PACKAGE="yes"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		sortedcontainers_$pythonPackage # >=2.1.0,<3.0.0
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix $portName-$portVersion-*-none-any.whl
+
+		# The console script needs the "cli" extra (click, black, rich).
+		rm -f $prefix/bin/hypothesis
+		rmdir $prefix/bin 2>/dev/null || true
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}
