@@ -60,8 +60,10 @@ REQUIRES="
 	lib:libicui18n$secondaryArchSuffix
 	lib:libicuuc$secondaryArchSuffix
 	lib:libintl$secondaryArchSuffix
+	lib:libjpeg$secondaryArchSuffix
 	lib:libpcre2_16$secondaryArchSuffix
 	lib:libpng16$secondaryArchSuffix
+	lib:libsqlite3$secondaryArchSuffix
 	lib:libssl$secondaryArchSuffix
 	lib:libstdc++$secondaryArchSuffix
 	lib:libvulkan$secondaryArchSuffix
