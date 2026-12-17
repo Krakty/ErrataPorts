@@ -1,8 +1,12 @@
-From 5a3c8ff2f8b4d78b7a2c95a1c58c4316f372b888 Mon Sep 17 00:00:00 2001
+From 18313102473e884a43c3cdc652f90275b597764d Mon Sep 17 00:00:00 2001
 From: PulkoMandy <pulkomandy@pulkomandy.tk>
 Date: Sat, 25 Jul 2026 10:42:34 +0200
-Subject: Haiku is mostly UNIX, so try to reuse UNIX code
+Subject: [PATCH] Haiku is mostly UNIX, so try to reuse UNIX code
 
+---
+ configure.ac                         | 18 ++++++++++++++----
+ src/arch/shared/archdep_socketpeek.c |  4 ++++
+ 2 files changed, 18 insertions(+), 4 deletions(-)
 
 diff --git a/configure.ac b/configure.ac
 index 11f1863..a024686 100755
@@ -65,5 +69,41 @@ index 49f116e..f96d111 100644
  
  int archdep_socketpeek(int fd, int *bytes_available)
 -- 
-2.54.0
+2.56.1
+
+
+From f5bb66a3a1447a9668156ea5d3b37e024cae640a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:45:10 -0600
+Subject: [PATCH] log: do not print NULL when stdout is not a terminal
+
+log_helper() switches to the uncolored prefix and text when stdout is
+not a terminal, but only builds them when logging to a file or with
+colors off. With the defaults (colors on, no log file) and stdout
+redirected or not a tty, log_archdep() got NULL and crashed in strlen()
+on the first log line of main_program().
+---
+ src/log.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/log.c b/src/log.c
+index 1bbb89c..b5a4c12 100644
+--- a/src/log.c
++++ b/src/log.c
+@@ -743,7 +743,12 @@ static int log_helper(log_t log, unsigned int level, const char *format,
+         return -1;
+     }
+ 
+-    if ((log_to_file) || (!log_colorize)) {
++    /* The uncolored text is also needed when stdout is not a terminal
++       (redirected, or the emulator was started from the desktop): it is
++       printed below instead of the colored one. Leaving it NULL made
++       log_archdep() call strlen(NULL) on the first log line. */
++    if ((log_to_file) || (!log_colorize)
++        || (log_to_stdout && archdep_default_logger_is_terminal() == 0)) {
+         nocolorpre = logskipcolors(pretxt);
+         nocolortxt = logskipcolors(logtxt);
+     }
+-- 
+2.56.1
 

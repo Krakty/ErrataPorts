@@ -45,7 +45,7 @@ COPYRIGHT="2005-2018 Marco van den Heuvel
     1993-1994 Jarkko Sonninen
     "
 LICENSE="GNU GPL v2"
-REVISION="5"
+REVISION="6"
 SOURCE_URI="https://downloads.sourceforge.net/vice-emu/vice-$portVersion.tar.gz"
 CHECKSUM_SHA256="8e5bac18cbcb9f192380ad3ef881f8790f5b75c41d7b3da65d831985d864d6d1"
 PATCHES="vice-$portVersion.patchset"
@@ -164,4 +164,20 @@ TEST()
 		|| true)
 	echo "instructions beyond the baseline in x64sc: $count"
 	[ "$count" -eq 0 ]
+
+	# Start the emulator with stdout not a terminal, as when it is started
+	# from the desktop: with colored logging on and no log file, log_helper()
+	# passed NULL to strlen() on the first start-up log line (segfault).
+	# -limitcycles makes it quit by itself (exit status 1).
+	# The build chroot has no home directory for VICE's settings and cache,
+	# and the ROMs come from the source tree (-directory).
+	local status=0
+	rm -rf test-home
+	mkdir test-home
+	HOME=$PWD/test-home timeout -s KILL 60 src/x64sc -console -default -directory "$PWD/data" \
+		-sounddev dummy -limitcycles 2000000 > test-startup.log 2>&1 \
+		|| status=$?
+	tail -n 5 test-startup.log
+	echo "x64sc exit status: $status"
+	grep -q "VICE Version" test-startup.log && [ $status -le 1 ]
 }
