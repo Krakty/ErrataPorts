@@ -62,10 +62,13 @@ BUILD_REQUIRES="
 	devel:libQt6WebEngineCore$secondaryArchSuffix
 	devel:libQt6WebEngineWidgets$secondaryArchSuffix
 	devel:libQt6Widgets$secondaryArchSuffix
+	# ECM translations: Qt6LinguistTools
+	qt6_tools${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
 	cmd:cmake
 	cmd:g++$secondaryArchSuffix
+	cmd:lrelease6$secondaryArchSuffix
 	cmd:msgfmt
 	cmd:msgmerge
 	cmd:ninja
