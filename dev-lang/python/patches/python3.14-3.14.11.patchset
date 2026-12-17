@@ -1340,3 +1340,65 @@ index 9a9c48b..ccd1b9b 100644
 -- 
 2.56.0
 
+From d5b3b416cff6b8ec7ac7a070a64a83fbafe560ea Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:13:53 +0000
+Subject: [PATCH 1/2] configure.ac: on Haiku, RUNSHARED keeps the default
+ library path.
+
+RUNSHARED set LIBRARY_PATH to the build directory followed by the
+caller's LIBRARY_PATH. When LIBRARY_PATH is not set, as in a
+non-login ssh session, that left only the build directory, and
+runtime_loader does not add its own default directories to a
+LIBRARY_PATH that is set: the freshly built python could not find
+libnetwork.so and the build failed. Fall back to runtime_loader's
+default, %A/lib:/boot/system/non-packaged/lib:/boot/system/lib.
+---
+ configure.ac | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/configure.ac b/configure.ac
+index 3f94dce..77fbb7c 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -1621,7 +1621,7 @@ if test $enable_shared = "yes"; then
+     Haiku*)
+       LDLIBRARY='libpython$(LDVERSION).so'
+       BLDLIBRARY='-L. -lpython$(LDVERSION)'
+-      RUNSHARED=LIBRARY_PATH=`pwd`${LIBRARY_PATH:+:${LIBRARY_PATH}}
++      RUNSHARED=LIBRARY_PATH=`pwd`:${LIBRARY_PATH:-%A/lib:/boot/system/non-packaged/lib:/boot/system/lib}
+       INSTSONAME="$LDLIBRARY".$SOVERSION
+       if test "$with_pydebug" != yes
+           then
+-- 
+2.54.0
+
+From 91f9f38f52e44351036bdca80fd6cebd8ba34fbc Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:13:53 +0000
+Subject: [PATCH 2/2] configure.ac: set _PYTHREAD_NAME_MAXLEN on Haiku.
+
+Haiku thread names hold B_OS_NAME_LENGTH (32) bytes including the
+terminating NUL; longer names are cut to 31 bytes. Tell
+_thread.set_name() so it truncates the encoded name itself, as on
+Linux and the BSDs, and test_threading's test_set_name expects the
+truncated names.
+---
+ configure.ac | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/configure.ac b/configure.ac
+index 77fbb7c..25fa3cd 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -7905,6 +7905,7 @@ case "$ac_sys_system" in
+   Linux*) _PYTHREAD_NAME_MAXLEN=15;;  # Linux and Android
+   SunOS*) _PYTHREAD_NAME_MAXLEN=31;;
+   NetBSD*) _PYTHREAD_NAME_MAXLEN=15;; # gh-131268
++  Haiku*) _PYTHREAD_NAME_MAXLEN=31;;  # B_OS_NAME_LENGTH - 1
+   Darwin) _PYTHREAD_NAME_MAXLEN=63;;
+   iOS) _PYTHREAD_NAME_MAXLEN=63;;
+   FreeBSD*) _PYTHREAD_NAME_MAXLEN=19;; # gh-131268
+-- 
+2.54.0
+

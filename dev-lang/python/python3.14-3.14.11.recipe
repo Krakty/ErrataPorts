@@ -18,7 +18,7 @@ And then you should be able to use \"pip3.14\" normally."
 HOMEPAGE="https://www.python.org"
 LICENSE="Python"
 COPYRIGHT="1990-2026 Python Software Foundation"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://www.python.org/ftp/python/$portVersion/Python-$portVersion.tar.xz"
 CHECKSUM_SHA256="700b6544c39dab58dcde2d9358e77a3408995aa1bf9fa6eb51105432fe4e6335"
 SOURCE_DIR="Python-$portVersion"
@@ -74,8 +74,10 @@ excludeSlowTests=false
 
 # <<<[RECIPE OPTIONS]
 
+# The python resolvable carries the revision, so a REQUIRES such as
+# "python3.14 >= 3.14.11-2" can tell revisions apart.
 PROVIDES="
-	python$pyShortVer$secondaryArchSuffix = $pyVersionCompat
+	python$pyShortVer$secondaryArchSuffix = $portFullVersion compat >= $pyShortVer
 	cmd:pydoc$pyShortVer = $pyVersionCompat
 	cmd:python$pyShortVer = $pyVersionCompat
 	cmd:python${pyShortVer}_config = $pyVersionCompat
@@ -376,7 +378,6 @@ TEST()
 		-x test_interpreters
 		-x test_multiprocessing_spawn
 		-x test_threaded_import # test_importlib.test_threaded_import
-		-x test_threading # tends to hang (or at least run for more than 5 minutes).
 
 		# The following are all under test_asyncio/
 		-x test_base_events
