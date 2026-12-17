@@ -457,3 +457,144 @@ index 22130c4..ddc6f7c 100644
 -- 
 2.54.0
 
+
+From 70dc3c4263133a6410bc9399290526c6271b64c1 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 14:41:46 -0600
+Subject: [PATCH 1/2] Haiku: don't change the working directory at startup
+
+When started without TERM in the environment (from Tracker, Deskbar or
+launch_roster), StartBeLooper() changed the working directory to the
+executable's directory. Programs that open their data relative to a
+directory they made current before initializing video (Speed Dreams,
+haikuports#10359) could no longer find it, and the original working
+directory was lost. SDL3 dropped this (libsdl-org/SDL 3d86dce673,
+issue #7596); do the same. Programs that rely on the old behaviour can
+set the hint or environment variable SDL_HAIKU_CHDIR_TO_EXECUTABLE=1.
+---
+ src/main/haiku/SDL_BeApp.cc | 33 +++++++++++++++++++--------------
+ 1 file changed, 19 insertions(+), 14 deletions(-)
+
+diff --git a/src/main/haiku/SDL_BeApp.cc b/src/main/haiku/SDL_BeApp.cc
+index 8558d05..d1a6736 100644
+--- a/src/main/haiku/SDL_BeApp.cc
++++ b/src/main/haiku/SDL_BeApp.cc
+@@ -33,6 +33,7 @@
+ 
+ #include "SDL_BApp.h"   /* SDL_BHandler class definition */
+ #include "SDL_BeApp.h"
++#include "SDL_hints.h"
+ #include "SDL_timer.h"
+ #include "SDL_error.h"
+ 
+@@ -118,20 +119,24 @@ static int StartBeLooper()
+         } while ((!be_app) || be_app->IsLaunching());
+     }
+ 
+-     /* If started from the GUI, change working directory to that of executable.
+-      * This matches behavior on other platforms and may be needed by some SDL software.
+-      * Don't do it when started from terminal (TERM environment variable is set), because in that
+-      * case, the current directory may be important, and after this there will be no way to know
+-      * what it was. */
+-    app_info info;
+-    if (NULL == getenv("TERM") && B_OK == be_app->GetAppInfo(&info)) {
+-        entry_ref ref = info.ref;
+-        BEntry entry;
+-        if (B_OK == entry.SetTo(&ref)) {
+-            BPath path;
+-            if (B_OK == path.SetTo(&entry)) {
+-                if (B_OK == path.GetParent(&path)) {
+-                    chdir(path.Path());
++    /* SDL used to change the working directory to that of the executable
++     * when started from the GUI (TERM unset). That broke programs that open
++     * their data relative to a directory they made current themselves before
++     * initializing video, and there was no way to get the old directory
++     * back. SDL3 dropped it (use SDL_GetBasePath() to find the executable's
++     * directory); do the same here. Programs that still rely on it can set
++     * the hint (or environment variable) SDL_HAIKU_CHDIR_TO_EXECUTABLE=1. */
++    if (SDL_GetHintBoolean("SDL_HAIKU_CHDIR_TO_EXECUTABLE", SDL_FALSE)) {
++        app_info info;
++        if (B_OK == be_app->GetAppInfo(&info)) {
++            entry_ref ref = info.ref;
++            BEntry entry;
++            if (B_OK == entry.SetTo(&ref)) {
++                BPath path;
++                if (B_OK == path.SetTo(&entry)) {
++                    if (B_OK == path.GetParent(&path)) {
++                        chdir(path.Path());
++                    }
+                 }
+             }
+         }
+-- 
+2.56.1
+
+
+From 996cd30f93855ed0833a74fe462eb0e07bea41f3 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 14:41:46 -0600
+Subject: [PATCH 2/2] Haiku: keep fractional mouse wheel deltas
+
+B_MOUSE_WHEEL_CHANGED carries float deltas (be:wheel_delta_x/y), and
+SDL_SendMouseWheel() takes floats, but SDL_BWin cast them to int and
+passed int32 ticks to the application thread: fractional steps from
+high-resolution wheels, touchpads and tablets were lost (0.5 -> 0) or
+truncated (1.5 -> 1). Pass the deltas on as floats.
+---
+ src/main/haiku/SDL_BApp.h  |  6 +++---
+ src/video/haiku/SDL_BWin.h | 11 ++++++-----
+ 2 files changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/src/main/haiku/SDL_BApp.h b/src/main/haiku/SDL_BApp.h
+index ddc6f7c..721f703 100644
+--- a/src/main/haiku/SDL_BApp.h
++++ b/src/main/haiku/SDL_BApp.h
+@@ -280,11 +280,11 @@ class SDL_BHandler : public BHandler
+     {
+         SDL_Window *win;
+         int32 winID;
+-        int32 xTicks, yTicks;
++        float xTicks, yTicks;
+         if (
+             !_GetWinID(msg, &winID) ||
+-            msg->FindInt32("xticks", &xTicks) != B_OK ||
+-            msg->FindInt32("yticks", &yTicks) != B_OK) {
++            msg->FindFloat("xticks", &xTicks) != B_OK ||
++            msg->FindFloat("yticks", &yTicks) != B_OK) {
+             return;
+         }
+         win = GetSDLWindow(winID);
+diff --git a/src/video/haiku/SDL_BWin.h b/src/video/haiku/SDL_BWin.h
+index db21b7a..05ff69a 100644
+--- a/src/video/haiku/SDL_BWin.h
++++ b/src/video/haiku/SDL_BWin.h
+@@ -350,7 +350,7 @@ class SDL_BWin : public BWindow
+         case B_MOUSE_WHEEL_CHANGED:
+             float x, y;
+             if (msg->FindFloat("be:wheel_delta_x", &x) == B_OK && msg->FindFloat("be:wheel_delta_y", &y) == B_OK) {
+-                _MouseWheelEvent((int)x, (int)y);
++                _MouseWheelEvent(x, y);
+             }
+             break;
+ 
+@@ -554,12 +554,13 @@ class SDL_BWin : public BWindow
+         _PostWindowEvent(msg);
+     }
+ 
+-    void _MouseWheelEvent(int32 x, int32 y)
++    void _MouseWheelEvent(float x, float y)
+     {
+-        /* Create a message to pass along to the BeApp thread */
++        /* Create a message to pass along to the BeApp thread. The deltas
++           stay floats: wheels and touchpads may report fractions of a step. */
+         BMessage msg(BAPP_MOUSE_WHEEL);
+-        msg.AddInt32("xticks", x);
+-        msg.AddInt32("yticks", y);
++        msg.AddFloat("xticks", x);
++        msg.AddFloat("yticks", y);
+         _PostWindowEvent(msg);
+     }
+ 
+-- 
+2.56.1
+
