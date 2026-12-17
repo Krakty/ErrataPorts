@@ -3,7 +3,7 @@ DESCRIPTION="Noteshrink is an utility that is used to convert scans of notes to 
 HOMEPAGE="https://mzucker.github.io/2016/09/20/noteshrink.html"
 COPYRIGHT="2016 Matt Zucker"
 LICENSE="MIT"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="https://github.com/mzucker/noteshrink/archive/$portVersion.tar.gz"
 CHECKSUM_SHA256="2a29c09768973e688b693b61337c6c49384e8123cf88824dba335cc8c4ed2ca8"
 
@@ -15,30 +15,31 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku
-	numpy_python310
-	pillow_python310
-	scipy_python310
+	numpy_python3.14
+	pillow_python3.14
+	scipy_python3.14
 	# These are optional:
 	# cmd:pngcrush
 	# cmd:pngquant
 	# cmd:optipng
 	cmd:convert # Deprecated in IMv7. imagemagick wants to be called "magick" now.
-	cmd:python3.10
+	cmd:python3.14
 	"
 
 TEST_REQUIRES="
-	numpy_python310
-	pillow_python310
-	scipy_python310
+	numpy_python3.14
+	pillow_python3.14
+	scipy_python3.14
 	cmd:convert
 	cmd:make
 	cmd:optipng
+	cmd:python3.14
 	"
 
 INSTALL()
 {
 	mkdir -p $binDir
-	sed 's|#!/usr/bin/env python|#!python3.10|' noteshrink.py > $binDir/noteshrink
+	sed 's|^#!/usr/bin/env python$|#!/bin/env python3.14|' noteshrink.py > $binDir/noteshrink
 	chmod +x $binDir/noteshrink
 }
 
@@ -49,5 +50,6 @@ TEST()
 	# "graph-paper-ink-only.pdf", "notesA.pdf", "notesB.pdf", and "tree.pdf",
 	# along with some left-over ".png"s.
 	rm -f example_output/*
+	sed -i 's|^#!/usr/bin/env python$|#!/bin/env python3.14|' noteshrink.py
 	make
 }
