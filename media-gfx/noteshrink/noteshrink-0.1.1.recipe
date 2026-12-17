@@ -3,7 +3,7 @@ DESCRIPTION="Noteshrink is an utility that is used to convert scans of notes to 
 HOMEPAGE="https://mzucker.github.io/2016/09/20/noteshrink.html"
 COPYRIGHT="2016 Matt Zucker"
 LICENSE="MIT"
-REVISION="5"
+REVISION="6"
 SOURCE_URI="https://github.com/mzucker/noteshrink/archive/$portVersion.tar.gz"
 CHECKSUM_SHA256="2a29c09768973e688b693b61337c6c49384e8123cf88824dba335cc8c4ed2ca8"
 
@@ -16,7 +16,7 @@ PROVIDES="
 REQUIRES="
 	haiku
 	numpy_python3.14
-	pillow_python3.14
+	pillow_python3.14 >= 9.2.0-7
 	scipy_python3.14
 	# These are optional:
 	# cmd:pngcrush
@@ -28,7 +28,7 @@ REQUIRES="
 
 TEST_REQUIRES="
 	numpy_python3.14
-	pillow_python3.14
+	pillow_python3.14 >= 9.2.0-7
 	scipy_python3.14
 	cmd:convert
 	cmd:make
