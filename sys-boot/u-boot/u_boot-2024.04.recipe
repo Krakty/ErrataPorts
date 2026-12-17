@@ -17,7 +17,7 @@ load and run it dynamically."
 HOMEPAGE="https://www.denx.de/wiki/U-Boot"
 COPYRIGHT="2000-2024 Wolfgang Denk, DENX Software Engineering"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://ftp.denx.de/pub/u-boot/u-boot-$portVersion.tar.bz2"
 SOURCE_DIR="u-boot-$portVersion"
 CHECKSUM_SHA256="18a853fe39fad7ad03a90cc2d4275aeaed6da69735defac3492b80508843dd4a"
@@ -58,13 +58,46 @@ BUILD_PREREQUIRES="
 	cmd:make
 	cmd:python$pythonVersion
 	cmd:swig
+	cmd:which
 	cmd:xargs
 	"
+
+PATCH()
+{
+	# SWIG 4.3 added a parameter to SWIG_Python_AppendOutput(); the
+	# SWIG_AppendOutput() macro works with old and new SWIG (dtc upstream
+	# made the same change).
+	sed -i "s/SWIG_Python_AppendOutput(/SWIG_AppendOutput(/" \
+		scripts/dtc/pylibfdt/libfdt.i_shipped
+	! grep -q SWIG_Python_AppendOutput scripts/dtc/pylibfdt/libfdt.i_shipped
+
+	# The host tools must get U-Boot's image.h, not Haiku's <image.h>
+	# (os/kernel/image.h, whose <sys/param.h> defines a one-argument
+	# ALIGN()); the patchset does this for the older tools only.
+	sed -i 's|^#include <image.h>|#include "../include/image.h"|' \
+		tools/*.c tools/*.h
+	! grep -q "^#include <image.h>" tools/*.c tools/*.h
+
+	# setuptools 81 dropped pkg_resources, which binman used to read its
+	# own data files; use importlib.resources (as upstream U-Boot does).
+	sed -i \
+		-e '/^import pkg_resources$/d' \
+		-e "s/pkg_resources.resource_string(__name__, \('[^']*'\))/importlib.resources.files(__package__).joinpath(\1).read_bytes()/" \
+		-e "s/pkg_resources.resource_listdir(__name__, \('[^']*'\))/[item.name for item in importlib.resources.files(__package__).joinpath(\1).iterdir()]/" \
+		tools/binman/control.py
+	! grep -q pkg_resources tools/binman/control.py
+}
 
 BUILD()
 {
 	export PATH=/bin/x86:$PATH
 	export HOME=/tmp
+	# The build runs "python3" (pylibfdt) and tools with a
+	# "#!/usr/bin/env python3" line (binman); no package provides
+	# cmd:python3 any more, so point it at the recipe's Python.
+	mkdir -p host-bin
+	ln -sf "$(command -v python$pythonVersion)" host-bin/python3
+	export PATH=$PWD/host-bin:$PATH
 	# TODO figure out how to add more boards. Are out-of-tree builds possible?
 	CROSS_COMPILE=arm-none-eabi- make mk802ii_defconfig
 	CROSS_COMPILE=arm-none-eabi- make $jobArgs
