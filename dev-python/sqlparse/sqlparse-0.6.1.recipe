@@ -1,0 +1,63 @@
+SUMMARY="A non-validating SQL parser for Python"
+DESCRIPTION="sqlparse is a non-validating SQL parser for Python. It provides support for \
+parsing, splitting and formatting SQL statements."
+HOMEPAGE="https://github.com/andialbrecht/sqlparse"
+COPYRIGHT="2009-2025 Andi Albrecht"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/sqlparse/sqlparse-0.6.1-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		cmd:sqlformat = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix sqlparse-0.6.1-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python* \
+			$prefix/bin/sqlformat
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/sqlparse-0.6.1-py3-none-any.whl" \
+			python$pythonVersion -c "import sqlparse; s = sqlparse.format('select a,b from t where x=1', reindent=True, keyword_case='upper'); print(s); assert s.startswith('SELECT')"
+	done
+}
