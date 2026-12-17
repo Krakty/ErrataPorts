@@ -1,0 +1,45 @@
+From 6e4cd09659e26c51692c5fbd8d1dcd8d6be7b1ab Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 17:53:17 +0000
+Subject: [PATCH] jp2: store the ICC profile as bytes
+
+The ICC profile of a colr box is read and written as raw bytes, but was
+declared as uint_fast8_t, which is 32 bits wide on Haiku. GCC 14 and
+later reject passing it to jas_iccprof_createfrombuf() (const unsigned
+char *) as an incompatible pointer type, so the build failed. Declare it
+as jas_uchar, as later JasPer versions do.
+
+---
+ src/libjasper/jp2/jp2_cod.c | 2 +-
+ src/libjasper/jp2/jp2_cod.h | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/libjasper/jp2/jp2_cod.c b/src/libjasper/jp2/jp2_cod.c
+index fd865df..eeba8d3 100644
+--- a/src/libjasper/jp2/jp2_cod.c
++++ b/src/libjasper/jp2/jp2_cod.c
+@@ -469,7 +469,7 @@ static int jp2_colr_getdata(jp2_box_t *box, jas_stream_t *in)
+ 			   very pessimistic and should be lowered
+ 			   further) */
+ 			return -1;
+-		if (!(colr->iccp = jas_alloc2(colr->iccplen, sizeof(uint_fast8_t)))) {
++		if (!(colr->iccp = jas_alloc2(colr->iccplen, sizeof(jas_uchar)))) {
+ 			return -1;
+ 		}
+ 		if (jas_stream_read(in, colr->iccp, colr->iccplen) != colr->iccplen) {
+diff --git a/src/libjasper/jp2/jp2_cod.h b/src/libjasper/jp2/jp2_cod.h
+index 731bc84..472d791 100644
+--- a/src/libjasper/jp2/jp2_cod.h
++++ b/src/libjasper/jp2/jp2_cod.h
+@@ -177,7 +177,7 @@ typedef struct {
+ 	uint_fast8_t pri;
+ 	uint_fast8_t approx;
+ 	uint_fast32_t csid;
+-	uint_fast8_t *iccp;
++	jas_uchar *iccp;
+ 	size_t iccplen;
+ 	/* XXX - Someday we ought to add ICC profile data here. */
+ } jp2_colr_t;
+-- 
+2.54.0
+
