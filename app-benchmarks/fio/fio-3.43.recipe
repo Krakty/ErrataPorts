@@ -1,0 +1,73 @@
+SUMMARY="Flexible I/O tester"
+DESCRIPTION="fio spawns a number of threads or processes doing a particular \
+type of I/O action as specified by the user. It is used to benchmark and \
+stress storage devices and file systems, and to verify the data written: \
+sequential and random reads and writes, mixed workloads, several I/O \
+engines, and checksums of the data (crc32c, md5, sha and more)."
+HOMEPAGE="https://github.com/axboe/fio"
+COPYRIGHT="2005-2026 Jens Axboe and others"
+LICENSE="GNU GPL v2"
+REVISION="2"
+SOURCE_URI="https://brick.kernel.dk/snaps/fio-$portVersion.tar.bz2"
+CHECKSUM_SHA256="5e74e333f47fd4f311599b57c7c846b3a9f4f6b00411cbe7103791ad7e484c23"
+PATCHES="fio-$portVersion.patchset"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+commandBinDir=$binDir
+commandSuffix=$secondaryArchSuffix
+if [ "$targetArchitecture" = x86_gcc2 ]; then
+	commandBinDir=$prefix/bin
+	commandSuffix=
+fi
+
+PROVIDES="
+	fio$secondaryArchSuffix = $portVersion
+	cmd:fio$commandSuffix = $portVersion
+	cmd:fio2gnuplot$commandSuffix = $portVersion
+	cmd:fio_dedupe$commandSuffix = $portVersion
+	cmd:fio_generate_plots$commandSuffix = $portVersion
+	cmd:fio_genzipf$commandSuffix = $portVersion
+	cmd:fio_histo_log_pctiles.py$commandSuffix = $portVersion
+	cmd:fio_jsonplus_clat2csv$commandSuffix = $portVersion
+	cmd:fiologparser.py$commandSuffix = $portVersion
+	cmd:fiologparser_hist.py$commandSuffix = $portVersion
+	cmd:fio_verify_state$commandSuffix = $portVersion
+	cmd:genfio$commandSuffix = $portVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	cmd:python3
+	lib:libz$secondaryArchSuffix
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	devel:libz$secondaryArchSuffix
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	cmd:pkg_config$secondaryArchSuffix
+	cmd:python3
+	"
+
+BUILD()
+{
+	./configure --prefix=$prefix --disable-native \
+		--extra-cflags="-D_BSD_SOURCE -D_DEFAULT_SOURCE"
+	make $jobArgs V=1
+}
+
+INSTALL()
+{
+	make install prefix=$prefix bindir=$commandBinDir mandir=$manDir \
+		sharedir=$dataDir/fio
+}
+
+TEST()
+{
+	# fio's own smoke test: a null engine job and a verified file job
+	make test
+}

@@ -277,3 +277,62 @@ index 5f706fa..50baaf0 100644
 -- 
 2.54.0
 
+
+From 2d2b95c51a7113567dc33d8ecb95b61aca66d391 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 12:55:39 -0600
+Subject: Haiku: only load PKCS#11 modules given by path from that path
+
+Haiku's runtime loader retries a shared library that is missing at an
+explicit path under its leaf name in the library search path.
+nss_FindExternalRoot() probes for the builtin roots module at
+<configdir>/libnssckbi.so when it initializes a database. On Haiku that
+probe loads the system libnssckbi.so, writes the configdir path to
+pkcs11.txt and leaves the module initialized. The application's own
+SECMOD_LoadUserModule("library=libnssckbi.so"), which Chromium does in
+crypto/nss_util.cc, then gets CKR_CRYPTOKI_ALREADY_INITIALIZED and fails
+with SEC_ERROR_UNKNOWN_PKCS11_ERROR (-8018): "After loading Root Certs,
+loaded==false".
+
+Require a module that is named with a path to exist at that path, as on
+the other platforms. This also stops stale <configdir>/libnssckbi.so
+entries in existing pkcs11.txt files from loading.
+
+diff --git a/lib/pk11wrap/pk11load.c b/lib/pk11wrap/pk11load.c
+index 3fb5782..d3bd339 100644
+--- a/lib/pk11wrap/pk11load.c
++++ b/lib/pk11wrap/pk11load.c
+@@ -11,6 +11,7 @@
+ #include "pkcs11.h"
+ #include "secmod.h"
+ #include "prlink.h"
++#include "prerror.h"
+ #include "pk11func.h"
+ #include "secmodi.h"
+ #include "secmodti.h"
+@@ -471,6 +472,22 @@ secmod_DetermineModuleFunctionList(SECMODModule *mod)
+             library = PR_LoadLibrary(mod->dllName);
+         }
+ #else
++#if defined(__HAIKU__)
++        /* Haiku's runtime loader retries a library that is missing at the
++         * given path under its leaf name in the library search path. NSS
++         * probes for the builtin roots by path (<configdir>/libnssckbi.so
++         * in nss_FindExternalRoot), so the probe would load the system
++         * libnssckbi.so, record the configdir path in pkcs11.txt and leave
++         * the module initialized, and the application's own load of
++         * libnssckbi.so then fails with CKR_CRYPTOKI_ALREADY_INITIALIZED.
++         * Keep the semantics of the other platforms: a module that is given
++         * with a path has to exist at that path. */
++        if (PORT_Strchr(mod->dllName, '/') != NULL &&
++            PR_Access(mod->dllName, PR_ACCESS_EXISTS) != PR_SUCCESS) {
++            PORT_SetError(PR_LOAD_LIBRARY_ERROR);
++            return SECFailure;
++        }
++#endif
+         library = PR_LoadLibrary(mod->dllName);
+ #endif // defined(_WIN32)
+         mod->library = (void *)library;
+-- 
+2.56.1
+

@@ -1,0 +1,483 @@
+From 30390400a4d8df0de8dbc10e91a5f3de7ce13c09 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 20:35:37 -0600
+Subject: [PATCH 1/4] Haiku support
+
+* configure and Makefile: detect Haiku, no SysV shm, build trim.c,
+  link libnetwork and libbsd.
+* os/os-haiku.h: device size from B_GET_GEOMETRY, also for the raw disk
+  devices, which are character devices on Haiku (chardev_size()); trim
+  through B_TRIM_DEVICE; physical memory, gettid, free space.
+* libfio.c: the OS name table was missing "QNX", add it and "Haiku".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ Makefile      |   4 ++
+ configure     |   3 ++
+ libfio.c      |   2 +
+ os/os-haiku.h | 108 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ os/os.h       |   3 ++
+ 5 files changed, 120 insertions(+)
+ create mode 100644 os/os-haiku.h
+
+diff --git a/Makefile b/Makefile
+index 20db1a7..af336f0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -268,6 +268,10 @@ ifeq ($(CONFIG_TARGET_OS), DragonFly)
+   LIBS	 += -lpthread -lrt
+   LDFLAGS += -rdynamic
+ endif
++ifeq ($(CONFIG_TARGET_OS), Haiku)
++  SOURCE += trim.c
++  LIBS	 += -lnetwork -lbsd
++endif
+ ifeq ($(CONFIG_TARGET_OS), AIX)
+   LIBS	 += -lpthread -ldl -lrt
+   CPPFLAGS += -D_LARGE_FILES -D__ppc__
+diff --git a/configure b/configure
+index 2ab8337..a9e7550 100755
+--- a/configure
++++ b/configure
+@@ -379,6 +379,9 @@ elif check_define _WIN32 ; then
+   targetos='CYGWIN'
+ elif check_define __QNX__ ; then
+   targetos='QNX'
++elif check_define __HAIKU__ ; then
++  targetos='Haiku'
++  no_shm="yes"
+ else
+   targetos=`uname -s`
+ fi
+diff --git a/libfio.c b/libfio.c
+index aff131f..62d85f0 100644
+--- a/libfio.c
++++ b/libfio.c
+@@ -56,6 +56,8 @@ static const char *fio_os_strings[os_nr] = {
+ 	"Windows",
+ 	"Android",
+ 	"DragonFly",
++	"QNX",
++	"Haiku",
+ };
+ 
+ /* see arch/arch.h */
+diff --git a/os/os-haiku.h b/os/os-haiku.h
+new file mode 100644
+index 0000000..8a81dd2
+--- /dev/null
++++ b/os/os-haiku.h
+@@ -0,0 +1,108 @@
++#ifndef FIO_OS_HAIKU_H
++#define FIO_OS_HAIKU_H
++
++#define	FIO_OS	os_haiku
++
++#include <errno.h>
++#include <sys/param.h>
++#include <sys/statvfs.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++/* fio's arch.h defines atomic_add(), which Haiku declares as a function */
++#pragma push_macro("atomic_add")
++#undef atomic_add
++#include <OS.h>
++#include <Drivers.h>
++#include <ByteOrder.h>
++#pragma pop_macro("atomic_add")
++
++#include "../file.h"
++
++#define FIO_USE_GENERIC_INIT_RANDOM_STATE
++#define FIO_HAVE_FS_STAT
++#define FIO_HAVE_GETTID
++#define FIO_HAVE_TRIM
++#define FIO_HAVE_CHARDEV_SIZE
++#define FIO_NO_HAVE_SHM_H
++
++#define OS_MAP_ANON		MAP_ANONYMOUS
++
++#ifndef PTHREAD_STACK_MIN
++#define PTHREAD_STACK_MIN 65536
++#endif
++
++#define fio_swap16(x)	__swap_int16(x)
++#define fio_swap32(x)	__swap_int32(x)
++#define fio_swap64(x)	__swap_int64(x)
++
++static inline int blockdev_size(struct fio_file *f, unsigned long long *bytes)
++{
++	device_geometry geometry;
++
++	if (ioctl(f->fd, B_GET_GEOMETRY, &geometry, sizeof(geometry)) == 0) {
++		*bytes = (unsigned long long)geometry.bytes_per_sector
++			* geometry.sectors_per_track * geometry.cylinder_count
++			* geometry.head_count;
++		return 0;
++	}
++
++	*bytes = 0;
++	return errno;
++}
++
++/* Haiku's disk devices are character devices */
++static inline int chardev_size(struct fio_file *f, unsigned long long *bytes)
++{
++	return blockdev_size(f, bytes);
++}
++
++static inline int blockdev_invalidate_cache(struct fio_file *f)
++{
++	/* Raw devices are not cached. */
++	return 0;
++}
++
++static inline unsigned long long os_phys_mem(void)
++{
++	system_info info;
++
++	if (get_system_info(&info) != B_OK)
++		return 0;
++	return (unsigned long long)info.max_pages * B_PAGE_SIZE;
++}
++
++static inline int gettid(void)
++{
++	return (int)find_thread(NULL);
++}
++
++static inline unsigned long long get_fs_free_size(const char *path)
++{
++	unsigned long long ret;
++	struct statvfs s;
++
++	if (statvfs(path, &s) < 0)
++		return -1ULL;
++
++	ret = s.f_frsize;
++	ret *= (unsigned long long) s.f_bfree;
++	return ret;
++}
++
++static inline int os_trim(struct fio_file *f, unsigned long long start,
++			  unsigned long long len)
++{
++	fs_trim_data data;
++
++	data.range_count = 1;
++	data.trimmed_size = 0;
++	data.ranges[0].offset = start;
++	data.ranges[0].size = len;
++
++	if (ioctl(f->fd, B_TRIM_DEVICE, &data, sizeof(data)) == 0)
++		return 0;
++
++	return errno;
++}
++
++#endif
+diff --git a/os/os.h b/os/os.h
+index 0736f8a..0c2e929 100644
+--- a/os/os.h
++++ b/os/os.h
+@@ -25,6 +25,7 @@ enum {
+ 	os_android,
+ 	os_dragonfly,
+ 	os_qnx,
++	os_haiku,
+ 
+ 	os_nr,
+ };
+@@ -56,6 +57,8 @@ typedef enum {
+ #include "os-windows.h"
+ #elif defined (__DragonFly__)
+ #include "os-dragonfly.h"
++#elif defined(__HAIKU__)
++#include "os-haiku.h"
+ #else
+ #error "unsupported os"
+ #endif
+-- 
+2.56.1
+
+
+From 9fc827e972bf1bd1d0c862508c8244bdfd0d5019 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 20:53:48 -0600
+Subject: [PATCH 2/4] Haiku: error pointers for Haiku's error codes
+
+ERR_PTR() takes -errno and IS_ERR() expects it in the top 4095 values of
+the address space. Haiku's error codes are negative numbers near
+INT_MIN, so -EBUSY is a positive number just below 2^31: get_io_u()'s
+ERR_PTR(-EBUSY) was taken for an io_u and dereferenced. A flow job
+(t/jobs/t0011) crashed with a segment violation in do_io().
+
+On Haiku, map -errno into the top 64 KiB of the address space and back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ err.h | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/err.h b/err.h
+index 0765f1b..de73cd6 100644
+--- a/err.h
++++ b/err.h
+@@ -1,6 +1,8 @@
+ #ifndef FIO_ERR_H
+ #define FIO_ERR_H
+ 
++#include <stdint.h>
++
+ /*
+  * Kernel pointers have redundant information, so we can use a
+  * scheme where we can return either an error code or a dentry
+@@ -9,6 +11,35 @@
+  * This should be a per-architecture thing, to allow different
+  * error and pointer decisions.
+  */
++#ifdef __HAIKU__
++/*
++ * Haiku's error codes are negative numbers near INT_MIN, so -errno is a
++ * positive number just below 2^31, which can also be a valid address.
++ * Map -errno into the top 64 KiB of the address space instead, which no
++ * pointer can point to, and back.
++ */
++#define MAX_ERRNO	0x10000
++#define HAIKU_NEG_ERRNO_TOP	0x80000000u
++
++#define IS_ERR_VALUE(x) ((x) >= (uintptr_t)-MAX_ERRNO)
++
++static inline void *ERR_PTR(uintptr_t error)
++{
++	uint32_t negated = (uint32_t)error;
++
++	if (negated > HAIKU_NEG_ERRNO_TOP - MAX_ERRNO
++		&& negated <= HAIKU_NEG_ERRNO_TOP)
++		return (void *) -(intptr_t)(HAIKU_NEG_ERRNO_TOP - negated + 1);
++	return (void *) error;
++}
++
++static inline uintptr_t PTR_ERR(const void *ptr)
++{
++	if (IS_ERR_VALUE((uintptr_t)ptr))
++		return HAIKU_NEG_ERRNO_TOP - (uintptr_t)(-(intptr_t)ptr - 1);
++	return (uintptr_t) ptr;
++}
++#else
+ #define MAX_ERRNO	4095
+ 
+ #define IS_ERR_VALUE(x) ((x) >= (uintptr_t)-MAX_ERRNO)
+@@ -22,6 +53,7 @@ static inline uintptr_t PTR_ERR(const void *ptr)
+ {
+ 	return (uintptr_t) ptr;
+ }
++#endif
+ 
+ static inline uintptr_t IS_ERR(const void *ptr)
+ {
+-- 
+2.56.1
+
+
+From a21385d756805e84141b5744b56d8a5f05fc576e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 21:34:22 -0600
+Subject: [PATCH 3/4] Haiku: direct I/O, CPU affinity, fadvise and error
+ results
+
+* os-haiku.h: Haiku has O_DIRECT (O_NOCACHE); fio refused direct=1
+  ("direct IO is not supported on this host operating system").
+* os-haiku.h, Makefile: CPU affinity through sched_setaffinity() of
+  libgnu, which returns an error number instead of -1/errno.
+  cpus_allowed and verify_async_cpus failed with "Your platform does
+  not support CPU affinities" (t/jobs/t0009).
+* ioengines.c: posix_fadvise() returns an error number, not -1, and
+  engines like filecreate have no descriptor open there. Haiku's
+  negative error numbers made "fadvise hint failed" appear
+  (t/jobs/t0035).
+* stat.c: the JSON "error" field printed the errno as unsigned, so
+  Haiku's negative EILSEQ did not match in t/verify.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ Makefile      |  2 +-
+ ioengines.c   |  7 ++++++-
+ os/os-haiku.h | 47 +++++++++++++++++++++++++++++++++++++++++++++++
+ stat.c        |  3 ++-
+ 4 files changed, 56 insertions(+), 3 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index af336f0..3081c43 100644
+--- a/Makefile
++++ b/Makefile
+@@ -270,7 +270,7 @@ ifeq ($(CONFIG_TARGET_OS), DragonFly)
+ endif
+ ifeq ($(CONFIG_TARGET_OS), Haiku)
+   SOURCE += trim.c
+-  LIBS	 += -lnetwork -lbsd
++  LIBS	 += -lnetwork -lbsd -lgnu
+ endif
+ ifeq ($(CONFIG_TARGET_OS), AIX)
+   LIBS	 += -lpthread -ldl -lrt
+diff --git a/ioengines.c b/ioengines.c
+index b0b18d3..27451d2 100644
+--- a/ioengines.c
++++ b/ioengines.c
+@@ -601,7 +601,12 @@ int td_io_open_file(struct thread_data *td, struct fio_file *f)
+ 			flags = POSIX_FADV_NORMAL;
+ 		}
+ 
+-		if (posix_fadvise(f->fd, f->file_offset, f->io_size, flags) < 0) {
++		/*
++		 * posix_fadvise() returns an error number, not -1. Engines like
++		 * filecreate have no file descriptor open here.
++		 */
++		if (f->fd >= 0 &&
++		    posix_fadvise(f->fd, f->file_offset, f->io_size, flags) != 0) {
+ 			if (!fio_did_warn(FIO_WARN_FADVISE))
+ 				log_err("fio: fadvise hint failed\n");
+ 		}
+diff --git a/os/os-haiku.h b/os/os-haiku.h
+index 8a81dd2..5a83805 100644
+--- a/os/os-haiku.h
++++ b/os/os-haiku.h
+@@ -4,6 +4,7 @@
+ #define	FIO_OS	os_haiku
+ 
+ #include <errno.h>
++#include <sched.h>
+ #include <sys/param.h>
+ #include <sys/statvfs.h>
+ #include <sys/ioctl.h>
+@@ -22,7 +23,9 @@
+ #define FIO_HAVE_FS_STAT
+ #define FIO_HAVE_GETTID
+ #define FIO_HAVE_TRIM
++#define FIO_HAVE_ODIRECT
+ #define FIO_HAVE_CHARDEV_SIZE
++#define FIO_HAVE_CPU_AFFINITY
+ #define FIO_NO_HAVE_SHM_H
+ 
+ #define OS_MAP_ANON		MAP_ANONYMOUS
+@@ -35,6 +38,50 @@
+ #define fio_swap32(x)	__swap_int32(x)
+ #define fio_swap64(x)	__swap_int64(x)
+ 
++/* thread affinity, from libgnu (sched.h of headers/compatibility/gnu) */
++typedef cpu_set_t os_cpu_mask_t;
++
++#define fio_cpu_clear(mask, cpu)	(void) CPU_CLR((cpu), (mask))
++#define fio_cpu_set(mask, cpu)		(void) CPU_SET((cpu), (mask))
++#define fio_cpu_isset(mask, cpu)	(CPU_ISSET((cpu), (mask)) != 0)
++#define fio_cpu_count(mask)		CPU_COUNT((mask))
++
++static inline int fio_cpuset_init(os_cpu_mask_t *mask)
++{
++	CPU_ZERO(mask);
++	return 0;
++}
++
++static inline int fio_cpuset_exit(os_cpu_mask_t *mask)
++{
++	return 0;
++}
++
++/* Haiku's sched_*affinity() return an error code, fio expects -1/errno */
++static inline int fio_setaffinity(int pid, os_cpu_mask_t cpumask)
++{
++	int error = sched_setaffinity(pid, sizeof(cpumask), &cpumask);
++
++	if (error != 0) {
++		errno = error;
++		return -1;
++	}
++	return 0;
++}
++
++static inline int fio_getaffinity(int pid, os_cpu_mask_t *cpumask)
++{
++	int error = sched_getaffinity(pid, sizeof(*cpumask), cpumask);
++
++	if (error != 0) {
++		errno = error;
++		return -1;
++	}
++	return 0;
++}
++
++#define FIO_MAX_CPUS			CPU_SETSIZE
++
+ static inline int blockdev_size(struct fio_file *f, unsigned long long *bytes)
+ {
+ 	device_geometry geometry;
+diff --git a/stat.c b/stat.c
+index 8bb383e..aed0fba 100644
+--- a/stat.c
++++ b/stat.c
+@@ -1770,7 +1770,8 @@ static struct json_object *show_thread_status_json(struct thread_stat *ts,
+ 	json_object_add_value_string(root, "jobname", ts->name);
+ 	json_object_add_value_int(root, "groupid", ts->groupid);
+ 	json_object_add_value_int(root, "job_start", ts->job_start);
+-	json_object_add_value_int(root, "error", ts->error);
++	/* ts->error is an errno, which is negative on Haiku */
++	json_object_add_value_int(root, "error", (int32_t) ts->error);
+ 
+ 	/* ETA Info */
+ 	je = get_jobs_eta(true, &size);
+-- 
+2.56.1
+
+
+From 1a682039deb6c333a9713c7e73d8e40f0ea109ab Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 23:14:10 -0600
+Subject: [PATCH 4/4] tools: fio_jsonplus_clat2csv does not need six
+
+The script imported six only for six.iteritems(); the dict.items() of
+Python 3 does the same. Systems without the six module, like RenkuOS
+without extra Python packages, could not run it, so t/jsonplus2csv_test.py
+failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ tools/fio_jsonplus_clat2csv | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/tools/fio_jsonplus_clat2csv b/tools/fio_jsonplus_clat2csv
+index 8fdd014..27c31a7 100755
+--- a/tools/fio_jsonplus_clat2csv
++++ b/tools/fio_jsonplus_clat2csv
+@@ -84,7 +84,6 @@ import os
+ import json
+ import argparse
+ import itertools
+-import six
+ 
+ DDIR_LIST = ['read', 'write', 'trim']
+ LAT_LIST = ['slat_ns', 'clat_ns', 'lat_ns']
+@@ -138,7 +137,7 @@ def more_bins(indices, bins):
+         False if the indices point beyond their respective bins.
+     """
+ 
+-    for key, value in six.iteritems(indices):
++    for key, value in indices.items():
+         if value < len(bins[key]):
+             return True
+ 
+@@ -285,7 +284,7 @@ def main():
+ 
+                 debug_print(args.debug, 'job', jobnum, ddir_lat, 'processing')
+                 bins[ddir_lat] = [[int(key), value] for key, value in
+-                                  six.iteritems(ddir_data[lat]['bins'])]
++                                  ddir_data[lat]['bins'].items()]
+                 bins[ddir_lat] = sorted(bins[ddir_lat], key=lambda bin: bin[0])
+ 
+                 run_total[ddir_lat] = [0 for x in range(0, len(bins[ddir_lat]))]
+-- 
+2.56.1
+

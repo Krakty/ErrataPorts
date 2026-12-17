@@ -188,49 +188,6 @@ index 838106ac..63dec698 100644
    }
  #endif  // __POSIX__
  }
-diff --git a/src/node_os.cc b/src/node_os.cc
-index 4c7ebde4..9429b03f 100644
---- a/src/node_os.cc
-+++ b/src/node_os.cc
-@@ -36,6 +36,7 @@
- #include <cerrno>
- #include <cstring>
- 
-+#include <iostream>
- namespace node {
- namespace os {
- 
-@@ -123,7 +124,17 @@ static void GetCPUInfo(const FunctionCallbackInfo<Value>& args) {
-   LocalVector<Value> result(isolate);
-   result.reserve(count * 7);
-   for (int i = 0; i < count; i++) {
-+  	/*
-     uv_cpu_info_t* ci = cpu_infos + i;
-+
-+    std::cout << ci->speed << std::endl;
-+    std::cout << ci->model << std::endl;
-+    std::cout << ci->cpu_times.user << std::endl;
-+    std::cout << ci->cpu_times.nice << std::endl;
-+    std::cout << ci->cpu_times.sys << std::endl;
-+    std::cout << ci->cpu_times.idle << std::endl;
-+    std::cout << ci->cpu_times.irq << std::endl;
-+
-     result.emplace_back(OneByteString(isolate, ci->model));
-     result.emplace_back(Number::New(isolate, ci->speed));
-     result.emplace_back(
-@@ -136,10 +147,11 @@ static void GetCPUInfo(const FunctionCallbackInfo<Value>& args) {
-         Number::New(isolate, static_cast<double>(ci->cpu_times.idle)));
-     result.emplace_back(
-         Number::New(isolate, static_cast<double>(ci->cpu_times.irq)));
-+    */
-   }
- 
-   uv_free_cpu_info(cpu_infos, count);
--  args.GetReturnValue().Set(Array::New(isolate, result.data(), result.size()));
-+  // args.GetReturnValue().Set(Array::New(isolate, result.data(), result.size()));
- }
- 
- 
 diff --git a/src/node_report.cc b/src/node_report.cc
 index 04c5d415..4cc806c2 100644
 --- a/src/node_report.cc
