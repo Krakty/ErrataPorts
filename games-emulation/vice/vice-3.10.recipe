@@ -45,7 +45,7 @@ COPYRIGHT="2005-2018 Marco van den Heuvel
     1993-1994 Jarkko Sonninen
     "
 LICENSE="GNU GPL v2"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="https://downloads.sourceforge.net/vice-emu/vice-$portVersion.tar.gz"
 CHECKSUM_SHA256="8e5bac18cbcb9f192380ad3ef881f8790f5b75c41d7b3da65d831985d864d6d1"
 PATCHES="vice-$portVersion.patchset"
@@ -132,8 +132,12 @@ BUILD_PREREQUIRES="
 BUILD()
 {
 	./autogen.sh
+	# --disable-arch: VICE defaults to -march=native, which builds the
+	# packages for the builder's CPU (BMI2, AVX ...) and crashes with an
+	# invalid opcode on older CPUs (haikuports#14833).
 	runConfigure --omit-dirs sbinDir ./configure \
 		--sbindir=$commandBinDir \
+		--disable-arch \
 		--with-lame \
 		--with-mpg123 \
 		--with-flac \
@@ -145,4 +149,19 @@ BUILD()
 INSTALL()
 {
 	make install
+}
+
+TEST()
+{
+	# haikuports#14833: the emulators must only use instructions of the
+	# architecture baseline (x86-64 / i586), not those of the build machine.
+	# List instructions from extensions beyond it (VEX-encoded AVX, BMI1/2,
+	# ABM, SSE4.2, MOVBE) found in the built x64sc.
+	local count
+	count=$(objdump -d --no-show-raw-insn src/x64sc \
+		| awk -F'\t' 'NF >= 2 { split($2, insn, " "); print insn[1] }' \
+		| grep -cE '^(v[a-z0-9]+|shlx|shrx|sarx|rorx|bzhi|pdep|pext|mulx|andn|blsi|blsr|blsmsk|tzcnt|lzcnt|popcnt|movbe|crc32[bwlq]?)$' \
+		|| true)
+	echo "instructions beyond the baseline in x64sc: $count"
+	[ "$count" -eq 0 ]
 }
