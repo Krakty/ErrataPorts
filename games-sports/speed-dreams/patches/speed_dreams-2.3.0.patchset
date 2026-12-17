@@ -23,3 +23,69 @@ index 1e6b270..4e6d097 100644
 -- 
 2.54.0
 
+
+From 16564d9ce4808a928403c664d4a196461bb2e0b4 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:26:30 -0600
+Subject: [PATCH] Haiku: return to the data dir after SDL video init
+
+SDL2's Haiku backend changes the current directory to the executable's
+directory when TERM is unset (started from Deskbar or Tracker). The game
+loads data/img, data/music, config/raceman etc. relative to the data dir
+that main() made current, so every texture failed to load and
+GfRaceManagers aborted with "No race manager available".
+---
+ src/libs/tgfclient/guiscreen.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/src/libs/tgfclient/guiscreen.cpp b/src/libs/tgfclient/guiscreen.cpp
+index 54db39d..9ac8d99 100644
+--- a/src/libs/tgfclient/guiscreen.cpp
++++ b/src/libs/tgfclient/guiscreen.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include <cstdio>
+ #include <cstring>
++#include <cerrno>
+ #include <cmath>
+ #include <sstream>
+ #include <algorithm>
+@@ -46,6 +47,19 @@
+ 
+ #include "glfeatures.h"
+ 
++// The game loads its data with paths relative to the data dir, and main()
++// makes that the current dir. On Haiku, SDL's video init changes the current
++// dir to the executable's dir when the game was not started from a terminal
++// (TERM unset, e.g. from Deskbar or Tracker); go back to the data dir.
++static void gfScrRestoreDataDir()
++{
++#ifdef __HAIKU__
++    if (chdir(GfDataDir()))
++        GfLogError("Could not cd back to the data dir '%s' (%s)\n",
++                   GfDataDir(), strerror(errno));
++#endif
++}
++
+ // The resizable properties.
+ static bool GfScrResizable = false;
+ 
+@@ -432,6 +446,7 @@ bool GfScrInitSDL2(int nWinWidth, int nWinHeight, int nFullScreen)
+         GfLogError("Couldn't initialize SDL audio/video sub-system (%s)\n", SDL_GetError());
+         return false;
+     }
++    gfScrRestoreDataDir();
+ #if ((SDL_MAJOR_VERSION >= 2) && (SDL_PATCHLEVEL >= 5))
+     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+ #endif
+@@ -1234,6 +1249,7 @@ bool GfScrInitSDL2()
+             "SDL2 initialization failed.\nPlease verify that all prerequistes are installed.\n", NULL);
+         return false;
+     }
++    gfScrRestoreDataDir();
+ 
+     // Get system info
+ 
+-- 
+2.56.1
+
