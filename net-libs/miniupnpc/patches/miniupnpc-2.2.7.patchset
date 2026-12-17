@@ -1,0 +1,31 @@
+From 9885752f8460b2c30a0dbf0edb3b566e2f341033 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:24:34 -0600
+Subject: [PATCH] minissdpc: call ioctl() with three arguments
+
+Haiku's ioctl() takes the size of the argument as an optional fourth
+argument, so the pointer to ifrlen became a size_t and GCC 14 and later
+refuse the conversion.
+---
+ src/minissdpc.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/src/minissdpc.c b/src/minissdpc.c
+index 33178a9..43f270b 100644
+--- a/src/minissdpc.c
++++ b/src/minissdpc.c
+@@ -772,10 +772,9 @@ ssdpDiscoverDevices(const char * const deviceTypes[],
+ 				struct ip_mreqn reqn;	/* only defined with -D_BSD_SOURCE or -D_GNU_SOURCE */
+ #endif
+ 				struct ifreq ifr;
+-				int ifrlen = sizeof(ifr);
+ 				strncpy(ifr.ifr_name, multicastif, IFNAMSIZ);
+ 				ifr.ifr_name[IFNAMSIZ-1] = '\0';
+-				if(ioctl(sudp, SIOCGIFADDR, &ifr, &ifrlen) < 0)
++				if(ioctl(sudp, SIOCGIFADDR, &ifr) < 0)
+ 				{
+ 					PRINT_SOCKET_ERROR("ioctl(...SIOCGIFADDR...)");
+ 					goto error;
+-- 
+2.56.1
+
