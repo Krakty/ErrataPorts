@@ -217,3 +217,33 @@ index 8183031..38bbcaf 100644
 -- 
 2.37.3
 
+From 2f0c1a3d6b8e4c5a9f7d1e2b3c4a5d6e7f809a1b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 16:30:00 +0000
+Subject: Allocate room for the Haiku settings directory in
+ get_home_file_path()
+
+The Haiku change above prepends "/config/settings/" instead of "/", but
+the buffer is still sized for a single "/". Every call overflows the
+heap block by 16 bytes, which corrupts the allocator and crashes hstr
+(haikuports/haikuports#13067).
+
+diff --git a/src/hstr_utils.c b/src/hstr_utils.c
+--- a/src/hstr_utils.c
++++ b/src/hstr_utils.c
+@@ -210,10 +210,11 @@ char* get_home_file_path(char* filename)
+ {
+     char* home = getenv(ENV_VAR_HOME);
+-    char* path = malloc(strlen(home) + 1 + strlen(filename) + 1);
+ #ifndef __HAIKU__
++    char* path = malloc(strlen(home) + 1 + strlen(filename) + 1);
+     strcat(strcat(strcpy(path, home), "/"), filename);
+ #else
++    char* path = malloc(strlen(home) + strlen("/config/settings/") + strlen(filename) + 1);
+     strcat(strcat(strcpy(path, home), "/config/settings/"), filename);
+ #endif
+     return path;
+ }
+-- 
+2.37.3
+
