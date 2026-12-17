@@ -5,7 +5,7 @@ and freely-available source code implementation of an HTTP (Web) server"
 HOMEPAGE="https://httpd.apache.org/"
 COPYRIGHT="1995-2025 The Apache Software Foundation."
 LICENSE="Apache v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://archive.apache.org/dist/httpd/httpd-$portVersion.tar.bz2"
 CHECKSUM_SHA256="94d7ff2b42acbb828e870ba29e4cbad48e558a79c623ad3596e4116efcfea25a"
 SOURCE_DIR="httpd-$portVersion"
@@ -38,6 +38,8 @@ GLOBAL_WRITABLE_FILES="
 	settings/apache/httpd.conf keep-old
 	settings/apache/magic keep-old
 	settings/apache/mime.types keep-old
+	var/www/apache/htdocs directory keep-old
+	var/www/apache/cgi-bin directory keep-old
 	settings/apache/original/extra/httpd-autoindex.conf keep-old
 	settings/apache/original/extra/httpd-dav.conf keep-old
 	settings/apache/original/extra/httpd-default.conf keep-old
@@ -335,4 +337,26 @@ INSTALL()
 		-e "s/^User daemon/#&/" \
 		-e "s/^Group daemon/#&/" \
 		"$settingsDir"/apache/httpd.conf
+	# The same for the paths in the extra configurations, which named the
+	# package's own /packages/apache-<version>/.self directory.
+	sed -i \
+		-e "s|$sysconfDir|`finddir B_SYSTEM_SETTINGS_DIRECTORY`|g" \
+		-e "s|$prefix|`finddir B_SYSTEM_DIRECTORY`|g" \
+		"$settingsDir"/apache/extra/*.conf
+
+	# The document root and the CGI directory are for the user's content:
+	# keep them in the writable /boot/system/var/www/apache, not in the
+	# read-only package (HaikuPorts #14950). The installed defaults are
+	# copied there on installation.
+	local systemDataDir=`finddir B_SYSTEM_DATA_DIRECTORY`
+	local systemVarDir=`finddir B_SYSTEM_VAR_DIRECTORY`
+	mkdir -p "$localStateDir"/www/apache
+	mv "$dataDir"/apache/htdocs "$dataDir"/apache/cgi-bin \
+		"$localStateDir"/www/apache/
+	sed -i \
+		-e "s|$systemDataDir/apache/htdocs|$systemVarDir/www/apache/htdocs|g" \
+		-e "s|$systemDataDir/apache/cgi-bin|$systemVarDir/www/apache/cgi-bin|g" \
+		"$settingsDir"/apache/httpd.conf "$settingsDir"/apache/extra/*.conf
+	! grep -q -e "$systemDataDir/apache/\(htdocs\|cgi-bin\)" -e "/packages/" \
+		"$settingsDir"/apache/httpd.conf "$settingsDir"/apache/extra/*.conf
 }
