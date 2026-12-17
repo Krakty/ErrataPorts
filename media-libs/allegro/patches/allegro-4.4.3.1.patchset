@@ -216,3 +216,38 @@ index fa36c98..71a1d66 100644
 -- 
 2.21.0
 
+From 184bdc0a8e3bb342c7edb20f0d831fd2f1209867 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:07:31 -0600
+Subject: [PATCH] Haiku: unlock the application when its thread leaves Run()
+
+BLooper leaves the looper locked by its thread when Run() returns.
+Allegro runs its BApplication in a thread of its own and deletes it from
+the main thread in be_sys_exit() after that thread has exited; the
+Lock() in ~BApplication() then waited forever and Allegro programs never
+exited (HaikuPorts #154).
+---
+ src/beos/bsysapi.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/beos/bsysapi.cpp b/src/beos/bsysapi.cpp
+index a7c9d46..30d59c7 100644
+--- a/src/beos/bsysapi.cpp
++++ b/src/beos/bsysapi.cpp
+@@ -144,6 +144,13 @@ static int32 system_thread(void *data)
+ 
+    _be_allegro_app->Run();
+ 
++   /* BLooper leaves the application locked by this thread when Run()
++    * returns. be_sys_exit() deletes the application from another thread
++    * after this one is gone, and ~BApplication() locks it first: unlock
++    * here, or that Lock() waits forever and the program never exits.
++    */
++   _be_allegro_app->Unlock();
++
+    /* XXX commented out due to conflicting TRACE in Haiku
+    TRACE(PREFIX_I "system thread exited\n");
+    */
+-- 
+2.56.1
+
