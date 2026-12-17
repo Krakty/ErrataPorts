@@ -140,3 +140,42 @@ index 86791f4..1f8d841 100644
 -- 
 2.56.0
 
+From 7606717510aa20b449270701634ee2c46f79388f Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:16:15 -0600
+Subject: [PATCH] shiboken6: find clang's built-in headers on Haiku
+
+llvm-config --libdir reports /boot/system/develop/lib on Haiku, which has
+no clang/ directory: the built-in headers are in <prefix>/lib/clang. The
+lookup then fell back to llvm-config --includedir, which has no stddef.h,
+and every generator run failed with "'stddef.h' file not found" unless
+LLVM_INSTALL_DIR was set (HaikuPorts #15157). Look in <prefix>/lib/clang
+when the library directory has no clang/ directory.
+---
+ .../ApiExtractor/clangparser/compilersupport.cpp       | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/sources/shiboken6/ApiExtractor/clangparser/compilersupport.cpp b/sources/shiboken6/ApiExtractor/clangparser/compilersupport.cpp
+index 23e1f0a..644ecf6 100644
+--- a/sources/shiboken6/ApiExtractor/clangparser/compilersupport.cpp
++++ b/sources/shiboken6/ApiExtractor/clangparser/compilersupport.cpp
+@@ -552,6 +552,16 @@ static QString findClangBuiltInIncludesDir()
+             qCWarning(lcShiboken, "%s: Falling back from %s to %s.",
+                       __FUNCTION__, qPrintable(clangPathLibDir), qPrintable(fallback));
+         }
++#ifdef __HAIKU__
++        // llvm-config --libdir reports the development library directory
++        // (/boot/system/develop/lib), the built-in headers are in the
++        // runtime one: <prefix>/lib/clang/<version>/include.
++        if (!QFileInfo::exists(clangDirName)) {
++            const QString prefix = queryLlvmConfigDir(u"--prefix"_s);
++            if (!prefix.isEmpty())
++                clangDirName = prefix + u"/lib/clang"_s;
++        }
++#endif
+ 
+         QVersionNumber lastVersionNumber(1, 0, 0);
+         QDir clangDir(clangDirName);
+-- 
+2.56.1
+
