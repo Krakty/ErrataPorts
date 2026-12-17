@@ -7,7 +7,7 @@ characters, and several more in the making!"
 HOMEPAGE="https://openmortal.sourceforge.net/"
 COPYRIGHT="2003 the OpenMortal Team"
 LICENSE="GNU GPL v2"
-REVISION="6"
+REVISION="8"
 SOURCE_URI="https://downloads.sourceforge.net/openmortal/openmortal-$portVersion.tar.bz2"
 CHECKSUM_SHA256="9c302560d71ddcd3473ba2a1022fd118cbce87a4cd4b3080cb46288a410bb710"
 PATCHES="openmortal-$portVersion.patchset"
@@ -75,4 +75,21 @@ INSTALL()
 	install -m 755 -d "$appsDir"
 	mv "$binDir/openmortal" "$appsDir/OpenMortal"
 	addAppDeskbarSymlink "$appsDir/OpenMortal"
+}
+
+TEST()
+{
+	# haikuports#15207: the game aborted in perl_parse() at start-up
+	# ("mutex->owner == -1" from the first PerlIO call) because
+	# PERL_SYS_INIT3 was never called. Start the freshly built game (needs
+	# a running app_server). It must get past the interpreter start-up:
+	# either it keeps running, or - as in the build chroot, where the data
+	# directory is not installed - perl reports that Backend.pl is missing.
+	local status=0
+	timeout -s KILL 15 src/openmortal > test-start.log 2>&1 || status=$?
+	cat test-start.log
+	if grep -q "mutex->owner" test-start.log; then
+		return 1
+	fi
+	[ $status -eq 137 ] || grep -q "Can't open perl script" test-start.log
 }
