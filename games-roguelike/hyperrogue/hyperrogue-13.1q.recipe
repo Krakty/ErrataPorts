@@ -1,0 +1,87 @@
+SUMMARY="A roguelike game in non-Euclidean (hyperbolic) space"
+DESCRIPTION="HyperRogue is a roguelike game set on the hyperbolic plane. \
+You are a lone adventurer collecting treasures in the world of the \
+Hyperbolic Plane, where the number of cells grows exponentially with the \
+distance and parallel lines diverge. The game has over 70 lands with their \
+own mechanics, monsters and treasures, and many other geometries: spherical, \
+Euclidean, Solv, Nil and more.
+
+The game is fully playable with keyboard or mouse; it uses SDL2 and OpenGL."
+HOMEPAGE="https://roguetemple.com/z/hyper/"
+COPYRIGHT="2011-2026 Zeno Rogue and contributors"
+LICENSE="GNU GPL v2"
+REVISION="1"
+SOURCE_URI="https://github.com/zenorogue/hyperrogue/archive/v$portVersion.tar.gz"
+CHECKSUM_SHA256="455bc4e9a7d6ec05ebfb08940f2057251de8fccf195120b05e54c6b7fbcfdf43"
+SOURCE_FILENAME="hyperrogue-$portVersion.tar.gz"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+PROVIDES="
+	hyperrogue$secondaryArchSuffix = $portVersion
+	app:HyperRogue = $portVersion
+	cmd:hyperrogue = $portVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	lib:libGL$secondaryArchSuffix
+	lib:libGLEW$secondaryArchSuffix
+	lib:libpng16$secondaryArchSuffix
+	lib:libSDL2_2.0$secondaryArchSuffix
+	lib:libSDL2_gfx_1.0$secondaryArchSuffix
+	lib:libSDL2_mixer_2.0$secondaryArchSuffix
+	lib:libSDL2_ttf_2.0$secondaryArchSuffix
+	lib:libz$secondaryArchSuffix
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	devel:libGL$secondaryArchSuffix
+	devel:libGLEW$secondaryArchSuffix
+	devel:libpng16$secondaryArchSuffix
+	devel:libSDL2$secondaryArchSuffix
+	devel:libSDL2_gfx$secondaryArchSuffix
+	devel:libSDL2_mixer$secondaryArchSuffix
+	devel:libSDL2_ttf$secondaryArchSuffix
+	devel:libz$secondaryArchSuffix
+	"
+BUILD_PREREQUIRES="
+	cmd:g++$secondaryArchSuffix
+	cmd:make
+	"
+
+BUILD()
+{
+	# The Makefile knows Linux, macOS and MinGW only; give it what it
+	# would set for those. HYPERPATH is where the game finds its fonts,
+	# sounds, music and data files.
+	make $jobArgs hyperrogue \
+		LDFLAGS_GL=-lGL \
+		LDFLAGS_GLEW=-lGLEW \
+		LDFLAGS_PNG=-lpng \
+		LDFLAGS_SDL="-lSDL2 -lSDL2_gfx -lSDL2_mixer -lSDL2_ttf -lz" \
+		HYPERROGUE_USE_GLEW=1 \
+		EXTRA_CXXFLAGS="-DSDLVER=2 -DHYPERPATH=\\\"$dataDir/hyperrogue/\\\""
+}
+
+INSTALL()
+{
+	mkdir -p "$appsDir" "$dataDir"/hyperrogue
+	cp hyperrogue "$appsDir"/HyperRogue
+
+	cp -r sounds music tessellations "$dataDir"/hyperrogue/
+	cp ./*.ttf hyperrogue-music.txt officials.data papermodeldata.txt \
+		papermodeldata-help.txt "$dataDir"/hyperrogue/
+
+	mkdir -p "$binDir"
+	ln -s "$appsDir"/HyperRogue "$binDir"/hyperrogue
+
+	addAppDeskbarSymlink "$appsDir"/HyperRogue
+}
+
+TEST()
+{
+	./hyperrogue --version
+	./hyperrogue --help > /dev/null
+}
