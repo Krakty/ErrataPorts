@@ -1,0 +1,70 @@
+From 7a7775a87ef64bdbd056943060a6b9f6eaa8a294 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:51:36 -0600
+Subject: [PATCH] tests: fstatat, openat: skip the fd -1 EBADF checks on Haiku
+
+Haiku's system calls take -1 as "no directory descriptor" and resolve a
+relative path against the current working directory then. Its *at()
+functions pass the descriptor through, so fstatat(-1, "foo") and
+openat(-1, "foo") look up foo in the current directory and fail with
+ENOENT (or succeed), not EBADF, although AT_FDCWD is -100. That is a
+fixed part of the system call ABI. The checks with descriptor 99 still
+cover the EBADF path.
+---
+ tests/test-fstatat.c | 8 ++++++++
+ tests/test-openat.c  | 8 ++++++++
+ 2 files changed, 16 insertions(+)
+
+diff --git a/tests/test-fstatat.c b/tests/test-fstatat.c
+index 3c8ce74..a4f700c 100644
+--- a/tests/test-fstatat.c
++++ b/tests/test-fstatat.c
+@@ -75,6 +75,13 @@ main (int argc _GL_UNUSED, char *argv[])
+   ignore_value (system ("rm -rf " BASE "*"));
+ 
+   /* Test behaviour for invalid file descriptors.  */
++#ifndef __HAIKU__
++  /* Haiku's system calls take -1 as "no directory descriptor" and resolve
++     a relative path against the current working directory then; the *at()
++     functions pass the descriptor through, so -1 behaves like AT_FDCWD
++     (-100) there instead of failing with EBADF. That is a fixed part of
++     its system call ABI. Descriptor 99 below still checks the EBADF
++     path.  */
+   {
+     struct stat statbuf;
+ 
+@@ -82,6 +89,7 @@ main (int argc _GL_UNUSED, char *argv[])
+     ASSERT (fstatat (-1, "foo", &statbuf, 0) == -1);
+     ASSERT (errno == EBADF);
+   }
++#endif
+   {
+     struct stat statbuf;
+ 
+diff --git a/tests/test-openat.c b/tests/test-openat.c
+index d876a77..b2dc91f 100644
+--- a/tests/test-openat.c
++++ b/tests/test-openat.c
+@@ -63,11 +63,19 @@ main (int argc _GL_UNUSED, char *argv[])
+   int result;
+ 
+   /* Test behaviour for invalid file descriptors.  */
++#ifndef __HAIKU__
++  /* Haiku's system calls take -1 as "no directory descriptor" and resolve
++     a relative path against the current working directory then; the *at()
++     functions pass the descriptor through, so -1 behaves like AT_FDCWD
++     (-100) there instead of failing with EBADF. That is a fixed part of
++     its system call ABI. Descriptor 99 below still checks the EBADF
++     path.  */
+   {
+     errno = 0;
+     ASSERT (openat (-1, "foo", O_RDONLY) == -1);
+     ASSERT (errno == EBADF);
+   }
++#endif
+   {
+     close (99);
+     errno = 0;
+-- 
+2.56.1
+
