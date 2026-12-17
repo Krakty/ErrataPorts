@@ -942,3 +942,91 @@ index dfbd9b7..c62afad 100644
 -- 
 2.56.1
 
+From ecd52cf40428055ed334409a6b65c7e19557f588 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:30:00 -0600
+Subject: [PATCH] Key events: Control shortcuts follow the keyboard layout too
+
+The previous patch takes the Qt key from the typed character when the
+key types one printable character. That covers plain keys and Command
+(Alt) combinations, so Ctrl+Z on Haiku's Command key follows the
+keymap, but a Control combination types a control character and still
+got the key from its position on a US keyboard: with Dvorak, Control
+plus the key that types z was Qt::Key_Question (HaikuPorts #15116).
+
+When the key types nothing printable, use the character the keymap
+gives the key without modifiers (raw_char) if it is printable ASCII.
+Other keys (Enter, Tab, arrows, function keys, the keypad) keep the
+scan code table.
+---
+ src/platform/qhaikuwindow.cpp | 43 +++++++++++++++++++++++------------
+ 1 file changed, 28 insertions(+), 15 deletions(-)
+
+diff --git a/src/platform/qhaikuwindow.cpp b/src/platform/qhaikuwindow.cpp
+index c62afad..11a629b 100644
+--- a/src/platform/qhaikuwindow.cpp
++++ b/src/platform/qhaikuwindow.cpp
+@@ -100,23 +100,32 @@ static uint32 translateKeyCode(uint32 key)
+ }
+ 
+ 
+-// The key code of a key that types a printable character is that
+-// character, as on the other platforms, not the key at that position on a US
+-// keyboard: with a French keymap the key right of 0 types ')' and must be
+-// Qt::Key_ParenRight, not Qt::Key_Minus. Keys that type nothing or a control
+-// character (Enter, Tab, arrows, function keys, Control combinations) keep
+-// the code from the scan code table.
+-static uint32 keyCodeFromText(const QString &text, uint32 scanCodeKey)
++// The Qt key of a key event follows the active keymap, as on the other
++// platforms, not the key's position on a US keyboard (the scan code table):
++// - a key that types one printable character gets that character's key
++//   (French keymap: the key right of 0 types ')' and is Qt::Key_ParenRight,
++//   not Qt::Key_Minus; Dvorak: the physical '/' key types 'z' and is
++//   Qt::Key_Z, also with Command held, so Ctrl+Z follows the layout);
++// - a key that types nothing printable (Control combinations give a control
++//   character) gets the character the keymap gives it without modifiers
++//   (raw_char), if that is printable ASCII, so Control shortcuts follow the
++//   layout too;
++// - other keys (Enter, Tab, arrows, function keys, the keypad without
++//   Num Lock) keep the code from the scan code table.
++static uint32 keyCodeFromLayout(const QString &text, int32 rawChar,
++	uint32 scanCodeKey)
+ {
+-	if (text.size() != 1)
+-		return scanCodeKey;
+-	QChar c = text.at(0);
+-	if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+-		return scanCodeKey;
+-	return c.toUpper().unicode();
++	if (text.size() == 1) {
++		QChar c = text.at(0);
++		if (c.unicode() >= 0x20 && c.unicode() != 0x7f)
++			return c.toUpper().unicode();
++	}
++	if (scanCodeKey > Qt::Key_Space && scanCodeKey <= Qt::Key_AsciiTilde
++		&& rawChar > ' ' && rawChar <= '~')
++		return QChar(rawChar).toUpper().unicode();
++	return scanCodeKey;
+ }
+ 
+-
+ static bool focusWindowChangeQueued(const QWindow *window)
+ {
+     QWindowSystemInterfacePrivate::FocusWindowEvent *systemEvent =
+@@ -193,7 +202,11 @@ void QtHaikuWindow::DispatchMessage(BMessage *msg, BHandler *handler)
+ 				const char* bytes;
+ 				if(msg->FindString("bytes", &bytes) == B_OK)
+ 					text = QString::fromUtf8(bytes);
+-				uint32 qt_keycode = keyCodeFromText(text, translateKeyCode(key));
++				int32 rawChar = 0;
++				if (msg->FindInt32("raw_char", &rawChar) != B_OK)
++					rawChar = 0;
++				uint32 qt_keycode = keyCodeFromLayout(text, rawChar,
++					translateKeyCode(key));
+ 				if (qt_keycode == Qt::Key_Print)
+ 					break;
+ 				if (qt_keycode == Qt::Key_Tab && modifiers & B_CONTROL_KEY)
+-- 
+2.56.1
+
+

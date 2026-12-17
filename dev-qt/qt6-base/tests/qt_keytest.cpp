@@ -1,4 +1,6 @@
 /*
+ * SPDX-License-Identifier: MIT
+ *
  * Reproducer for haikuports#14799: prints the Qt key code and text of every
  * key press, to compare with the character the keymap produces.
  *   g++ qt_keytest.cpp -o qt_keytest $(pkg-config --cflags --libs Qt6Widgets)
