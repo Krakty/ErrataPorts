@@ -1,7 +1,7 @@
 From 30390400a4d8df0de8dbc10e91a5f3de7ce13c09 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 20:35:37 -0600
-Subject: [PATCH 1/3] Haiku support
+Subject: [PATCH 1/4] Haiku support
 
 * configure and Makefile: detect Haiku, no SysV shm, build trim.c,
   link libnetwork and libbsd.
@@ -205,7 +205,7 @@ index 0736f8a..0c2e929 100644
 From 9fc827e972bf1bd1d0c862508c8244bdfd0d5019 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 20:53:48 -0600
-Subject: [PATCH 2/3] Haiku: error pointers for Haiku's error codes
+Subject: [PATCH 2/4] Haiku: error pointers for Haiku's error codes
 
 ERR_PTR() takes -errno and IS_ERR() expects it in the top 4095 values of
 the address space. Haiku's error codes are negative numbers near
@@ -285,7 +285,7 @@ index 0765f1b..de73cd6 100644
 From a21385d756805e84141b5744b56d8a5f05fc576e Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 21:34:22 -0600
-Subject: [PATCH 3/3] Haiku: direct I/O, CPU affinity, fadvise and error
+Subject: [PATCH 3/4] Haiku: direct I/O, CPU affinity, fadvise and error
  results
 
 * os-haiku.h: Haiku has O_DIRECT (O_NOCACHE); fio refused direct=1
@@ -428,6 +428,56 @@ index 8bb383e..aed0fba 100644
  
  	/* ETA Info */
  	je = get_jobs_eta(true, &size);
+-- 
+2.56.1
+
+
+From 1a682039deb6c333a9713c7e73d8e40f0ea109ab Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 16 Dec 2026 23:14:10 -0600
+Subject: [PATCH 4/4] tools: fio_jsonplus_clat2csv does not need six
+
+The script imported six only for six.iteritems(); the dict.items() of
+Python 3 does the same. Systems without the six module, like RenkuOS
+without extra Python packages, could not run it, so t/jsonplus2csv_test.py
+failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ tools/fio_jsonplus_clat2csv | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/tools/fio_jsonplus_clat2csv b/tools/fio_jsonplus_clat2csv
+index 8fdd014..27c31a7 100755
+--- a/tools/fio_jsonplus_clat2csv
++++ b/tools/fio_jsonplus_clat2csv
+@@ -84,7 +84,6 @@ import os
+ import json
+ import argparse
+ import itertools
+-import six
+ 
+ DDIR_LIST = ['read', 'write', 'trim']
+ LAT_LIST = ['slat_ns', 'clat_ns', 'lat_ns']
+@@ -138,7 +137,7 @@ def more_bins(indices, bins):
+         False if the indices point beyond their respective bins.
+     """
+ 
+-    for key, value in six.iteritems(indices):
++    for key, value in indices.items():
+         if value < len(bins[key]):
+             return True
+ 
+@@ -285,7 +284,7 @@ def main():
+ 
+                 debug_print(args.debug, 'job', jobnum, ddir_lat, 'processing')
+                 bins[ddir_lat] = [[int(key), value] for key, value in
+-                                  six.iteritems(ddir_data[lat]['bins'])]
++                                  ddir_data[lat]['bins'].items()]
+                 bins[ddir_lat] = sorted(bins[ddir_lat], key=lambda bin: bin[0])
+ 
+                 run_total[ddir_lat] = [0 for x in range(0, len(bins[ddir_lat]))]
 -- 
 2.56.1
 
