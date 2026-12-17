@@ -4,11 +4,11 @@ to make the process of writing command line tools quick and fun."
 HOMEPAGE="https://click.palletsprojects.com/
 	https://pypi.org/project/click/
 	https://github.com/pallets/click"
-COPYRIGHT="2014 Pallets"
+COPYRIGHT="2014-2025 Pallets"
 LICENSE="BSD (3-clause)"
 REVISION="1"
 SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portName-$portVersion-py3-none-any.whl#noarchive"
-CHECKSUM_SHA256="63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2"
+CHECKSUM_SHA256="981153a64e25f12d547d3426c367a4857371575ee7ad18df2a6183ab0545b2a6"
 
 ARCHITECTURES="any"
 
@@ -62,5 +62,18 @@ INSTALL()
 
 		packageEntries $pythonPackage \
 			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/$portName-$portVersion-py3-none-any.whl" \
+			python$pythonVersion -c "import click; from click.testing import CliRunner
+@click.command()
+@click.option('--n', default=2)
+def c(n): click.echo('x' * n)
+r = CliRunner().invoke(c, ['--n', '3']); print(r.output); assert r.output == 'xxx\n'"
 	done
 }
