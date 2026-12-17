@@ -1918,3 +1918,876 @@ index 0000000..bdd0f7e
 -- 
 2.56.1
 
+From 16c3ca79bcd2822b195227e5c302b1001e250607 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:13:30 -0600
+Subject: [PATCH] Never build from a stale work dir, fail on patches that don't
+ apply
+
+The flags in a port's work dir (flag.unpack, flag.patchset, flag.build)
+only say that a step was done, not from what. A work-<version> dir that
+already exists, e.g. a stale one left in a guest base image, was therefore
+built as is: the extraction and the patches were skipped without a
+warning, so a "fixed" build could be built from the old code.
+
+Now, after the sources have been extracted and patched, a record of what
+they were prepared from is stored in the work dir
+(haikuporter-workdir-record.json): the sha256 of the recipe, of every file
+in PATCHES (in order) and of every port-local source file, plus the HEAD
+of each source's implicit git repository. Before every build the record
+is compared with the current inputs. A work dir without a record, or with
+a record of other inputs, is wiped and the sources are extracted and
+patched again; the log names the inputs that changed. A matching work dir
+is reused as before.
+
+Wiping fails loudly instead where it isn't safe:
+- file systems are still mounted in the work dir (the /dev bindfs and
+  system packagefs of a killed chroot build): removing it recursively
+  would delete their files;
+- a source has commits that were made after the record was written, i.e.
+  a developer's changes that are not in the patchset yet. Extracting the
+  patchset (-e) updates the recorded heads, so the usual workflow (commit,
+  -e, rebuild) works. Uncommitted changes can't be told apart from build
+  output and are not protected.
+
+-F/--preserve-flags, the existing "reuse what is there" developer option,
+reuses a stale work dir instead, with a clear warning, and keeps the old
+record, so that the next run without -F re-extracts.
+
+Patch application:
+- every patch is logged with its name and number ("Applying patch 1/2
+  ..."), every commit a patchset applied with its subject, and the result
+  ("Applied patchset ...: OK, 9 patches");
+- a patch that doesn't apply fails the build with the patch name and the
+  output of git (or patch), after aborting git am and resetting the
+  sources; a patchset of which not every patch became a commit fails, too;
+- without a git repo (-G), patch runs with --forward and --fuzz=0, so a
+  patch that looks applied already, or whose context doesn't match, fails
+  instead of being skipped, applied in reverse or applied with fuzz to
+  other code; and as half-patched sources can't be reset there, they are
+  extracted again on the next run.
+
+Assisted-by: Claude Opus 5.5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/Main.py    |   5 +
+ HaikuPorter/Options.py |   5 +-
+ HaikuPorter/Port.py    | 234 +++++++++++++++++++++++++++++++
+ HaikuPorter/Source.py  | 153 ++++++++++++++++-----
+ tests/test_workdir.py  | 303 +++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 663 insertions(+), 37 deletions(-)
+ create mode 100644 tests/test_workdir.py
+
+diff --git a/HaikuPorter/Main.py b/HaikuPorter/Main.py
+index 601a6c6..cf00a35 100644
+--- a/HaikuPorter/Main.py
++++ b/HaikuPorter/Main.py
+@@ -695,6 +695,9 @@ class Main(object):
+ 		if parseRecipe:
+ 			port.parseRecipeFile(True)
+ 
++		# never build from a work dir that was prepared from other inputs
++		port.prepareWorkDir()
++
+ 		if testPort and port.checkFlag('build'):
+ 			self._testPort(port)
+ 			return
+@@ -706,6 +709,8 @@ class Main(object):
+ 			if self.options.patch:
+ 				port.patchSource()
+ 
++		port.writeWorkDirRecord()
++
+ 		if self.options.build:
+ 			port.build(self.packagesPath, self.options.package, targetPath)
+ 
+diff --git a/HaikuPorter/Options.py b/HaikuPorter/Options.py
+index e7dd248..0777a05 100644
+--- a/HaikuPorter/Options.py
++++ b/HaikuPorter/Options.py
+@@ -181,7 +181,10 @@ def parseOptions():
+ 	basic_flags.add_option('-F', '--preserve-flags',
+ 					  action='store_true', dest='preserveFlags', default=False,
+ 					  help="don't clear any flags when a changed recipe file "
+-						   "is detected")
++						   "is detected, and reuse the work dir even if it was "
++						   "prepared from another recipe, patchset or "
++						   "port-local source (with a warning, the build may "
++						   "be stale)")
+ 
+ 	basic_flags.add_option('-P', '--portsfile',
+ 					  action='store', type='string', dest='portsfile',
+diff --git a/HaikuPorter/Port.py b/HaikuPorter/Port.py
+index 6e955d8..0afec8c 100644
+--- a/HaikuPorter/Port.py
++++ b/HaikuPorter/Port.py
+@@ -13,6 +13,7 @@
+ # -- Modules ------------------------------------------------------------------
+ 
+ import codecs
++import hashlib
+ import json
+ import os
+ import re
+@@ -35,6 +36,7 @@ from .RequiresUpdater import RequiresUpdater
+ from .ShellScriptlets import (cleanupChrootScript, getShellVariableSetters,
+                               recipeActionScript, setupChrootScript)
+ from .Source import Source
++from .SourceFetcher import isLocalSourceUri, localSourcePath
+ from .Utils import (acquireFileLockForProcess, atomicallyWrittenFile,
+                     filteredEnvironment, fileLock, info, naturalCompare,
+                     repositoryLockFile, storeStringInFile, symlinkGlob,
+@@ -725,6 +727,232 @@ class Port(object):
+ 			print('Cleaning work directory of %s ...' % self.versionedName)
+ 			shutil.rmtree(self.workDir)
+ 
++	# -- work dir record --------------------------------------------------------
++	#
++	# The flags in the work dir (flag.unpack, flag.patchset, ...) only say that
++	# a step has been done, not from what. A work dir that was prepared from an
++	# older recipe or patchset, e.g. a stale one left in a guest base image,
++	# would otherwise be built as is, without the current patches and without
++	# a warning. So after the sources have been extracted and patched, a
++	# record of the inputs they were prepared from is stored in the work dir,
++	# and every build compares it with the current inputs first.
++
++	workDirRecordName = 'haikuporter-workdir-record.json'
++	workDirRecordFormat = 1
++
++	@property
++	def workDirRecordFile(self):
++		return os.path.join(self.workDir, self.workDirRecordName)
++
++	def _workDirInputs(self):
++		"""Returns the inputs that determine the extracted and patched sources,
++		   as an ordered list of [name, sha256] pairs: the recipe, every file
++		   in PATCHES (in order) and every port-local source file."""
++
++		def fileDigest(path):
++			if not os.path.isfile(path):
++				return 'missing'
++			digest = hashlib.sha256()
++			with open(path, 'rb') as f:
++				for chunk in iter(lambda: f.read(1024 * 1024), b''):
++					digest.update(chunk)
++			return digest.hexdigest()
++
++		inputs = [['recipe:' + os.path.basename(self.recipeFilePath),
++			fileDigest(self.recipeFilePath)]]
++		for source in self.sources:
++			for patch in source.patches or []:
++				name = (os.path.relpath(patch, self.patchesDir)
++					if self.patchesDir else os.path.basename(patch))
++				inputs.append(['patch:%s:%s' % (source.index, name),
++					fileDigest(patch)])
++			if source.uris and isLocalSourceUri(source.uris[0]):
++				inputs.append(['local-source:%s:%s' % (source.index,
++						source.uris[0]),
++					fileDigest(localSourcePath(source.uris[0], self.baseDir))])
++		return inputs
++
++	def _readWorkDirRecord(self):
++		"""Returns the record stored in the work dir, or None if there is
++		   none or it can't be read (which is treated like no record)."""
++
++		try:
++			with open(self.workDirRecordFile, encoding='utf-8') as f:
++				record = json.load(f)
++		except (OSError, ValueError):
++			return None
++		if (not isinstance(record, dict)
++				or record.get('format') != self.workDirRecordFormat
++				or not isinstance(record.get('inputs'), list)):
++			return None
++		return record
++
++	def _sourceHeads(self):
++		heads = {}
++		for source in self.sources:
++			head = source.currentHead()
++			if head:
++				heads[source.index] = head
++		return heads
++
++	def _storeWorkDirRecord(self, record):
++		os.makedirs(self.workDir, exist_ok=True)
++		with atomicallyWrittenFile(self.workDirRecordFile) as f:
++			json.dump(record, f, indent='\t', sort_keys=True)
++			f.write('\n')
++
++	def writeWorkDirRecord(self):
++		"""Records the inputs the work dir has been prepared from. Called once
++		   the sources have been extracted and patched successfully."""
++
++		self.parseRecipeFileIfNeeded()
++		if getattr(self, '_workDirIsStale', False):
++			# reused on request although prepared from other inputs: keep the
++			# old record, so that the next run without -F re-extracts
++			warn('Not updating the record of the reused work dir %s, it '
++				'still does not match the recipe and patches'
++				% self.workDir)
++			return
++		self._storeWorkDirRecord({
++			'format': self.workDirRecordFormat,
++			'port': self.versionedName,
++			'inputs': self._workDirInputs(),
++			'heads': self._sourceHeads(),
++		})
++
++	def updateWorkDirRecordHeads(self):
++		"""After a patchset has been extracted from the work dir, the commits
++		   in its sources are saved in the patchset, so wiping the work dir no
++		   longer loses them."""
++
++		record = self._readWorkDirRecord()
++		if record is None:
++			return
++		record['heads'] = self._sourceHeads()
++		self._storeWorkDirRecord(record)
++
++	def prepareWorkDir(self):
++		"""Makes sure that an existing work dir was prepared from the current
++		   recipe, patches and port-local sources, before it is used.
++
++		   A work dir without a record, or with a record of other inputs, is
++		   wiped, so that the sources get extracted and patched again. With
++		   -F/--preserve-flags it is reused instead, with a warning."""
++
++		self.parseRecipeFileIfNeeded()
++		self._workDirIsStale = False
++
++		if not os.path.isdir(self.workDir) or not os.listdir(self.workDir):
++			return
++
++		current = self._workDirInputs()
++		record = self._readWorkDirRecord()
++		if record is not None and record['inputs'] == current:
++			info('Work dir %s matches the recipe and patches, reusing it'
++				% self.workDir)
++			return
++
++		if record is None:
++			reason = 'it has no record of the recipe and patches it was ' \
++				'prepared from'
++		else:
++			recorded = dict((name, digest)
++				for name, digest in record['inputs'])
++			currentByName = dict((name, digest) for name, digest in current)
++			changed = sorted(name for name in set(recorded) | set(currentByName)
++				if recorded.get(name) != currentByName.get(name))
++			reason = 'these inputs changed since it was prepared: ' \
++				+ ', '.join(changed or ['order of PATCHES'])
++
++		if getOption('preserveFlags'):
++			warn('-' * 70)
++			warn('REUSING STALE WORK DIR %s' % self.workDir)
++			warn('because of -F/--preserve-flags, although %s.' % reason)
++			warn('The build may not contain the current recipe and patches!')
++			warn('-' * 70)
++			self._workDirIsStale = True
++			return
++
++		self._checkWorkDirCanBeWiped(record)
++
++		info('Wiping work dir %s, as %s' % (self.workDir, reason))
++		self._wipeWorkDir()
++
++	def _checkWorkDirCanBeWiped(self, record):
++		"""Exits with an explanation where wiping the work dir could destroy
++		   something outside of it, or work that only exists in it."""
++
++		# A chroot build mounts /dev (bindfs) and the system packagefs into
++		# the work dir, and unmounts them afterwards. If a build was killed,
++		# they can still be mounted, and removing the work dir recursively
++		# would delete the files of the mounted file systems.
++		mounts = self._mountPointsInWorkDir()
++		if mounts:
++			sysExit('The work dir %s is stale, but it cannot be wiped safely, '
++				'as file systems are still mounted in it:\n\t%s\n'
++				'Unmount them (or reboot), then build again.'
++				% (self.workDir, '\n\t'.join(mounts)))
++
++		# Commits in the work dir sources that were made after the record
++		# was written are a developer's changes that are not in the patchset
++		# yet (extracting the patchset updates the recorded heads). Wiping
++		# would lose them. Uncommitted changes can't be told apart from build
++		# output, so only commits are protected.
++		if record is not None:
++			recordedHeads = record.get('heads') or {}
++			for index, head in sorted(self._sourceHeads().items()):
++				recordedHead = recordedHeads.get(index)
++				if recordedHead and recordedHead != head:
++					sysExit('The work dir %s is stale, but source %s in it has '
++						'commits that are not in the patchset (HEAD %s, '
++						'recorded %s). Extract them with -e first, remove '
++						'the work dir with -c to drop them, or reuse it as is '
++						'with -F.' % (self.workDir, index, head, recordedHead))
++
++	def _mountPointsInWorkDir(self):
++		"""Returns the paths in the work dir that other file systems are
++		   mounted on, without descending into them."""
++
++		mounts = []
++		rootDevice = os.lstat(self.workDir).st_dev
++		for dirPath, dirNames, unusedFileNames in os.walk(self.workDir):
++			for dirName in list(dirNames):
++				path = os.path.join(dirPath, dirName)
++				try:
++					stat = os.lstat(path)
++				except OSError:
++					continue
++				if stat.st_dev != rootDevice or os.path.ismount(path):
++					mounts.append(path)
++					dirNames.remove(dirName)
++
++		# bind mounts within the same file system share its st_dev
++		workDirPrefix = os.path.realpath(self.workDir) + '/'
++		try:
++			with open('/proc/self/mounts', encoding='utf-8') as f:
++				for line in f:
++					fields = line.split()
++					if len(fields) < 2:
++						continue
++					mountPoint = fields[1].replace('\\040', ' ')
++					if (mountPoint.startswith(workDirPrefix)
++							and mountPoint not in mounts):
++						mounts.append(mountPoint)
++		except OSError:
++			pass
++		return mounts
++
++	def _wipeWorkDir(self):
++		"""Removes the contents of the work dir. The dir itself is kept, as it
++		   may be a symlink (or a mount point) set up by the user."""
++
++		for name in os.listdir(self.workDir):
++			path = os.path.join(self.workDir, name)
++			if os.path.isdir(path) and not os.path.islink(path):
++				shutil.rmtree(path)
++			else:
++				os.remove(path)
++
+ 	def purge(self):
+ 		"""Clean the working directory and remove downloads"""
+ 
+@@ -760,6 +988,8 @@ class Port(object):
+ 		# package (as those contain already patched sources)
+ 		for source in self.sources:
+ 			if source.isFromRiggedSourcePackage:
++				info('Not applying PATCHES, the sources come from a rigged '
++					'source package and are patched already')
+ 				return
+ 
+ 		for source in self.sources:
+@@ -836,6 +1066,10 @@ class Port(object):
+ 			archPatchSetFilePath = self.patchesDir + '/' + archPatchSetFileName
+ 			source.extractPatchset(patchSetFilePath, archPatchSetFilePath)
+ 
++		# the commits are in the patchset now, so wiping the work dir after the
++		# patchset change does not lose them
++		self.updateWorkDirRecordHeads()
++
+ 	def build(self, packagesPath, makePackages, hpkgStoragePath):
+ 		"""Build the port and collect the resulting package(s)"""
+ 
+diff --git a/HaikuPorter/Source.py b/HaikuPorter/Source.py
+index 476ba86..cfef2c4 100644
+--- a/HaikuPorter/Source.py
++++ b/HaikuPorter/Source.py
+@@ -13,8 +13,10 @@
+ # -- Modules ------------------------------------------------------------------
+ 
+ import os
++import re
+ import shutil
+-from subprocess import CalledProcessError, check_call, check_output
++from subprocess import (DEVNULL, STDOUT, CalledProcessError, check_call,
++                        check_output)
+ 
+ from .Configuration import Configuration
+ from .Options import getOption
+@@ -291,11 +293,17 @@ class Source(object):
+ 		return False
+ 
+ 	def patch(self, port):
+-		"""Apply any patches to this source"""
++		"""Apply any patches to this source.
+ 
+-		# Check to see if the source has already been patched.
++		   Every patch is logged with its name and result. A patch that does
++		   not apply, or a patchset of which not every patch got applied,
++		   fails the build."""
++
++		# Check to see if the source has already been patched. Port's work
++		# dir record makes sure that this was done with the current PATCHES.
+ 		if port.checkFlag('patchset', self.index) and not getOption('force'):
+-			info('Skipping patchset for ' + self.fetchTargetName)
++			info('Skipping patchset for ' + self.fetchTargetName
++				+ ', it has been applied in this work dir already')
+ 			return
+ 
+ 		if not getOption('noGitRepo'):
+@@ -312,45 +320,118 @@ class Source(object):
+ 			ensureCommandIsAvailable('patch')
+ 
+ 		patched = False
+-		try:
+-			# Apply patches
+-			for patch in self.patches:
+-				if not os.path.exists(patch):
+-					sysExit('patch file "' + patch + '" not found.')
+-
++		count = len(self.patches or [])
++		for number, patch in enumerate(self.patches or [], 1):
++			name = os.path.basename(patch)
++			if not os.path.exists(patch):
++				sysExit('patch file "' + patch + '" not found.')
++
++			info('Applying patch %d/%d "%s" to %s ...'
++				% (number, count, name, self.fetchTargetName))
++			try:
+ 				if getOption('noGitRepo'):
+-					info('Applying patch(set) "%s" ...' % patch)
+-					output = check_output(['patch', '--ignore-whitespace', '-p1', '-i',
+-								patch], cwd=self.sourceDir).decode('utf-8')
++					# --forward: a patch that looks reversed or applied already
++					# is rejected (and fails) instead of being skipped or
++					# applied in reverse after a question on the terminal.
++					# --fuzz=0: like git am and git apply, don't apply hunks
++					# whose context doesn't match, e.g. to other code.
++					output = check_output(['patch', '--ignore-whitespace',
++						'--forward', '--fuzz=0', '-p1', '-i', patch],
++						cwd=self.sourceDir,
++						stdin=DEVNULL, stderr=STDOUT).decode('utf-8')
+ 					info(output)
++					info('Applied patch "%s": OK' % name)
++				elif patch.endswith('.patchset'):
++					self._applyPatchset(patch)
+ 				else:
+-					if patch.endswith('.patchset'):
+-						info('Applying patchset "%s" ...' % patch)
+-						output = check_output(['git', 'am', '--ignore-whitespace', '-3',
+-									'--keep-cr', patch], cwd=self.sourceDir,
+-								   env=self.gitEnv).decode('utf-8')
+-						info(output)
+-					else:
+-						info('Applying patch "%s" ...' % patch)
+-						output = check_output(['git', 'apply', '--ignore-whitespace',
+-									'-p1', '--index', patch],
+-									cwd=self.sourceDir).decode('utf-8')
+-						info(output)
+-						output = check_output(['git', 'commit', '-q', '-m',
+-									'applying patch %s'
+-									% os.path.basename(patch)],
+-								   cwd=self.sourceDir, env=self.gitEnv).decode('utf-8')
+-						info(output)
+-				patched = True
+-		except:
+-			# Don't leave behind half-patched sources.
+-			if patched and not getOption('noGitRepo'):
+-				self.reset()
+-			raise
++					output = check_output(['git', 'apply', '--ignore-whitespace',
++						'-p1', '--index', patch], cwd=self.sourceDir,
++						stderr=STDOUT).decode('utf-8')
++					info(output)
++					output = check_output(['git', 'commit', '-q', '-m',
++						'applying patch %s' % name], cwd=self.sourceDir,
++						env=self.gitEnv, stderr=STDOUT).decode('utf-8')
++					info(output)
++					info('Applied patch "%s": OK' % name)
++			except CalledProcessError as error:
++				output = (error.output or b'').decode('utf-8', 'replace')
++				self._failPatch(port, name, output.strip()
++					or 'exit status %d' % error.returncode)
++			except SystemExit:
++				self._abandonPatching(port)
++				raise
++			patched = True
+ 
+ 		if patched:
+ 			port.setFlag('patchset', self.index)
+ 
++	_patchsetHeaderPattern = re.compile(
++		r'^From [0-9a-f]{40} Mon Sep 17 00:00:00 2001$', re.MULTILINE)
++
++	def _applyPatchset(self, patchset):
++		"""Applies a patchset with git am and checks that every patch in it
++		   became a commit"""
++
++		name = os.path.basename(patchset)
++		with open(patchset, 'rb') as f:
++			expected = len(self._patchsetHeaderPattern.findall(
++				f.read().decode('utf-8', 'replace')))
++
++		base = check_output(['git', 'rev-parse', 'HEAD'],
++			cwd=self.sourceDir).decode('utf-8').strip()
++		output = check_output(['git', 'am', '--ignore-whitespace', '-3',
++			'--keep-cr', patchset], cwd=self.sourceDir, env=self.gitEnv,
++			stderr=STDOUT).decode('utf-8')
++		info(output)
++
++		subjects = check_output(['git', 'log', '--reverse', '--format=%s',
++			base + '..HEAD'], cwd=self.sourceDir).decode('utf-8').splitlines()
++		for number, subject in enumerate(subjects, 1):
++			info('  applied %d/%d: %s' % (number, len(subjects), subject))
++
++		if expected and len(subjects) != expected:
++			sysExit('Patchset "%s" has %d patches, but %d got applied to %s'
++				% (name, expected, len(subjects), self.fetchTargetName))
++		if not subjects:
++			sysExit('Patchset "%s" did not apply any patch to %s'
++				% (name, self.fetchTargetName))
++		info('Applied patchset "%s": OK, %d patches'
++			% (name, len(subjects)))
++
++	def _abandonPatching(self, port):
++		"""Don't leave behind half-patched sources"""
++
++		if getOption('noGitRepo'):
++			# without git the half-patched sources can't be reset, so make
++			# the next run extract them again
++			port.unsetFlag('unpack', self.index)
++			return
++		try:
++			check_output(['git', 'am', '--abort'], cwd=self.sourceDir,
++				stderr=STDOUT)
++		except CalledProcessError:
++			pass  # no git am in progress
++		self.reset()
++
++	def _failPatch(self, port, name, output):
++		self._abandonPatching(port)
++		sysExit('Patch "%s" failed to apply to %s:\n%s'
++			% (name, self.fetchTargetName, output))
++
++	def currentHead(self):
++		"""Returns the commit the sources' implicit git repository is at, or
++		   None if there is none"""
++
++		if (not os.path.isdir(self.sourceDir)
++				or not self._isInGitWorkingDirectory(self.sourceDir)):
++			return None
++		try:
++			return check_output(['git', 'rev-parse', '--verify', '-q', 'HEAD'],
++				cwd=self.sourceDir, stderr=DEVNULL).decode('utf-8').strip() \
++				or None
++		except (CalledProcessError, OSError):
++			return None
++
+ 	def reset(self, resetTarget='ORIGIN'):
+ 		"""Reset source to original state"""
+ 
+diff --git a/tests/test_workdir.py b/tests/test_workdir.py
+new file mode 100644
+index 0000000..83e53dc
+--- /dev/null
++++ b/tests/test_workdir.py
+@@ -0,0 +1,303 @@
++# SPDX-License-Identifier: MIT
++# Distributed under the terms of the MIT License.
++"""Unit tests for the work dir record and patch application: a work dir that
++was prepared from another recipe or patchset must not be built as is, and
++every patch must be applied (and logged) or fail the build."""
++import json
++import logging
++import os
++import subprocess
++import tarfile
++import tempfile
++import types
++
++import pytest
++
++from HaikuPorter import Options
++from HaikuPorter.Port import Port
++from HaikuPorter.Source import Source
++
++_gitIdentity = {
++    'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com',
++    'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.com',
++}
++
++
++@pytest.fixture
++def options(monkeypatch):
++    values = types.SimpleNamespace(force=False, noGitRepo=False,
++        patchFilesOnly=False, preserveFlags=False)
++    monkeypatch.setattr(Options, '__Options__', values, raising=False)
++    return values
++
++
++def _git(cwd, *args):
++    env = dict(os.environ, **_gitIdentity)
++    return subprocess.run(['git'] + list(args), cwd=cwd, env=env, check=True,
++        capture_output=True, text=True).stdout
++
++
++def _writeTarball(path, text):
++    """Writes the foo-1.0 source tarball with a single file, hello.txt"""
++    sourceDir = path.parent / 'tarball-tree' / 'foo-1.0'
++    sourceDir.mkdir(parents=True, exist_ok=True)
++    (sourceDir / 'hello.txt').write_text(text)
++    with tarfile.open(path, 'w:gz') as tar:
++        tar.add(sourceDir, arcname='foo-1.0')
++
++
++def _writePatchset(path, base, changes):
++    """Writes a git format-patch patchset that makes the given changes, one
++    commit each, to a tree with hello.txt containing base"""
++    # outside the port dir: tmp_path is three levels up (foo/patches/)
++    repo = tempfile.mkdtemp(prefix='patchset-repo-',
++        dir=str(path.parent.parent.parent))
++    repo = type(path)(repo)
++    _git(repo, 'init', '-q', '-b', 'main')
++    (repo / 'hello.txt').write_text(base)
++    _git(repo, 'add', '.')
++    _git(repo, 'commit', '-q', '-m', 'import')
++    _git(repo, 'tag', 'ORIGIN')
++    for subject, fileName, text in changes:
++        (repo / fileName).write_text(text)
++        _git(repo, 'add', '.')
++        _git(repo, 'commit', '-q', '-m', subject)
++    path.write_text(_git(repo, 'format-patch', '-kp', '--stdout', 'ORIGIN'))
++
++
++def _makePort(tmp_path, tarballText='hello\n', changes=None):
++    portDir = tmp_path / 'foo'
++    (portDir / 'additional-files').mkdir(parents=True)
++    (portDir / 'patches').mkdir()
++    (portDir / 'foo-1.0.recipe').write_text('REVISION="1"\n')
++    _writeTarball(portDir / 'additional-files' / 'foo-1.0.tar.gz', tarballText)
++    patchset = portDir / 'patches' / 'foo-1.0.patchset'
++    _writePatchset(patchset, tarballText, changes if changes is not None else [
++        ('Add haiku.txt', 'haiku.txt', 'haiku\n'),
++        ('Greet Haiku', 'hello.txt', tarballText + 'haiku\n'),
++    ])
++
++    # Port.__init__ needs a full repository; set what the steps use
++    port = Port.__new__(Port)
++    port.name = port.baseName = 'foo'
++    port.version = '1.0'
++    port.versionedName = 'foo-1.0'
++    port.baseDir = str(portDir)
++    port.workDir = str(tmp_path / 'work-1.0')
++    port.sourceBaseDir = port.workDir + '/sources'
++    port.recipeFilePath = str(portDir / 'foo-1.0.recipe')
++    port.patchesDir = str(portDir / 'patches')
++    port.recipeHasBeenParsed = True
++    port.isMetaPort = False
++    port.definedPhases = []
++
++    source = Source.__new__(Source)
++    source.index = '1'
++    source.uris = ['additional-files/foo-1.0.tar.gz']
++    source.fetchTargetName = 'foo-1.0.tar.gz'
++    source.fetchTarget = str(tmp_path / 'download' / 'foo-1.0.tar.gz')
++    source.portBaseDir = port.baseDir
++    source.sourceFetcher = None
++    source.sourceBaseDir = port.sourceBaseDir
++    source.sourceSubDir = 'foo-1.0'
++    source.sourceExportSubdir = None
++    source.sourceDir = port.sourceBaseDir + '/foo-1.0'
++    source.patches = [str(patchset)]
++    source.gitEnv = dict(_gitIdentity)
++    port.sources = [source]
++    return port
++
++
++def _prepareSources(port):
++    """The steps Main._buildPort runs before building"""
++    port.prepareWorkDir()
++    port.downloadSource()
++    port.unpackSource()
++    port.patchSource()
++    port.writeWorkDirRecord()
++
++
++def _sourceFile(port, name):
++    return open(os.path.join(port.sources[0].sourceDir, name)).read()
++
++
++def test_stale_work_dir_without_record_is_extracted_again(tmp_path, options):
++    port = _makePort(tmp_path)
++    # a work dir as left behind in a base image by an older haikuporter:
++    # flagged as unpacked and patched, but from old sources
++    staleSourceDir = tmp_path / 'work-1.0' / 'sources' / 'foo-1.0'
++    staleSourceDir.mkdir(parents=True)
++    (staleSourceDir / 'hello.txt').write_text('old code\n')
++    for flag in ('flag.unpack', 'flag.patchset', 'flag.build'):
++        (tmp_path / 'work-1.0' / flag).write_text('')
++
++    _prepareSources(port)
++
++    assert _sourceFile(port, 'hello.txt') == 'hello\nhaiku\n'
++    assert _sourceFile(port, 'haiku.txt') == 'haiku\n'
++    assert not port.checkFlag('build')
++    record = json.loads(open(port.workDirRecordFile).read())
++    assert [name for name, digest in record['inputs']] == [
++        'recipe:foo-1.0.recipe', 'patch:1:foo-1.0.patchset',
++        'local-source:1:additional-files/foo-1.0.tar.gz']
++
++
++def test_work_dir_of_another_patchset_is_extracted_again(tmp_path, options,
++        caplog):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    assert not os.path.exists(os.path.join(port.sources[0].sourceDir,
++        'fix.txt'))
++
++    patchset = tmp_path / 'foo' / 'patches' / 'foo-1.0.patchset'
++    patchset.unlink()
++    _writePatchset(patchset, 'hello\n', [
++        ('Add haiku.txt', 'haiku.txt', 'haiku\n'),
++        ('Greet Haiku', 'hello.txt', 'hello\nhaiku\n'),
++        ('Add the fix', 'fix.txt', 'fixed\n'),
++    ])
++    caplog.set_level(logging.INFO, logger='buildLogger')
++    _prepareSources(port)
++
++    assert _sourceFile(port, 'fix.txt') == 'fixed\n'
++    assert 'Wiping work dir %s, as these inputs changed since it was ' \
++        'prepared: patch:1:foo-1.0.patchset' % port.workDir in caplog.text
++
++
++def test_work_dir_of_another_recipe_is_extracted_again(tmp_path, options):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    marker = tmp_path / 'work-1.0' / 'build-output'
++    marker.write_text('')
++
++    (tmp_path / 'foo' / 'foo-1.0.recipe').write_text('REVISION="2"\n')
++    _prepareSources(port)
++
++    assert not marker.exists()
++    assert _sourceFile(port, 'haiku.txt') == 'haiku\n'
++
++
++def test_work_dir_with_matching_record_is_reused(tmp_path, options, caplog):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    marker = tmp_path / 'work-1.0' / 'build-output'
++    marker.write_text('')
++    head = port.sources[0].currentHead()
++
++    caplog.set_level(logging.INFO, logger='buildLogger')
++    _prepareSources(port)
++
++    assert marker.exists()
++    assert port.sources[0].currentHead() == head
++    assert 'matches the recipe and patches, reusing it' in caplog.text
++    assert 'Skipping patchset for foo-1.0.tar.gz' in caplog.text
++
++
++def test_preserve_flags_reuses_a_stale_work_dir_with_a_warning(tmp_path,
++        options, caplog):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    recordBefore = open(port.workDirRecordFile).read()
++    (tmp_path / 'foo' / 'foo-1.0.recipe').write_text('REVISION="2"\n')
++    marker = tmp_path / 'work-1.0' / 'build-output'
++    marker.write_text('')
++
++    options.preserveFlags = True
++    _prepareSources(port)
++
++    assert marker.exists()
++    assert 'REUSING STALE WORK DIR' in caplog.text
++    # the record still says stale, so the next run without -F re-extracts
++    assert open(port.workDirRecordFile).read() == recordBefore
++
++
++def test_commits_not_in_the_patchset_keep_the_work_dir(tmp_path, options):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    sourceDir = port.sources[0].sourceDir
++    with open(os.path.join(sourceDir, 'hello.txt'), 'a') as f:
++        f.write('work in progress\n')
++    _git(sourceDir, 'commit', '-q', '-a', '-m', 'Work in progress')
++    (tmp_path / 'foo' / 'foo-1.0.recipe').write_text('REVISION="2"\n')
++
++    with pytest.raises(SystemExit) as exit:
++        port.prepareWorkDir()
++    assert 'commits that are not in the patchset' in str(exit.value)
++    assert 'work in progress' in _sourceFile(port, 'hello.txt')
++
++    # once extracted, the commits are safe and the work dir can go
++    port.updateWorkDirRecordHeads()
++    port.prepareWorkDir()
++    assert not os.path.exists(sourceDir)
++
++
++def test_patch_that_does_not_apply_fails_the_build(tmp_path, options):
++    port = _makePort(tmp_path, changes=[
++        ('Add haiku.txt', 'haiku.txt', 'haiku\n'),
++    ])
++    # a second patch made against other sources than the tarball's
++    otherPatch = tmp_path / 'foo' / 'patches' / 'foo-1.0-other.patchset'
++    _writePatchset(otherPatch, 'something else\n', [
++        ('Greet Haiku', 'hello.txt', 'something else\nhaiku\n'),
++    ])
++    port.sources[0].patches.append(str(otherPatch))
++
++    with pytest.raises(SystemExit) as exit:
++        _prepareSources(port)
++
++    assert 'Patch "foo-1.0-other.patchset" failed to apply to foo-1.0.tar.gz' \
++        in str(exit.value)
++    assert not port.checkFlag('patchset')
++    # no half-patched sources and no git am left in progress
++    sourceDir = port.sources[0].sourceDir
++    assert not os.path.exists(os.path.join(sourceDir, 'haiku.txt'))
++    assert not os.path.exists(os.path.join(sourceDir, '.git', 'rebase-apply'))
++    assert _git(sourceDir, 'rev-parse', 'HEAD') \
++        == _git(sourceDir, 'rev-parse', 'ORIGIN')
++
++
++def test_patch_that_does_not_apply_fails_without_git(tmp_path, options):
++    options.noGitRepo = True
++    port = _makePort(tmp_path)
++    _writeTarball(tmp_path / 'foo' / 'additional-files' / 'foo-1.0.tar.gz',
++        'not what the patch expects\n')
++    with pytest.raises(SystemExit) as exit:
++        port.downloadSource()
++        port.unpackSource()
++        port.patchSource()
++    assert 'failed to apply' in str(exit.value)
++    assert not port.checkFlag('patchset')
++    # the half-patched sources are extracted again next time
++    assert not port.checkFlag('unpack')
++
++
++def test_applied_patches_are_logged(tmp_path, options, caplog):
++    port = _makePort(tmp_path)
++    caplog.set_level(logging.INFO, logger='buildLogger')
++    _prepareSources(port)
++
++    lines = caplog.text
++    assert 'Applying patch 1/1 "foo-1.0.patchset" to foo-1.0.tar.gz ...' \
++        in lines
++    assert '  applied 1/2: Add haiku.txt' in lines
++    assert '  applied 2/2: Greet Haiku' in lines
++    assert 'Applied patchset "foo-1.0.patchset": OK, 2 patches' in lines
++
++
++def test_work_dir_with_a_mounted_file_system_is_not_wiped(tmp_path, options,
++        monkeypatch):
++    port = _makePort(tmp_path)
++    _prepareSources(port)
++    (tmp_path / 'foo' / 'foo-1.0.recipe').write_text('REVISION="2"\n')
++    # as left behind by a killed chroot build
++    devDir = tmp_path / 'work-1.0' / 'dev'
++    devDir.mkdir()
++    realIsMount = os.path.ismount
++    monkeypatch.setattr(os.path, 'ismount',
++        lambda path: str(path) == str(devDir) or realIsMount(path))
++
++    with pytest.raises(SystemExit) as exit:
++        port.prepareWorkDir()
++    assert 'file systems are still mounted in it' in str(exit.value)
++    assert str(devDir) in str(exit.value)
++    assert os.path.exists(port.sources[0].sourceDir)
+-- 
+2.56.1
+
