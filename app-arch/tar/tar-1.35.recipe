@@ -12,11 +12,12 @@ archives)."
 HOMEPAGE="https://www.gnu.org/software/tar/"
 COPYRIGHT="1990-2018 Free Software Foundation, Inc."
 LICENSE="GNU GPL v3"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://ftpmirror.gnu.org/tar/tar-$portVersion.tar.bz2
 	https://ftp.gnu.org/gnu/tar/tar-$portVersion.tar.bz2"
 CHECKSUM_SHA256="7edb8886a3dc69420a1446e1e2d061922b642f1cf632d2cd0f9ee7e690775985"
 PATCHES="tar-$portVersion.patchset"
+ADDITIONAL_FILES="attr-roundtrip.sh"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -76,9 +77,16 @@ BUILD()
 		yearArg="--disable-year2038"
 	fi
 
+	# The Linux xattr functions (getxattr(), listxattr(), ...) are in
+	# libgnu on Haiku and map Haiku attributes to "user.haiku.<name>#<type>"
+	# xattrs. Without -lgnu configure found <sys/xattr.h> but not the
+	# functions, and "tar --xattrs" said "XATTR support is not available"
+	# (Haiku #12203). (runConfigure splits arguments on spaces: use LIBS.)
+	export LIBS="-lgnu"
 	runConfigure --omit-dirs binDir ./configure --bindir=$commandBinDir \
 		--disable-nls \
 		--disable-gcc-warnings \
+		--with-xattrs \
 		LDFLAGS="-lnetwork" CFLAGS="-D_BSD_SOURCE" \
 		FORCE_UNSAFE_CONFIGURE=1 \
 		$yearArg
@@ -92,6 +100,9 @@ INSTALL()
 
 TEST()
 {
+	# Haiku attributes must survive "tar --xattrs" (Haiku #12203).
+	TMPDIR=$PWD $portDir/additional-files/attr-roundtrip.sh src/tar || return 1
+
 #x86_64
 #testsuite: 23 24 25 55 101 103 108 109 110 114 115 117 120 125 128 131 132 137 138 139 142 146 147 159 161 189 failed
 	make check
