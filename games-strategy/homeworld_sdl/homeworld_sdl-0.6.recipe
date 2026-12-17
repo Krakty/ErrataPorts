@@ -7,11 +7,12 @@ released the source code to the public under license."
 HOMEPAGE="https://gitlab.com/ThibaultLemaire/HomeworldSDL/"
 COPYRIGHT="1999-2000 Sierra On-Line, Inc."
 LICENSE="RE-INC-EULA"
-REVISION="5"
+REVISION="6"
 SOURCE_URI="https://bitbucket.org/extrowerk/homeworld-sdl-haiku/get/e80d5e8c7a73.tar.gz"
 CHECKSUM_SHA256="f098c3f713eca5718433ffb4bc9a7ad71eb7d584cbf9fe9eb3a1266363843bd1"
 SOURCE_DIR="extrowerk-homeworld-sdl-haiku-e80d5e8c7a73"
 PATCHES="homeworld_sdl-$portVersion.patchset"
+ADDITIONAL_FILES="Start_Homeworld_SDL.sh"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -95,15 +96,16 @@ INSTALL()
 	echo "Moving binary into the bin directory"
 	cp homeworld $appsDir/Homeworld_SDL/homeworld_sdl
 	cd ..
-	unzip -o ./Haiku_Extra/Homeworld_Haiku_Start.sh.zip
 	if [ "$targetArchitecture" = x86_64 ]; then
+		# The 64-bit game needs the 64-bit data in HomeworldSDL.big; the
+		# start script links it into the user's data folder.
 		cp ../HomeworldSDL.big $appsDir/Homeworld_SDL/
-		# The game looks for HomeworldSDL.big next to Homeworld.big.
-		sed -i '/^then$/a\
-   ln -sf "$(/bin/finddir B_SYSTEM_APPS_DIRECTORY)/Homeworld_SDL/HomeworldSDL.big" "$(dirname "$FILE")/HomeworldSDL.big"' \
-			Homeworld_Haiku_Start.sh
 	fi
-	cp Homeworld_Haiku_Start.sh $appsDir/Homeworld_SDL/Start_Homeworld_SDL.sh
+	# Start script: checks the data folder (file names in any case),
+	# lists missing files, starts the game in the data folder.
+	cp $portDir/additional-files/Start_Homeworld_SDL.sh \
+		$appsDir/Homeworld_SDL/Start_Homeworld_SDL.sh
+	chmod +x $appsDir/Homeworld_SDL/Start_Homeworld_SDL.sh
 
 	echo "Adding Homeworld_SDL to the Deskbar"
 
@@ -118,17 +120,58 @@ TEST_REQUIRES="
 
 TEST()
 {
-	# Without game data the game must get past its memory setup and stop
-	# at the first missing data file. A 64-bit build without -D_X86_64
-	# aborted in memStartup() with "Bad cookie size" (haikuports#5210).
-	rm -rf test-data && mkdir test-data
-	touch test-data/HW_Music.wxd test-data/HW_comp.vce
+	local script=$portDir/additional-files/Start_Homeworld_SDL.sh
+	local t="$PWD/hw test"
+	rm -rf "$t" && mkdir -p "$t/data" "$t/app"
+
+	# 1. The game itself, with data file names in the wrong case: it must
+	# find the speech and music files in HW_Data and open the .big files
+	# (these fake ones are then rejected as an incompatible version).
+	# 0.6-4 aborted at once with "Bad cookie size" on x86_64, 0.6-5 did
+	# not find HW_Music.wxd (looked in a fixed .../homeworld/override and
+	# compared names case-sensitively).
+	local f
+	for f in HOMEWORLD.BIG update.BIG Hw_Comp.Vce hw_music.WXD; do
+		echo "not real game data" > "$t/data/$f"
+	done
 	local output
-	output=$(HW_Data=$PWD/test-data timeout 60 Haiku/src/homeworld \
-		/settingspath $PWD/test-data/settings 2>&1) || true
+	output=$(cd / && HW_Data="$t/data" timeout 60 \
+		"$OLDPWD/Haiku/src/homeworld" /settingspath "$t/settings" 2>&1) \
+		|| true
 	echo "$output"
-	if echo "$output" | grep -q "Bad cookie size"; then
+	if echo "$output" | grep -q "Bad cookie size\|Unable to open file\|Unable to find required"; then
 		return 1
 	fi
-	echo "$output" | grep -q "Unable to open file: HW_Music.wxd"
+	echo "$output" | grep -q "Incompatible version for required .big file: .*/update.BIG" \
+		|| return 1
+
+	# 2. The start script, with a fake game: missing files are listed and
+	# the game is not started; with all files (any case) the game runs in
+	# the data folder with HW_Data and /settingspath set, also when the
+	# paths contain spaces, and HomeworldSDL.big is linked into the data
+	# folder.
+	rm -rf "$t/data" && mkdir -p "$t/data"
+	touch "$t/app/HomeworldSDL.big" "$t/data/HOMEWORLD.BIG"
+	cat > "$t/app/homeworld_sdl" <<-'EOS'
+		#!/bin/sh
+		echo "started cwd=$PWD HW_Data=$HW_Data args=$*"
+		EOS
+	chmod +x "$t/app/homeworld_sdl"
+	export HW_AppDir="$t/app" HW_Data="$t/data/" HW_Settings="$t/settings" \
+		HW_NoAlert=1
+	output=$(bash "$script" 2>&1) && return 1
+	echo "$output"
+	echo "$output" | grep -q "^ Update.big HW_comp.vce HW_Music.wxd$" \
+		|| return 1
+	echo "$output" | grep -q started && return 1
+	touch "$t/data/Update.Big" "$t/data/hw_comp.vce" "$t/data/HW_MUSIC.WXD"
+	output=$(cd / && bash "$script" -x 2>&1) || return 1
+	echo "$output"
+	[ "$output" = "started cwd=$t/data HW_Data=$t/data args=/settingspath $t/settings -x" ] \
+		|| return 1
+	[ "$(readlink "$t/data/HomeworldSDL.big")" = "$t/app/HomeworldSDL.big" ] \
+		|| return 1
+	[ -d "$t/settings" ] || return 1
+	unset HW_AppDir HW_Data HW_Settings HW_NoAlert
+	echo "Start_Homeworld_SDL.sh: OK"
 }
