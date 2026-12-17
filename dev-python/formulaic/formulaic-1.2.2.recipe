@@ -1,0 +1,59 @@
+SUMMARY="High-performance implementation of Wilkinson formulas for Python"
+DESCRIPTION="Formulaic is a high-performance implementation of Wilkinson formulas for Python. \
+It provides a formula parser and model matrix builder supporting pandas, \
+numpy and sparse (scipy) inputs, and is used by statsmodels for formula handling."
+HOMEPAGE="https://github.com/matthewwardrop/formulaic"
+COPYRIGHT="2020-2025 Matthew Wardrop"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portVersionedName-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="0f84ff49e3fc9dc0e68ab08a0a9427874021aa6c558e66b44dc634a35739b09b"
+
+ARCHITECTURES="any"
+DISABLE_SOURCE_PACKAGE="yes"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	# Allows using dot in sub-package names (eg: "_python3.14" vs "_python314"):
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		interface_meta_$pythonPackage
+		narwhals_$pythonPackage
+		numpy_$pythonPackage
+		pandas_$pythonPackage
+		scipy_$pythonPackage
+		typing_extensions_$pythonPackage
+		wrapt_$pythonPackage
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+		python=python$pythonVersion
+
+		$python -m installer -p $prefix $portName-$portVersion-*-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/$python
+	done
+}
