@@ -1,0 +1,108 @@
+SUMMARY="SDL 1.2 compatibility layer that runs on SDL2"
+DESCRIPTION="sdl12-compat provides the SDL 1.2 API and ABI on top of SDL2. \
+Programs built for SDL 1.2 run unchanged, but use SDL2 for video, audio, \
+input and threads, so they get SDL2's backends and fixes. On systems with \
+OpenGL acceleration SDL 1.2 programs also get scaling and smoother \
+presentation for free.
+
+This package replaces the classic SDL 1.2 library (libsdl): it provides the \
+same library name (libSDL-1.2.so.0), headers and sdl-config, so the two \
+cannot be installed together. The classic library remains available as \
+libsdl; it can be faster than sdl12-compat for 8-bit software rendering \
+without 3D acceleration."
+HOMEPAGE="https://github.com/libsdl-org/sdl12-compat"
+COPYRIGHT="1997-2026 Sam Lantinga"
+LICENSE="Zlib"
+REVISION="1"
+SOURCE_URI="https://github.com/libsdl-org/sdl12-compat/archive/release-$portVersion.tar.gz"
+CHECKSUM_SHA256="40ec5f0bab13a217ffae7aab0c450f1f798761e91fb185051b5211925c9da11a"
+SOURCE_FILENAME="sdl12-compat-$portVersion.tar.gz"
+SOURCE_DIR="sdl12-compat-release-$portVersion"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+# libsdl provides libSDL-1.2.so.0 as version 0.11.4; keep its versioning
+# scheme so that everything built against libsdl resolves.
+libVersion="0.11.78"
+libVersionCompat="$libVersion compat >= 0"
+
+PROVIDES="
+	sdl12_compat$secondaryArchSuffix = $portVersion
+	lib:libSDL_1.2$secondaryArchSuffix = $libVersionCompat
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	lib:libSDL2_2.0$secondaryArchSuffix
+	"
+CONFLICTS="
+	libsdl$secondaryArchSuffix
+	"
+
+PROVIDES_devel="
+	sdl12_compat${secondaryArchSuffix}_devel = $portVersion
+	cmd:sdl_config$secondaryArchSuffix = $portVersion compat >= 1.2
+	devel:libSDL$secondaryArchSuffix = 1.2_$libVersion compat >= 1.2_0
+	devel:libSDL_1.2$secondaryArchSuffix = $libVersionCompat
+	devel:libSDLmain$secondaryArchSuffix = 1.2_$libVersion compat >= 1.2_0
+	"
+REQUIRES_devel="
+	sdl12_compat$secondaryArchSuffix == $portVersion base
+	"
+CONFLICTS_devel="
+	libsdl${secondaryArchSuffix}_devel
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	devel:libSDL2$secondaryArchSuffix
+	"
+BUILD_PREREQUIRES="
+	cmd:cmake
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	"
+
+defineDebugInfoPackage sdl12_compat$secondaryArchSuffix \
+	"$libDir"/libSDL-1.2.so.$portVersion
+
+BUILD()
+{
+	# SDL2 is loaded with dlopen() at run time, by its soname.
+	cmake -Bbuild -DCMAKE_BUILD_TYPE=Release \
+		$cmakeDirArgs \
+		-DSDL12TESTS=ON \
+		-DSDL12DEVEL=ON
+	make -C build $jobArgs
+}
+
+INSTALL()
+{
+	make -C build install
+
+	# programs ask pkg-config for "sdl"; sdl12_compat.pc says it provides
+	# it, but pkg-config looks files up by name
+	ln -s sdl12_compat.pc "$libDir"/pkgconfig/sdl.pc
+
+	prepareInstalledDevelLibs \
+		libSDL libSDL-1.2 \
+		libSDLmain
+	fixPkgconfig
+	fixDevelopLibDirReferences "$binDir"/sdl-config
+
+	packageEntries devel \
+		"$developDir" "$binDir"/sdl-config \
+		"$dataDir"
+}
+
+TEST()
+{
+	# The test programs that need no display or audio device. Each one
+	# loads SDL2 through sdl12-compat, so this checks the whole chain.
+	cd build/test
+	./testver
+	./testplatform
+	./testerror < /dev/null
+	./testtimer
+	./testthread
+}
