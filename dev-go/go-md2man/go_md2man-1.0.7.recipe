@@ -7,7 +7,7 @@ COPYRIGHT="2017 Brian Goff
 	2017 Russ Ross"
 LICENSE="MIT
 	BSD (2-clause)"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/cpuguy83/go-md2man/archive/v$portVersion.tar.gz"
 CHECKSUM_SHA256="108e4503fed96aa33fc89e98f8cca8f0ac2c3f79d272999463bacdaedf3606ac"
 SOURCE_DIR="go-md2man-$portVersion"
@@ -54,7 +54,10 @@ BUILD()
 	cp -R -s $(pwd)/* $GOPATH/src/github.com/cpuguy83/go-md2man
 	cp -R -s $(pwd)/vendor/* $GOPATH/src
 
-	go get github.com/cpuguy83/go-md2man
+	# GOPATH mode with the vendored blackfriday: "go get" would fetch (module
+	# mode is the default) and the chroot has no network
+	export GO111MODULE=off GOPROXY=off
+	go install github.com/cpuguy83/go-md2man
 }
 
 INSTALL()
