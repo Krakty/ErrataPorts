@@ -1,0 +1,249 @@
+From 1038d122c0beb6bd339e26ad6dbea1c8879d5c6f Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 12:38:50 -0600
+Subject: Close the setup windows' child windows with them
+
+The Fonts and Advanced settings windows of the paper setup window and
+the Document information window of the job setup window got pointers
+into their parent (its Fonts object, settings messages) and were left
+open when the parent closed. Closing the paper setup window with its
+close button while a child was open (Haiku #12058) deleted the parent's
+data under the child, and config_page()/config_job() returned with the
+child still running, so print_addon_server unloaded the add-on under a
+live window: crashes in the child or in print_addon_server.
+
+Track the child windows with BMessengers (one of each kind, a second
+click activates it), quit them in the parent's destructor before its
+data goes, and make the close button act like Cancel (QuitRequested()
+releases Go() and returns false) so the window is always quit from Go(),
+which waits for it, before the setup function returns.
+---
+ source/JobSetupWindow.cpp  | 50 +++++++++++++++++++++++++++++--
+ source/JobSetupWindow.h    |  2 ++
+ source/PageSetupWindow.cpp | 60 ++++++++++++++++++++++++++++++++++++--
+ source/PageSetupWindow.h   |  3 ++
+ 4 files changed, 110 insertions(+), 5 deletions(-)
+
+diff --git a/source/JobSetupWindow.cpp b/source/JobSetupWindow.cpp
+index af2176c..cab6f86 100644
+--- a/source/JobSetupWindow.cpp
++++ b/source/JobSetupWindow.cpp
+@@ -52,6 +52,48 @@ static const char* includeKeys[] = {
+ };
+ 
+ // --------------------------------------------------
++// Child windows (Fonts, Advanced settings, Document information) point into
++// this window's data and run code of this add-on: close them before this
++// window goes away (print_addon_server unloads the add-on after setup).
++static void
++quit_child_window(BMessenger& messenger)
++{
++	BLooper* looper = NULL;
++	if (messenger.LockTarget()) {
++		messenger.Target(&looper);
++		if (looper != NULL)
++			looper->Quit();
++	}
++	messenger = BMessenger();
++}
++
++
++static void
++show_child_window(BMessenger& messenger, BWindow* (*create)(void*), void* data)
++{
++	BLooper* looper = NULL;
++	if (messenger.LockTarget()) {
++		messenger.Target(&looper);
++		BWindow* window = dynamic_cast<BWindow*>(looper);
++		if (window != NULL)
++			window->Activate();
++		if (looper != NULL)
++			looper->Unlock();
++		return;
++	}
++	BWindow* window = create(data);
++	messenger = BMessenger(window);
++	window->Show();
++}
++
++
++static BWindow*
++create_doc_info_window(void* docInfo)
++{
++	return new DocInfoWindow((BMessage*)docInfo);
++}
++
++
+ JobSetupWindow::JobSetupWindow(BMessage *msg, const char * printerName)
+ 	:	HWindow(BRect(0, 0, 100, 100), "Job setup",
+ 			B_TITLED_WINDOW_LOOK,
+@@ -180,6 +222,7 @@ JobSetupWindow::UpdateJobMessage()
+ // --------------------------------------------------
+ JobSetupWindow::~JobSetupWindow()
+ {
++	quit_child_window(fDocInfoWindow);
+ 	delete_sem(fExitSem);
+ }
+ 
+@@ -188,8 +231,10 @@ JobSetupWindow::~JobSetupWindow()
+ bool
+ JobSetupWindow::QuitRequested()
+ {
++	// Same as Cancel: Go() quits the window (and its child window) before
++	// returning to the print_addon_server.
+ 	release_sem(fExitSem);
+-	return true;
++	return false;
+ }
+ 
+ 
+@@ -219,7 +264,8 @@ JobSetupWindow::MessageReceived(BMessage *msg)
+ 			break;
+ 
+ 		case DOC_INFO_MSG:
+-			(new DocInfoWindow(&fDocInfo))->Show();
++			show_child_window(fDocInfoWindow, create_doc_info_window,
++				&fDocInfo);
+ 			break;
+ 
+ 		default:
+diff --git a/source/JobSetupWindow.h b/source/JobSetupWindow.h
+index 5895ff7..e346491 100644
+--- a/source/JobSetupWindow.h
++++ b/source/JobSetupWindow.h
+@@ -33,6 +33,7 @@ THE SOFTWARE.
+ #define JOBSETUPWINDOW_H
+ 
+ #include <InterfaceKit.h>
++#include <Messenger.h>
+ #include "BlockingWindow.h"
+ #include "PrintUtils.h"
+ 
+@@ -71,6 +72,7 @@ private:
+ 	status_t				fResult;
+ 	BMessage				*fSetupMsg;
+ 	BMessage                fDocInfo;
++	BMessenger              fDocInfoWindow;
+ 	BRadioButton			*fAll;
+ 	BRadioButton			*fRange;
+ 	BTextControl			*fFrom;
+diff --git a/source/PageSetupWindow.cpp b/source/PageSetupWindow.cpp
+index ec3b867..685b594 100644
+--- a/source/PageSetupWindow.cpp
++++ b/source/PageSetupWindow.cpp
+@@ -92,6 +92,55 @@ static struct
+ static const char *pdf_compatibility[] = { "1.3", "1.4", NULL };
+ 
+ 
++// Child windows (Fonts, Advanced settings, Document information) point into
++// this window's data and run code of this add-on: close them before this
++// window goes away (print_addon_server unloads the add-on after setup).
++static void
++quit_child_window(BMessenger& messenger)
++{
++	BLooper* looper = NULL;
++	if (messenger.LockTarget()) {
++		messenger.Target(&looper);
++		if (looper != NULL)
++			looper->Quit();
++	}
++	messenger = BMessenger();
++}
++
++
++static void
++show_child_window(BMessenger& messenger, BWindow* (*create)(void*), void* data)
++{
++	BLooper* looper = NULL;
++	if (messenger.LockTarget()) {
++		messenger.Target(&looper);
++		BWindow* window = dynamic_cast<BWindow*>(looper);
++		if (window != NULL)
++			window->Activate();
++		if (looper != NULL)
++			looper->Unlock();
++		return;
++	}
++	BWindow* window = create(data);
++	messenger = BMessenger(window);
++	window->Show();
++}
++
++
++static BWindow*
++create_fonts_window(void* fonts)
++{
++	return new FontsWindow((Fonts*)fonts);
++}
++
++
++static BWindow*
++create_advanced_window(void* settings)
++{
++	return new AdvancedSettingsWindow((BMessage*)settings);
++}
++
++
+ PageSetupWindow::PageSetupWindow(BMessage *msg, const char *printerName)
+ 	: HWindow(BRect(0, 0, 200, 100), "Paper setup", B_TITLED_WINDOW_LOOK,
+  		B_MODAL_APP_WINDOW_FEEL,
+@@ -259,6 +308,8 @@ PageSetupWindow::PageSetupWindow(BMessage *msg, const char *printerName)
+ 
+ PageSetupWindow::~PageSetupWindow()
+ {
++	quit_child_window(fFontsWindow);
++	quit_child_window(fAdvancedWindow);
+ 	delete_sem(fExitSem);
+ 	delete fFonts;
+ }
+@@ -304,11 +355,12 @@ PageSetupWindow::MessageReceived(BMessage *msg)
+ 		}	break;
+ 
+ 		case FONTS_MSG: {
+-			(new FontsWindow(fFonts))->Show();
++			show_child_window(fFontsWindow, create_fonts_window, fFonts);
+ 		}	break;
+ 
+ 		case ADVANCED_MSG: {
+-			(new AdvancedSettingsWindow(&fAdvancedSettings))->Show();
++			show_child_window(fAdvancedWindow, create_advanced_window,
++				&fAdvancedSettings);
+ 		}	break;
+ 
+ 		default:
+@@ -321,8 +373,10 @@ PageSetupWindow::MessageReceived(BMessage *msg)
+ bool
+ PageSetupWindow::QuitRequested()
+ {
++	// Same as Cancel: Go() quits the window (and its child windows) before
++	// returning to the print_addon_server.
+ 	release_sem(fExitSem);
+-	return true;
++	return false;
+ }
+ 
+ 
+diff --git a/source/PageSetupWindow.h b/source/PageSetupWindow.h
+index 005cbf2..e23f11b 100644
+--- a/source/PageSetupWindow.h
++++ b/source/PageSetupWindow.h
+@@ -37,6 +37,7 @@ THE SOFTWARE.
+ 
+ 
+ #include <Message.h>
++#include <Messenger.h>
+ #include <String.h>
+ 
+ 
+@@ -81,6 +82,8 @@ private:
+ 	BSlider*		fPDFCompressionSlider;
+ 	Fonts*			fFonts;
+ 	BMessage		fAdvancedSettings;
++	BMessenger		fFontsWindow;
++	BMessenger		fAdvancedWindow;
+ 	MarginView * 	fMarginView;
+ 
+ 	// used for saving settings
+-- 
+2.56.1
+
