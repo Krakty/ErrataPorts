@@ -885,3 +885,60 @@ index 1c388f9..5046034 100644
 -- 
 2.56.1
 
+From f07d91e3b906f55576316c91f8d95e284a52c0a2 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:55:08 -0600
+Subject: [PATCH] Use the typed character for the key code
+
+The key code of a key event came from the key's position on a US
+keyboard (platformHaikuScanCodes). With another keymap that is a
+different character than the one typed: with the French keymap the key
+right of 0 types ')' but was reported as Qt::Key_Minus, and Qalculate,
+which looks at key(), inserted a minus. When the key types one printable
+character, use that character's key code, as Qt does on other
+platforms; keys that type nothing or a control character keep the code
+from the scan code table.
+---
+ src/platform/qhaikuwindow.cpp | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/platform/qhaikuwindow.cpp b/src/platform/qhaikuwindow.cpp
+index dfbd9b7..c62afad 100644
+--- a/src/platform/qhaikuwindow.cpp
++++ b/src/platform/qhaikuwindow.cpp
+@@ -100,6 +100,23 @@ static uint32 translateKeyCode(uint32 key)
+ }
+ 
+ 
++// The key code of a key that types a printable character is that
++// character, as on the other platforms, not the key at that position on a US
++// keyboard: with a French keymap the key right of 0 types ')' and must be
++// Qt::Key_ParenRight, not Qt::Key_Minus. Keys that type nothing or a control
++// character (Enter, Tab, arrows, function keys, Control combinations) keep
++// the code from the scan code table.
++static uint32 keyCodeFromText(const QString &text, uint32 scanCodeKey)
++{
++	if (text.size() != 1)
++		return scanCodeKey;
++	QChar c = text.at(0);
++	if (c.unicode() < 0x20 || c.unicode() == 0x7f)
++		return scanCodeKey;
++	return c.toUpper().unicode();
++}
++
++
+ static bool focusWindowChangeQueued(const QWindow *window)
+ {
+     QWindowSystemInterfacePrivate::FocusWindowEvent *systemEvent =
+@@ -176,7 +193,7 @@ void QtHaikuWindow::DispatchMessage(BMessage *msg, BHandler *handler)
+ 				const char* bytes;
+ 				if(msg->FindString("bytes", &bytes) == B_OK)
+ 					text = QString::fromUtf8(bytes);
+-				uint32 qt_keycode = translateKeyCode(key);
++				uint32 qt_keycode = keyCodeFromText(text, translateKeyCode(key));
+ 				if (qt_keycode == Qt::Key_Print)
+ 					break;
+ 				if (qt_keycode == Qt::Key_Tab && modifiers & B_CONTROL_KEY)
+-- 
+2.56.1
+
