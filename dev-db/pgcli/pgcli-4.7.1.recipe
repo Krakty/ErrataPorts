@@ -1,0 +1,82 @@
+SUMMARY="A PostgreSQL client with auto-completion and syntax highlighting"
+DESCRIPTION="pgcli is a command line interface for PostgreSQL with auto-completion and \
+syntax highlighting. It completes SQL keywords and the tables, views and \
+columns of the database it is connected to, highlights the query as it is \
+typed, supports psql's backslash commands (\\d, \\dt, \\l, ...), and shows \
+results in tables, with paging for long output."
+HOMEPAGE="https://www.pgcli.com/
+	https://github.com/dbcli/pgcli"
+COPYRIGHT="2014-2025 dbcli"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/$portName/$portName-$portVersion-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="601a493b8fafbc0bd1ab437c39a1394cb882b170c5831a0cde50fdb0ceb24a0d"
+
+ARCHITECTURES="any"
+
+pythonVersion=3.14
+pythonPackage=python${pythonVersion//.}
+
+PROVIDES="
+	pgcli = $portVersion
+	cmd:pgcli = $portVersion
+	"
+REQUIRES="
+	haiku
+	cmd:python$pythonVersion
+	cli_helpers_$pythonPackage
+	click_$pythonPackage >= 8.3.1
+	configobj_$pythonPackage
+	pgspecial_$pythonPackage
+	prompt_toolkit_$pythonPackage
+	psycopg_$pythonPackage
+	pygments_$pythonPackage
+	sqlparse_$pythonPackage
+	tzlocal_$pythonPackage
+	"
+
+BUILD_REQUIRES="
+	haiku_devel
+	installer_$pythonPackage
+	"
+BUILD_PREREQUIRES="
+	cmd:python$pythonVersion
+	"
+
+TEST_REQUIRES="
+	cli_helpers_$pythonPackage
+	click_$pythonPackage >= 8.3.1
+	configobj_$pythonPackage
+	pgspecial_$pythonPackage
+	prompt_toolkit_$pythonPackage
+	psycopg_$pythonPackage
+	pygments_$pythonPackage
+	sqlparse_$pythonPackage
+	tabulate_$pythonPackage
+	tzlocal_$pythonPackage
+	wcwidth_$pythonPackage
+	lib:libpq
+	"
+
+INSTALL()
+{
+	python$pythonVersion -m installer -p $prefix \
+		$portName-$portVersion-py3-none-any.whl
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from; no server is needed
+	# for the version, the completer and the SQL helpers
+	export PYTHONPATH="$PWD/$portName-$portVersion-py3-none-any.whl"
+	python$pythonVersion -m pgcli.main --version
+	python$pythonVersion -c "
+from pgcli.pgcompleter import PGCompleter
+from pgcli.packages.sqlcompletion import suggest_type
+s = suggest_type('SELECT * FROM ', 'SELECT * FROM ')
+print(s)
+assert any(type(x).__name__ in ('Table', 'Schema', 'FromClauseItem') for x in s)
+c = PGCompleter()
+print(len(c.keywords), 'keywords')
+"
+}
