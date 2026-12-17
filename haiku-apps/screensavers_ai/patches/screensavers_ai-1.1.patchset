@@ -1,0 +1,162 @@
+From ef2312aec6a5d605cffab377e005cb81d936fa29 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 17:01:06 +0000
+Subject: [PATCH] Render GL frames without overriding BGLView::Draw(BRect)
+
+With libglvnd's BGLView (Mesa 26), SwapBuffers() only hands the frame
+to the view and invalidates it; BGLView::Draw(BRect) puts it on screen.
+3D Pipes, Dark City, Starfield and ZX LOAD replaced that hook with their
+own rendering, so their frames never reached the screen (a plain white
+or black view). Rename their rendering methods to Render(), called from
+the screen saver's Draw().
+
+Lava Lamp created its metaballs texture in the constructor, when no GL
+context is current: the texture kept the default mipmap filter, stayed
+incomplete and the full-view quad was drawn plain white. Create it in
+AttachedToWindow() with the context locked, and chain to
+BGLView::AttachedToWindow() so the renderer gets the view size.
+---
+ 3d Pipes/3d_pipes.cpp             | 6 +++---
+ Dark City/dark_city.cpp           | 4 ++--
+ Lava Lamp/LavaLamp.cpp            | 3 ++-
+ Starfield/Starfield.cpp           | 4 ++--
+ ZX LOAD/ZXSpectrumGLView.cpp      | 2 +-
+ ZX LOAD/ZXSpectrumGLView.h        | 2 +-
+ ZX LOAD/ZXSpectrumScreenSaver.cpp | 2 +-
+ 7 files changed, 12 insertions(+), 11 deletions(-)
+
+diff --git a/3d Pipes/3d_pipes.cpp b/3d Pipes/3d_pipes.cpp
+index 1d77b67..327ebb7 100644
+--- a/3d Pipes/3d_pipes.cpp	
++++ b/3d Pipes/3d_pipes.cpp	
+@@ -64,7 +64,7 @@ class PipesGLView : public BGLView {
+ public:
+     PipesGLView(BRect frame);
+     void AttachedToWindow() override;
+-    void Draw(BRect updateRect);
++    void Render();
+     void SetParameters(int32 pipeCount, float segmentLength, float pipeRadius);
+ 
+ private:
+@@ -206,7 +206,7 @@ void PipesGLView::AttachedToWindow() {
+     UnlockGL();
+ }
+ 
+-void PipesGLView::Draw(BRect updateRect) {
++void PipesGLView::Render() {
+     LockGL();
+ 
+     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+@@ -463,7 +463,7 @@ status_t PipesScreenSaver::StartSaver(BView* view, bool preview) {
+ 
+ void PipesScreenSaver::Draw(BView* view, int32 frame) {
+     if (fGLView) {
+-        fGLView->Draw(view->Bounds());
++        fGLView->Render();
+     }
+ }
+ 
+diff --git a/Dark City/dark_city.cpp b/Dark City/dark_city.cpp
+index d7175f5..68258b8 100644
+--- a/Dark City/dark_city.cpp	
++++ b/Dark City/dark_city.cpp	
+@@ -238,7 +238,7 @@ public:
+         UnlockGL();
+     }
+ 
+-    void Draw(BRect updateRect) {
++    void Render() {
+         LockGL();
+         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 
+@@ -644,7 +644,7 @@ status_t CityScreenSaver::StartSaver(BView* view, bool preview) {
+ 
+ void CityScreenSaver::Draw(BView* view, int32 frame) {
+     if (fGLView) {
+-        fGLView->Draw(view->Bounds());
++        fGLView->Render();
+     }
+ }
+ 
+diff --git a/Lava Lamp/LavaLamp.cpp b/Lava Lamp/LavaLamp.cpp
+index 7e49382..76b3aa0 100644
+--- a/Lava Lamp/LavaLamp.cpp	
++++ b/Lava Lamp/LavaLamp.cpp	
+@@ -523,11 +523,12 @@ LavaLampGLView::LavaLampGLView(BRect frame, bool preview)
+ 
+     initBlobs();
+     initBubbles();
+-    createTexture();
+ }
+ 
+ void LavaLampGLView::AttachedToWindow() {
++    BGLView::AttachedToWindow();
+     LockGL();
++    createTexture();
+     glViewport(0, 0, fWidth, fHeight);
+     glMatrixMode(GL_PROJECTION);
+     glLoadIdentity();
+diff --git a/Starfield/Starfield.cpp b/Starfield/Starfield.cpp
+index 051b705..ec9acd7 100644
+--- a/Starfield/Starfield.cpp
++++ b/Starfield/Starfield.cpp
+@@ -111,7 +111,7 @@ public:
+         UnlockGL();
+     }
+ 
+-	void Draw(BRect updateRect) override {
++	void Render() {
+ 		LockGL();
+ 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 		
+@@ -503,7 +503,7 @@ status_t StarfieldScreenSaver::StartSaver(BView* view, bool preview) {
+ 
+ void StarfieldScreenSaver::Draw(BView* view, int32 frame) {
+     if (fGLView) {
+-        fGLView->Draw(view->Bounds());
++        fGLView->Render();
+     }
+ }
+ 
+diff --git a/ZX LOAD/ZXSpectrumGLView.cpp b/ZX LOAD/ZXSpectrumGLView.cpp
+index 417889f..e67dc9d 100644
+--- a/ZX LOAD/ZXSpectrumGLView.cpp	
++++ b/ZX LOAD/ZXSpectrumGLView.cpp	
+@@ -250,7 +250,7 @@ void ZXSpectrumGLView::SetupBuffers() {
+     glBindVertexArray(0);
+ }
+ 
+-void ZXSpectrumGLView::Draw(BRect updateRect) {
++void ZXSpectrumGLView::Render() {
+     LockGL();
+     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+     
+diff --git a/ZX LOAD/ZXSpectrumGLView.h b/ZX LOAD/ZXSpectrumGLView.h
+index d5f1e62..73ad426 100644
+--- a/ZX LOAD/ZXSpectrumGLView.h	
++++ b/ZX LOAD/ZXSpectrumGLView.h	
+@@ -45,7 +45,7 @@ public:
+     ZXSpectrumGLView(BRect frame, bool preview);
+     ~ZXSpectrumGLView();
+     void AttachedToWindow() override;
+-    void Draw(BRect updateRect) override;
++    void Render();
+     void FrameResized(float width, float height) override;
+ 
+     void SetImageSource(ImageSource source) { fImageSource = source; }
+diff --git a/ZX LOAD/ZXSpectrumScreenSaver.cpp b/ZX LOAD/ZXSpectrumScreenSaver.cpp
+index a641630..d6922d4 100644
+--- a/ZX LOAD/ZXSpectrumScreenSaver.cpp	
++++ b/ZX LOAD/ZXSpectrumScreenSaver.cpp	
+@@ -50,7 +50,7 @@ status_t ZXSpectrumScreenSaver::StartSaver(BView* view, bool preview) {
+ 
+ void ZXSpectrumScreenSaver::Draw(BView* view, int32 frame) {
+     if (fGLView) {
+-        fGLView->Draw(view->Bounds());
++        fGLView->Render();
+     }
+ }
+ 
+-- 
+2.54.0
+
