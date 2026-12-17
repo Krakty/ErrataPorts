@@ -12,10 +12,11 @@ COPYRIGHT="2003-2012 Justin Karneges
 	2013-2017 Ivan Romanov
 	2026 KDE Organisation"
 LICENSE="GNU LGPL v2.1"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="http://download.kde.org/stable/qca/$portVersion/qca-$portVersion.tar.xz"
 CHECKSUM_SHA256="d4a2b3aa0272d73ea0c4cd2140960177fa34ddc2030e59a48ecfb80c757572c3"
 SOURCE_DIR="qca-$portVersion"
+PATCHES="qca-$portVersion.patchset"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
