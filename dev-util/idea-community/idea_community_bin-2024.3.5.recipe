@@ -4,7 +4,7 @@ software."
 HOMEPAGE="https://www.jetbrains.com/idea/"
 COPYRIGHT="2025 JetBrains s.r.o."
 LICENSE="Apache v2"
-REVISION="2"
+REVISION="3"
 buildVersion="243.26053.27"
 SOURCE_URI="https://download.jetbrains.com/idea/ideaIC-$portVersion.tar.gz#noarchive"
 CHECKSUM_SHA256="8a287528d830e6cdec2ded13c974c39a35b7555243c22d8b83113c96c26630aa"
@@ -25,6 +25,9 @@ REQUIRES="
 	java:environment == 17
 	"
 
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 BUILD_PREREQUIRES="
 	"
 

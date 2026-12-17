@@ -4,7 +4,7 @@ dynamic library, and a C header to be used by any C (and C-compatible) software.
 HOMEPAGE="https://github.com/lu-zero/cargo-c"
 COPYRIGHT="2019-present Luca Barbato"
 LICENSE="MIT"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://codeberg.org/Begasus/HaikuTestDrive/raw/branch/master/packages/cargo_c_x86-0.10.3-2-x86_gcc2.hpkg#noarchive"
 CHECKSUM_SHA256="bba3f540d828cae20b08c98d657f7b91995ccfbb62b49c2d821e43eaf9ab3482"
 SOURCE_DIR=""
@@ -35,6 +35,10 @@ defineDebugInfoPackage cargo_c$secondaryArchSuffix \
 	$prefix/bin/cargo-cbuild \
 	$prefix/bin/cargo-cinstall \
 	$prefix/bin/cargo-ctest
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 
 BUILD()
 {
