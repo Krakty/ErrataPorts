@@ -70,3 +70,46 @@ index e598a7b..da52c32 100644
 -- 
 2.37.3
 
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 16:40:00 +0000
+Subject: isc: select: skip descriptors that are not ready
+
+With the select() backend, process_fds() called process_fd() for every
+descriptor below maxfd, ready or not, and process_fd() asserts
+REQUIRE(readable || writeable). A TCP socket that was still connecting
+when another descriptor woke the watcher aborted dig (dig +tcp, dig any).
+
+diff --git a/lib/isc/unix/socket.c b/lib/isc/unix/socket.c
+--- a/lib/isc/unix/socket.c
++++ b/lib/isc/unix/socket.c
+@@ -3305,11 +3305,23 @@
+ 	REQUIRE(maxfd <= (int)thread->manager->maxsocks);
+ 
+ 	for (i = 0; i < maxfd; i++) {
++		bool readable, writeable;
++
+ 		if (i == thread->pipe_fds[0] || i == thread->pipe_fds[1]) {
+ 			continue;
+ 		}
+-		process_fd(thread, i, FD_ISSET(i, readfds),
+-			   FD_ISSET(i, writefds));
++		readable = FD_ISSET(i, readfds);
++		writeable = FD_ISSET(i, writefds);
++		/*
++		 * select() reports only the descriptors that are ready.
++		 * Skip the others: process_fd() requires at least one
++		 * event, and a TCP socket that is still connecting while
++		 * another descriptor wakes the watcher would abort.
++		 */
++		if (!readable && !writeable) {
++			continue;
++		}
++		process_fd(thread, i, readable, writeable);
+ 	}
+ }
+ #endif /* ifdef USE_KQUEUE */
+-- 
+2.37.3
