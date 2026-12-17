@@ -1739,3 +1739,88 @@ index 07225f8..c965e12 100644
 -- 
 2.56.1
 
+From 081e5f17edf073030c675c90d924e802bab8629b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:51:34 -0600
+Subject: [PATCH] PackageRepository: copy packages where hard links are not
+ supported
+
+--create-package-repository hard-linked every package into the
+repository's packages/ dir, which fails on BFS ("Operation not
+allowed"), so a repository could not be created on Haiku itself. Copy
+the package when linking fails.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/PackageRepository.py | 11 ++++++++++-
+ tests/test_port.py               | 27 +++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/HaikuPorter/PackageRepository.py b/HaikuPorter/PackageRepository.py
+index 666ea06..754ff37 100644
+--- a/HaikuPorter/PackageRepository.py
++++ b/HaikuPorter/PackageRepository.py
+@@ -18,6 +18,15 @@ from .Options import getOption
+ from .PackageInfo import PackageInfo
+ from .Utils import info, prefixLines, sysExit, versionCompare, warn
+ 
++
++def linkOrCopyFile(source, target):
++	"""Hard-links source to target, or copies it where the file system has
++	   no hard links (BFS)."""
++	try:
++		os.link(source, target)
++	except OSError:
++		shutil.copy2(source, target)
++
+ # -- PackageRepository class --------------------------------------------------
+ 
+ class PackageRepository(object):
+@@ -204,7 +213,7 @@ class PackageRepository(object):
+ 			if not self.isPackageLocal(package.path):
+ 				continue
+ 
+-			os.link(package.path,
++			linkOrCopyFile(package.path,
+ 				os.path.join(repoPackagesPath, self.packageName(package.path)))
+ 
+ 			localPackages.append(package.path)
+diff --git a/tests/test_port.py b/tests/test_port.py
+index c965e12..75075f3 100644
+--- a/tests/test_port.py
++++ b/tests/test_port.py
+@@ -367,3 +367,30 @@ def test_own_search_paths_map_into_the_packaging_dir(tmp_path):
+     assert policy._packageDirForRpathEntry(
+         '$ORIGIN/lib', os.path.join(packagingDir, 'apps/Falkon')) \
+         == os.path.join(packagingDir, 'apps/Falkon/lib')
++
++
++# -- package repository ---------------------------------------------------------
++
++import errno
++
++import HaikuPorter.PackageRepository as PackageRepositoryModule
++
++
++@pytest.mark.parametrize('canLink', [True, False])
++def test_repository_packages_are_linked_or_copied(tmp_path, monkeypatch,
++        canLink):
++    source = tmp_path / 'foo-1.0-1-x86_64.hpkg'
++    source.write_bytes(b'hpkg')
++    target = tmp_path / 'repo' / source.name
++    target.parent.mkdir()
++    if not canLink:
++        # BFS has no hard links
++        def link(source, target):
++            raise OSError(errno.EPERM, 'Operation not allowed')
++        monkeypatch.setattr(PackageRepositoryModule.os, 'link', link)
++
++    PackageRepositoryModule.linkOrCopyFile(str(source), str(target))
++
++    assert target.read_bytes() == b'hpkg'
++    assert (os.stat(str(target)).st_ino == os.stat(str(source)).st_ino) \
++        == canLink
+-- 
+2.56.1
+
