@@ -133,3 +133,98 @@ index 8b0ae91..65b5874 100644
 -- 
 2.42.1
 
+
+
+From 9153db3e6c24cd442e892cf27c4eee100730ccb8 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:45:25 -0600
+Subject: Read sector size and disk size from the Haiku device geometry
+
+On Haiku none of the platform ioctls are compiled in: GetBlockSize()
+printed an error with whatever errno was left over, and DiskSize() fell
+back to fstat(), which gives 0 for a raw disk device, so gdisk refused
+every /dev/disk/.../raw device with "Disk is too small to hold GPT data
+(0 sectors)". Use B_GET_GEOMETRY for the logical and physical sector
+size and the sector count, and flush the drive cache in DiskSync().
+---
+ diskio-unix.cc | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/diskio-unix.cc b/diskio-unix.cc
+index 7943ce9..0b25f63 100644
+--- a/diskio-unix.cc
++++ b/diskio-unix.cc
+@@ -29,6 +29,10 @@
+ #include "linux/hdreg.h"
+ #endif
+ 
++#ifdef __HAIKU__
++#include <Drivers.h>
++#endif
++
+ #include <iostream>
+ #include <fstream>
+ #include <sstream>
+@@ -177,6 +181,14 @@ int DiskIO::GetBlockSize(void) {
+ #ifdef __linux__
+       err = ioctl(fd, BLKSSZGET, &blockSize);
+ #endif
++#ifdef __HAIKU__
++      device_geometry geometry;
++      err = ioctl(fd, B_GET_GEOMETRY, &geometry, sizeof(geometry));
++      if (err == 0)
++         blockSize = geometry.bytes_per_sector;
++      else
++         errno = ENOTTY; // not a device: a disk image file
++#endif
+ 
+       if (err == -1) {
+          blockSize = SECTOR_SIZE;
+@@ -209,6 +221,12 @@ int DiskIO::GetPhysBlockSize(void) {
+    if (isOpen) {
+ #if defined __linux__ && !defined(EFI)
+       err = ioctl(fd, BLKPBSZGET, &physBlockSize);
++#endif
++#ifdef __HAIKU__
++      device_geometry geometry;
++      err = ioctl(fd, B_GET_GEOMETRY, &geometry, sizeof(geometry));
++      if (err == 0)
++         physBlockSize = geometry.bytes_per_physical_sector;
+ #endif
+    } // if (isOpen)
+    if (err == -1)
+@@ -299,6 +317,15 @@ int DiskIO::DiskSync(void) {
+          retval = 1;
+       } // if/else
+       platformFound++;
++#endif
++#ifdef __HAIKU__
++      fsync(fd);
++      // Only devices have a drive cache; disk image files answer an error.
++      if (ioctl(fd, B_FLUSH_DRIVE_CACHE, NULL, 0) == 0) {
++         cout << "Warning: The system may continue to use old or deleted partitions.\n"
++              << "Rescan the disk in DriveSetup or reboot.\n";
++      } // if
++      platformFound++;
+ #endif
+       if (platformFound == 0)
+          cerr << "Warning: Platform not recognized!\n";
+@@ -481,6 +508,15 @@ uint64_t DiskIO::DiskSize(int *err) {
+       // matter what the underlying device's block size. Correct for this....
+       sectors /= (GetBlockSize() / 512);
+       platformFound++;
++#endif
++#ifdef __HAIKU__
++      device_geometry geometry;
++      *err = ioctl(fd, B_GET_GEOMETRY, &geometry, sizeof(geometry));
++      if (*err == 0) {
++         sectors = (uint64_t) geometry.cylinder_count
++            * geometry.sectors_per_track * geometry.head_count;
++      } // if
++      platformFound++;
+ #endif
+       if (platformFound != 1)
+          cerr << "Warning! We seem to be running on no known platform!\n";
+-- 
+2.56.1
+
