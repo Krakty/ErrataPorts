@@ -1821,6 +1821,100 @@ index c965e12..75075f3 100644
 +    assert target.read_bytes() == b'hpkg'
 +    assert (os.stat(str(target)).st_ino == os.stat(str(source)).st_ino) \
 +        == canLink
+From 96acd8a5c3afe3f567310d48e1e8c1ec0bfefa80 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:18:28 -0600
+Subject: [PATCH] Supply the default LIBRARY_PATH to the build shell on Haiku
+
+ssh sessions on Haiku do not run SetupEnvironment, so LIBRARY_PATH is
+unset there and runtime_loader uses its built-in default. A recipe that
+prepends a directory (LIBRARY_PATH=dir${LIBRARY_PATH:+:$LIBRARY_PATH})
+then leaves only that directory, and every program run in the chroot
+fails with "Cannot open file libroot.so" (e.g. jasper's TEST()). Pass
+the default search path when the caller has none.
+---
+ HaikuPorter/Utils.py | 12 ++++++++++++
+ tests/test_utils.py  | 39 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 51 insertions(+)
+ create mode 100644 tests/test_utils.py
+
+diff --git a/HaikuPorter/Utils.py b/HaikuPorter/Utils.py
+index 2a4383c..deff1e8 100644
+--- a/HaikuPorter/Utils.py
++++ b/HaikuPorter/Utils.py
+@@ -12,6 +12,7 @@ import fcntl
+ import glob
+ import logging
+ import os
++import platform
+ import re
+ import shutil
+ import subprocess
+@@ -449,8 +450,19 @@ def filteredEnvironment():
+ 		if key in os.environ:
+ 			env[key] = os.environ[key]
+ 
++	# On Haiku an unset LIBRARY_PATH means runtime_loader's default search
++	# path. ssh sessions do not run SetupEnvironment and have none, so a
++	# recipe that prepends a directory to it would leave only that directory
++	# and nothing in the chroot could find libroot.so any more. Spell the
++	# default out. (On other hosts LIBRARY_PATH is the compiler's link path.)
++	if not env.get('LIBRARY_PATH') and platform.system() == 'Haiku':
++		env['LIBRARY_PATH'] = defaultLibraryPath
++
+ 	return env
+ 
++# runtime_loader's search path for libraries when LIBRARY_PATH is not set
++defaultLibraryPath = '%A/lib:/boot/system/non-packaged/lib:/boot/system/lib'
++
+ def prefixLines(prefix, string):
+ 	"""prefixes each line in the given string by prefix"""
+ 	return '\n'.join('{}{}'.format(prefix, line) for line in string.split('\n'))
+diff --git a/tests/test_utils.py b/tests/test_utils.py
+new file mode 100644
+index 0000000..bdd0f7e
+--- /dev/null
++++ b/tests/test_utils.py
+@@ -0,0 +1,39 @@
++# Distributed under the terms of the MIT License.
++"""Unit tests for Utils.py module"""
++import subprocess
++
++from HaikuPorter import Utils
++
++
++def test_filtered_environment_keeps_the_callers_library_path(monkeypatch):
++    monkeypatch.setattr(Utils.platform, 'system', lambda: 'Haiku')
++    monkeypatch.setenv('LIBRARY_PATH', '/x/lib:/boot/system/lib')
++    assert Utils.filteredEnvironment()['LIBRARY_PATH'] \
++        == '/x/lib:/boot/system/lib'
++
++
++def test_filtered_environment_supplies_the_default_library_path(monkeypatch):
++    """ssh sessions on Haiku have no LIBRARY_PATH. A recipe that prepends to
++    it (LIBRARY_PATH=dir${LIBRARY_PATH:+:$LIBRARY_PATH}) would otherwise
++    drop runtime_loader's default search path, and every program in the
++    chroot then fails with 'Cannot open file libroot.so'."""
++    monkeypatch.setattr(Utils.platform, 'system', lambda: 'Haiku')
++    for value in (None, ''):
++        if value is None:
++            monkeypatch.delenv('LIBRARY_PATH', raising=False)
++        else:
++            monkeypatch.setenv('LIBRARY_PATH', value)
++        env = Utils.filteredEnvironment()
++        assert env['LIBRARY_PATH'] == Utils.defaultLibraryPath
++        prepended = subprocess.run(
++            ['bash', '-c', 'LIBRARY_PATH="/src/lib${LIBRARY_PATH:+:$LIBRARY_PATH}";'
++                ' echo "$LIBRARY_PATH"'],
++            env=env, capture_output=True, text=True, check=True).stdout.strip()
++        assert prepended.split(':')[-1] == '/boot/system/lib'
++
++
++def test_filtered_environment_adds_nothing_on_other_hosts(monkeypatch):
++    """On Linux (cross builds) LIBRARY_PATH is the compiler's link path."""
++    monkeypatch.setattr(Utils.platform, 'system', lambda: 'Linux')
++    monkeypatch.delenv('LIBRARY_PATH', raising=False)
++    assert 'LIBRARY_PATH' not in Utils.filteredEnvironment()
 -- 
 2.56.1
 
