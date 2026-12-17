@@ -639,3 +639,929 @@ index 60c3c20..69b4c2d 100644
 -- 
 2.56.1
 
+
+From bd9c4da82e00067ee4754f2fca871b36742f9ffe Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 02:16:09 -0600
+Subject: unix: keep the watchers when growing them fails
+
+maybe_resize() used uv__reallocf(), which frees the old array when the
+allocation fails, but left loop->watchers pointing to it: uv_loop_init()
+and uv_loop_close() then freed it a second time. loop_init_oom hit it on
+Haiku once the signal pipe got a file descriptor beyond the first six.
+---
+ src/unix/core.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/unix/core.c b/src/unix/core.c
+index 73027cb..bfda5a0 100644
+--- a/src/unix/core.c
++++ b/src/unix/core.c
+@@ -887,8 +887,11 @@ static int maybe_resize(uv_loop_t* loop, unsigned int len) {
+   }
+ 
+   nwatchers = next_power_of_two(len + 2) - 2;
+-  watchers = uv__reallocf(loop->watchers,
+-                          (nwatchers + 2) * sizeof(loop->watchers[0]));
++  /* Not uv__reallocf(): on failure, the loop keeps its watchers. Freeing
++   * them would leave loop->watchers dangling, and uv_loop_init() and
++   * uv_loop_close() free it again. */
++  watchers = uv__realloc(loop->watchers,
++                         (nwatchers + 2) * sizeof(loop->watchers[0]));
+ 
+   if (watchers == NULL)
+     return UV_ENOMEM;
+-- 
+2.56.1
+
+
+From dbf18f921d20287d3753d50db5843b2e62e26555 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 02:16:09 -0600
+Subject: Haiku: file system events with the node monitor
+
+uv_fs_event_t watches a node with watch_node(). A looper converts the
+node monitor messages into records it writes to a pipe the loop polls.
+A watched directory reports UV_RENAME with the entry name when an entry
+is created, removed or moved, and UV_CHANGE when its permissions,
+owner or attributes change; a watched file reports UV_CHANGE when its
+stat data or attributes change, and UV_RENAME when it is removed or
+moved. uv_loop_fork() starts a new looper in the child.
+---
+ CMakeLists.txt                  |   6 +-
+ Makefile.am                     |   5 +-
+ configure.ac                    |   1 +
+ src/unix/haiku-fsevents.c       | 436 ++++++++++++++++++++++++++++++++
+ src/unix/haiku-node-monitor.cpp | 173 +++++++++++++
+ src/unix/haiku-node-monitor.h   |  82 ++++++
+ src/unix/internal.h             |   7 +-
+ src/unix/loop.c                 |   7 +
+ src/unix/posix-poll.c           |   9 +-
+ src/uv-common.h                 |   3 +
+ test/task.h                     |   3 +-
+ 11 files changed, 725 insertions(+), 7 deletions(-)
+ create mode 100644 src/unix/haiku-fsevents.c
+ create mode 100644 src/unix/haiku-node-monitor.cpp
+ create mode 100644 src/unix/haiku-node-monitor.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5394d7c..bd8456c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -412,11 +412,13 @@ endif()
+ 
+ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+   list(APPEND uv_defines _BSD_SOURCE)
+-  list(APPEND uv_libraries bsd network)
++  list(APPEND uv_libraries be bsd network)
++  enable_language(CXX)
+   list(APPEND uv_sources
+ 	  src/unix/haiku.c
++	  src/unix/haiku-fsevents.c
++	  src/unix/haiku-node-monitor.cpp
+ 	  src/unix/bsd-ifaddrs.c
+-	  src/unix/no-fsevents.c
+ 	  src/unix/proctitle.c
+ 	  src/unix/posix-hrtime.c
+ 	  src/unix/posix-poll.c)
+diff --git a/Makefile.am b/Makefile.am
+index 73818e5..2959dd1 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -467,9 +467,12 @@ endif
+ if HAIKU
+ uvinclude_HEADERS += include/uv/posix.h
+ libuv_la_CFLAGS += -D_BSD_SOURCE
++libuv_la_LIBADD = -lbe
+ libuv_la_SOURCES += src/unix/bsd-ifaddrs.c \
+                     src/unix/haiku.c \
+-                    src/unix/no-fsevents.c \
++                    src/unix/haiku-fsevents.c \
++                    src/unix/haiku-node-monitor.cpp \
++                    src/unix/haiku-node-monitor.h \
+                     src/unix/proctitle.c \
+                     src/unix/posix-hrtime.c \
+                     src/unix/posix-poll.c
+diff --git a/configure.ac b/configure.ac
+index c524611..ee2d336 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -24,6 +24,7 @@ AC_CANONICAL_HOST
+ AC_ENABLE_SHARED
+ AC_ENABLE_STATIC
+ AC_PROG_CC
++AC_PROG_CXX
+ AM_PROG_CC_C_O
+ 
+ CC_ATTRIBUTE_VISIBILITY([default], [
+diff --git a/src/unix/haiku-fsevents.c b/src/unix/haiku-fsevents.c
+new file mode 100644
+index 0000000..4c1b04e
+--- /dev/null
++++ b/src/unix/haiku-fsevents.c
+@@ -0,0 +1,436 @@
++/* Copyright libuv contributors. All rights reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to
++ * deal in the Software without restriction, including without limitation the
++ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
++ * sell copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
++ * IN THE SOFTWARE.
++ */
++
++/* uv_fs_event_t on Haiku, with the node monitor.
++ *
++ * A watched file reports UV_CHANGE when its contents, stat or attributes
++ * change and UV_RENAME when it is renamed or removed, with its own name. A
++ * watched directory reports UV_RENAME with the name of an entry created,
++ * removed or renamed in it, UV_CHANGE when its mode, owner, group or
++ * attributes change, and UV_RENAME with its own name when it is renamed or
++ * removed. Changes to the contents of the files in a watched directory are
++ * not reported, and neither is a change of its modification time.
++ */
++
++#include "uv.h"
++#include "internal.h"
++#include "haiku-node-monitor.h"
++
++#include <assert.h>
++#include <errno.h>
++#include <poll.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++struct uv__haiku_fs_watch {
++  uv_fs_event_t* handle;  /* NULL once stopped while dispatching */
++  dev_t device;
++  ino_t node;
++  int is_dir;
++};
++
++struct uv__haiku_fs_events {
++  void* monitor;
++  pid_t pid;  /* of the team the monitor's looper runs in */
++  int fds[2];
++  uv__io_t io;
++  struct uv__haiku_fs_watch* watches;
++  unsigned int count;
++  unsigned int capacity;
++  unsigned int live;
++  int dispatching;
++  size_t buffered;
++  char buffer[4 * sizeof(struct uv__haiku_nm_event)];
++};
++
++
++static struct uv__haiku_fs_events* uv__haiku_fs_events_get(uv_loop_t* loop) {
++  return uv__get_internal_fields(loop)->fs_events;
++}
++
++
++static int uv__haiku_fs_events_open(struct uv__haiku_fs_events* state) {
++  int err;
++
++  err = uv__make_pipe(state->fds, UV_NONBLOCK_PIPE);
++  if (err)
++    return err;
++
++  state->monitor = uv__haiku_nm_create(state->fds[1]);
++  if (state->monitor == NULL) {
++    uv__close(state->fds[0]);
++    uv__close(state->fds[1]);
++    state->fds[0] = state->fds[1] = -1;
++    return UV_ENOMEM;
++  }
++
++  state->pid = getpid();
++  state->buffered = 0;
++  uv__io_init(&state->io, UV__FS_EVENT_READ, state->fds[0]);
++  return 0;
++}
++
++
++static void uv__haiku_fs_events_shut(uv_loop_t* loop,
++                                     struct uv__haiku_fs_events* state) {
++  if (state->fds[0] != -1) {
++    uv__io_stop(loop, &state->io, POLLIN);
++    uv__platform_invalidate_fd(loop, state->fds[0]);
++  }
++
++  /* After a fork, the looper is not running in this team. */
++  if (state->monitor != NULL && state->pid == getpid())
++    uv__haiku_nm_destroy(state->monitor);
++  state->monitor = NULL;
++
++  if (state->fds[0] != -1)
++    uv__close(state->fds[0]);
++  if (state->fds[1] != -1)
++    uv__close(state->fds[1]);
++  state->fds[0] = state->fds[1] = -1;
++}
++
++
++static int uv__haiku_fs_events_init(uv_loop_t* loop,
++                                    struct uv__haiku_fs_events** _state) {
++  struct uv__haiku_fs_events* state;
++  int err;
++
++  state = uv__haiku_fs_events_get(loop);
++  if (state != NULL) {
++    *_state = state;
++    return 0;
++  }
++
++  state = uv__calloc(1, sizeof(*state));
++  if (state == NULL)
++    return UV_ENOMEM;
++
++  err = uv__haiku_fs_events_open(state);
++  if (err) {
++    uv__free(state);
++    return err;
++  }
++
++  uv__get_internal_fields(loop)->fs_events = state;
++  *_state = state;
++  return 0;
++}
++
++
++/* Whether a watch other than the one at index skip watches the node. */
++static int uv__haiku_fs_node_watched(struct uv__haiku_fs_events* state,
++                                     dev_t device,
++                                     ino_t node,
++                                     unsigned int skip) {
++  unsigned int i;
++
++  for (i = 0; i < state->count; i++) {
++    if (i != skip && state->watches[i].handle != NULL
++        && state->watches[i].device == device
++        && state->watches[i].node == node) {
++      return 1;
++    }
++  }
++  return 0;
++}
++
++
++static void uv__haiku_fs_events_compact(struct uv__haiku_fs_events* state) {
++  unsigned int i;
++  unsigned int j;
++
++  for (i = 0, j = 0; i < state->count; i++) {
++    if (state->watches[i].handle != NULL)
++      state->watches[j++] = state->watches[i];
++  }
++  state->count = j;
++}
++
++
++/* Calls the callback of the watch at index i, unless it was stopped. */
++static void uv__haiku_fs_event_call(struct uv__haiku_fs_events* state,
++                                    unsigned int i,
++                                    uv_fs_event_t* handle,
++                                    const char* name,
++                                    int events) {
++  if (state->watches[i].handle != handle)
++    return;
++  if (name == NULL || name[0] == '\0')
++    name = uv__basename_r(handle->path);
++  handle->cb(handle, name, events, 0);
++}
++
++
++static void uv__haiku_fs_event_dispatch(struct uv__haiku_fs_events* state,
++                                        const struct uv__haiku_nm_event* e) {
++  struct uv__haiku_fs_watch* w;
++  uv_fs_event_t* handle;
++  unsigned int count;
++  unsigned int i;
++  int self;
++
++  /* Callbacks may start and stop watches: new ones are appended and get
++   * only later events, stopped ones lose their handle until the end. */
++  count = state->count;
++  state->dispatching++;
++
++  for (i = 0; i < count; i++) {
++    w = &state->watches[i];
++    handle = w->handle;
++    if (handle == NULL || w->device != e->device)
++      continue;
++
++    self = (ino_t) e->node == w->node;
++
++    switch (e->kind) {
++      case UV__HAIKU_NM_CREATED:
++        if (w->is_dir && (ino_t) e->directory == w->node)
++          uv__haiku_fs_event_call(state, i, handle, e->name, UV_RENAME);
++        break;
++      case UV__HAIKU_NM_REMOVED:
++        if (self)
++          uv__haiku_fs_event_call(state, i, handle, NULL, UV_RENAME);
++        else if (w->is_dir && (ino_t) e->directory == w->node)
++          uv__haiku_fs_event_call(state, i, handle, e->name, UV_RENAME);
++        break;
++      case UV__HAIKU_NM_MOVED:
++        if (self) {
++          uv__haiku_fs_event_call(state, i, handle, NULL, UV_RENAME);
++          break;
++        }
++        if (!w->is_dir)
++          break;
++        if ((ino_t) e->directory == w->node)
++          uv__haiku_fs_event_call(state, i, handle, e->from_name, UV_RENAME);
++        if ((ino_t) e->to_directory == w->node)
++          uv__haiku_fs_event_call(state, i, handle, e->name, UV_RENAME);
++        break;
++      case UV__HAIKU_NM_STAT:
++        /* A directory changes its modification time with every entry
++         * created or removed in it, which is reported already. */
++        if (self && (!w->is_dir
++            || (e->stat_fields & UV__HAIKU_NM_STAT_OWNERSHIP) != 0)) {
++          uv__haiku_fs_event_call(state, i, handle, NULL, UV_CHANGE);
++        }
++        break;
++      case UV__HAIKU_NM_ATTR:
++        if (self)
++          uv__haiku_fs_event_call(state, i, handle, NULL, UV_CHANGE);
++        break;
++    }
++  }
++
++  if (--state->dispatching == 0 && state->live != state->count)
++    uv__haiku_fs_events_compact(state);
++}
++
++
++void uv__fs_event_read(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
++  struct uv__haiku_fs_events* state;
++  struct uv__haiku_nm_event event;
++  size_t offset;
++  ssize_t n;
++
++  state = container_of(w, struct uv__haiku_fs_events, io);
++
++  for (;;) {
++    do
++      n = read(state->fds[0],
++               state->buffer + state->buffered,
++               sizeof(state->buffer) - state->buffered);
++    while (n == -1 && errno == EINTR);
++
++    if (n <= 0)
++      return;
++
++    state->buffered += n;
++    for (offset = 0;
++         state->buffered - offset >= sizeof(event);
++         offset += sizeof(event)) {
++      memcpy(&event, state->buffer + offset, sizeof(event));
++      uv__haiku_fs_event_dispatch(state, &event);
++
++      /* A callback may have closed the loop's last watch, or the fd. */
++      if (uv__haiku_fs_events_get(loop) != state || state->fds[0] == -1)
++        return;
++    }
++
++    state->buffered -= offset;
++    memmove(state->buffer, state->buffer + offset, state->buffered);
++  }
++}
++
++
++int uv_fs_event_init(uv_loop_t* loop, uv_fs_event_t* handle) {
++  uv__handle_init(loop, (uv_handle_t*) handle, UV_FS_EVENT);
++  return 0;
++}
++
++
++int uv_fs_event_start(uv_fs_event_t* handle,
++                      uv_fs_event_cb cb,
++                      const char* path,
++                      unsigned int flags) {
++  struct uv__haiku_fs_events* state;
++  struct uv__haiku_fs_watch* watches;
++  struct stat st;
++  unsigned int capacity;
++  char* copy;
++  int err;
++
++  if (uv__is_active(handle))
++    return UV_EINVAL;
++
++  if (stat(path, &st) != 0)
++    return UV__ERR(errno);
++
++  err = uv__haiku_fs_events_init(handle->loop, &state);
++  if (err)
++    return err;
++
++  if (state->count == state->capacity) {
++    capacity = state->capacity == 0 ? 8 : 2 * state->capacity;
++    watches = uv__reallocf(state->watches, capacity * sizeof(*watches));
++    if (watches == NULL) {
++      state->watches = NULL;
++      state->count = state->capacity = state->live = 0;
++      return UV_ENOMEM;
++    }
++    state->watches = watches;
++    state->capacity = capacity;
++  }
++
++  copy = uv__strdup(path);
++  if (copy == NULL)
++    return UV_ENOMEM;
++
++  if (!uv__haiku_fs_node_watched(state, st.st_dev, st.st_ino, -1)) {
++    err = uv__haiku_nm_watch(state->monitor, st.st_dev, st.st_ino,
++                             S_ISDIR(st.st_mode));
++    if (err) {
++      uv__free(copy);
++      return UV__ERR(err);
++    }
++  }
++
++  state->watches[state->count].handle = handle;
++  state->watches[state->count].device = st.st_dev;
++  state->watches[state->count].node = st.st_ino;
++  state->watches[state->count].is_dir = S_ISDIR(st.st_mode);
++  state->count++;
++  state->live++;
++
++  uv__io_start(handle->loop, &state->io, POLLIN);
++
++  handle->path = copy;
++  handle->cb = cb;
++  uv__handle_start(handle);
++  return 0;
++}
++
++
++int uv_fs_event_stop(uv_fs_event_t* handle) {
++  struct uv__haiku_fs_events* state;
++  struct uv__haiku_fs_watch* w;
++  unsigned int i;
++
++  if (!uv__is_active(handle))
++    return 0;
++
++  state = uv__haiku_fs_events_get(handle->loop);
++  for (i = 0; i < state->count; i++) {
++    if (state->watches[i].handle == handle)
++      break;
++  }
++  assert(i < state->count);
++  w = &state->watches[i];
++
++  if (!uv__haiku_fs_node_watched(state, w->device, w->node, i))
++    uv__haiku_nm_unwatch(state->monitor, w->device, w->node);
++
++  w->handle = NULL;
++  state->live--;
++  if (state->dispatching == 0)
++    uv__haiku_fs_events_compact(state);
++
++  if (state->live == 0)
++    uv__io_stop(handle->loop, &state->io, POLLIN);
++
++  uv__free(handle->path);
++  handle->path = NULL;
++  uv__handle_stop(handle);
++  return 0;
++}
++
++
++void uv__fs_event_close(uv_fs_event_t* handle) {
++  uv_fs_event_stop(handle);
++}
++
++
++/* Called by uv_loop_close(), when no watch is left. */
++void uv__haiku_fs_event_loop_close(uv_loop_t* loop) {
++  struct uv__haiku_fs_events* state;
++
++  state = uv__haiku_fs_events_get(loop);
++  if (state == NULL)
++    return;
++
++  uv__haiku_fs_events_shut(loop, state);
++  uv__free(state->watches);
++  uv__free(state);
++  uv__get_internal_fields(loop)->fs_events = NULL;
++}
++
++
++/* Called by uv_loop_fork() in the child: the looper did not come along, and
++ * the node monitor does not watch anything for this team. */
++int uv__haiku_fs_event_fork(uv_loop_t* loop) {
++  struct uv__haiku_fs_events* state;
++  unsigned int i;
++  int err;
++
++  state = uv__haiku_fs_events_get(loop);
++  if (state == NULL)
++    return 0;
++
++  uv__haiku_fs_events_shut(loop, state);
++  err = uv__haiku_fs_events_open(state);
++  if (err)
++    return err;
++
++  for (i = 0; i < state->count; i++) {
++    struct uv__haiku_fs_watch* w = &state->watches[i];
++    if (w->handle == NULL)
++      continue;
++    /* Watching a node twice for the same looper is harmless. */
++    err = uv__haiku_nm_watch(state->monitor, w->device, w->node, w->is_dir);
++    if (err)
++      return UV__ERR(err);
++  }
++
++  if (state->live != 0)
++    uv__io_start(loop, &state->io, POLLIN);
++  return 0;
++}
+diff --git a/src/unix/haiku-node-monitor.cpp b/src/unix/haiku-node-monitor.cpp
+new file mode 100644
+index 0000000..b063e48
+--- /dev/null
++++ b/src/unix/haiku-node-monitor.cpp
+@@ -0,0 +1,173 @@
++/* Copyright libuv contributors. All rights reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to
++ * deal in the Software without restriction, including without limitation the
++ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
++ * sell copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
++ * IN THE SOFTWARE.
++ */
++
++#include "haiku-node-monitor.h"
++
++#include <Looper.h>
++#include <Message.h>
++#include <Messenger.h>
++#include <NodeMonitor.h>
++
++#include <errno.h>
++#include <new>
++#include <string.h>
++#include <unistd.h>
++
++
++namespace {
++
++class NodeMonitorLooper : public BLooper {
++public:
++  explicit NodeMonitorLooper(int fd)
++    : BLooper("libuv fs events"),
++      fd_(fd) {
++  }
++
++  virtual void MessageReceived(BMessage* message) {
++    if (message->what != B_NODE_MONITOR) {
++      BLooper::MessageReceived(message);
++      return;
++    }
++
++    uv__haiku_nm_event event;
++    memset(&event, 0, sizeof(event));
++
++    int32 opcode;
++    int32 device;
++    int64 node;
++    if (message->FindInt32("opcode", &opcode) != B_OK
++        || message->FindInt32("device", &device) != B_OK
++        || message->FindInt64("node", &node) != B_OK) {
++      return;
++    }
++    event.device = device;
++    event.node = node;
++
++    int64 directory = -1;
++    int64 toDirectory = -1;
++    const char* name = NULL;
++    const char* fromName = NULL;
++    int32 fields = 0;
++
++    switch (opcode) {
++      case B_ENTRY_CREATED:
++        event.kind = UV__HAIKU_NM_CREATED;
++        message->FindInt64("directory", &directory);
++        message->FindString("name", &name);
++        break;
++      case B_ENTRY_REMOVED:
++        event.kind = UV__HAIKU_NM_REMOVED;
++        message->FindInt64("directory", &directory);
++        message->FindString("name", &name);
++        break;
++      case B_ENTRY_MOVED:
++        event.kind = UV__HAIKU_NM_MOVED;
++        message->FindInt64("from directory", &directory);
++        message->FindInt64("to directory", &toDirectory);
++        message->FindString("from name", &fromName);
++        message->FindString("name", &name);
++        break;
++      case B_STAT_CHANGED:
++        event.kind = UV__HAIKU_NM_STAT;
++        if (message->FindInt32("fields", &fields) != B_OK)
++          fields = ~0;
++        if ((fields & (B_STAT_MODE | B_STAT_UID | B_STAT_GID)) != 0)
++          event.stat_fields |= UV__HAIKU_NM_STAT_OWNERSHIP;
++        if ((fields & ~(B_STAT_MODE | B_STAT_UID | B_STAT_GID)) != 0)
++          event.stat_fields |= UV__HAIKU_NM_STAT_OTHER;
++        break;
++      case B_ATTR_CHANGED:
++        event.kind = UV__HAIKU_NM_ATTR;
++        break;
++      default:
++        return;
++    }
++
++    event.directory = directory;
++    event.to_directory = toDirectory;
++    if (name != NULL)
++      strlcpy(event.name, name, sizeof(event.name));
++    if (fromName != NULL)
++      strlcpy(event.from_name, fromName, sizeof(event.from_name));
++
++    /* A record is shorter than PIPE_BUF, so it is written whole or not at
++     * all. The pipe does not block: an event loop that does not keep up
++     * loses events rather than holding up this looper. */
++    ssize_t written;
++    do
++      written = write(fd_, &event, sizeof(event));
++    while (written < 0 && errno == EINTR);
++  }
++
++private:
++  int fd_;
++};
++
++}  /* namespace */
++
++
++extern "C" void* uv__haiku_nm_create(int fd) {
++  NodeMonitorLooper* looper = new(std::nothrow) NodeMonitorLooper(fd);
++  if (looper == NULL)
++    return NULL;
++
++  if (looper->Run() < 0) {
++    delete looper;
++    return NULL;
++  }
++
++  return looper;
++}
++
++
++extern "C" int uv__haiku_nm_watch(void* monitor, int32_t device, int64_t node,
++                                  int is_dir) {
++  NodeMonitorLooper* looper = static_cast<NodeMonitorLooper*>(monitor);
++  node_ref ref;
++  ref.device = device;
++  ref.node = node;
++
++  uint32 flags = B_WATCH_NAME | B_WATCH_STAT | B_WATCH_ATTR;
++  if (is_dir)
++    flags |= B_WATCH_DIRECTORY;
++
++  return watch_node(&ref, flags, BMessenger(looper));
++}
++
++
++extern "C" void uv__haiku_nm_unwatch(void* monitor, int32_t device,
++                                     int64_t node) {
++  NodeMonitorLooper* looper = static_cast<NodeMonitorLooper*>(monitor);
++  node_ref ref;
++  ref.device = device;
++  ref.node = node;
++
++  watch_node(&ref, B_STOP_WATCHING, BMessenger(looper));
++}
++
++
++extern "C" void uv__haiku_nm_destroy(void* monitor) {
++  NodeMonitorLooper* looper = static_cast<NodeMonitorLooper*>(monitor);
++
++  stop_watching(BMessenger(looper));
++  if (looper->Lock())
++    looper->Quit();
++}
+diff --git a/src/unix/haiku-node-monitor.h b/src/unix/haiku-node-monitor.h
+new file mode 100644
+index 0000000..f2f677c
+--- /dev/null
++++ b/src/unix/haiku-node-monitor.h
+@@ -0,0 +1,82 @@
++/* Copyright libuv contributors. All rights reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to
++ * deal in the Software without restriction, including without limitation the
++ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
++ * sell copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
++ * IN THE SOFTWARE.
++ */
++
++/* The C side of the Haiku node monitor, which only has a C++ interface: a
++ * looper of its own receives the node monitor messages and writes them, as
++ * uv__haiku_nm_event records, into a non-blocking pipe that the event loop
++ * reads.
++ */
++
++#ifndef UV_HAIKU_NODE_MONITOR_H_
++#define UV_HAIKU_NODE_MONITOR_H_
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum {
++  UV__HAIKU_NM_CREATED = 1,  /* name created in directory */
++  UV__HAIKU_NM_REMOVED,      /* name of node removed from directory */
++  UV__HAIKU_NM_MOVED,        /* from_name in directory to name in to_directory */
++  UV__HAIKU_NM_STAT,         /* stat of node changed */
++  UV__HAIKU_NM_ATTR          /* an attribute of node changed */
++};
++
++/* Which stat fields changed: only the mode, owner or group, or others too. */
++enum {
++  UV__HAIKU_NM_STAT_OWNERSHIP = 1,
++  UV__HAIKU_NM_STAT_OTHER = 2
++};
++
++struct uv__haiku_nm_event {
++  int32_t kind;
++  int32_t device;
++  int32_t stat_fields;
++  int32_t reserved;
++  int64_t node;
++  int64_t directory;
++  int64_t to_directory;
++  char from_name[256];
++  char name[256];
++};
++
++/* Starts a looper that writes the events of the nodes it watches into fd.
++ * Returns NULL if out of memory or threads. */
++void* uv__haiku_nm_create(int fd);
++
++/* Watches the node: its name and stat, and for a directory its entries.
++ * Returns 0 or a negative error code. */
++int uv__haiku_nm_watch(void* monitor, int32_t device, int64_t node,
++                       int is_dir);
++
++/* Stops watching the node. */
++void uv__haiku_nm_unwatch(void* monitor, int32_t device, int64_t node);
++
++/* Stops watching all nodes and quits the looper. */
++void uv__haiku_nm_destroy(void* monitor);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* UV_HAIKU_NODE_MONITOR_H_ */
+diff --git a/src/unix/internal.h b/src/unix/internal.h
+index 80fe41f..de20d4f 100644
+--- a/src/unix/internal.h
++++ b/src/unix/internal.h
+@@ -309,7 +309,7 @@ void uv__udp_io(uv_loop_t* loop, uv__io_t* w, unsigned int events);
+ #define uv__inotify_read(loop, w, events) UNREACHABLE()
+ #endif
+ 
+-#ifndef __sun__
++#if !defined(__sun__) && !defined(__HAIKU__)
+ #define uv__fs_event_read(loop, w, events) UNREACHABLE()
+ #endif
+ 
+@@ -454,6 +454,11 @@ int uv___stream_fd(const uv_stream_t* handle);
+ #define uv__stream_fd(handle) ((handle)->io_watcher.fd)
+ #endif /* defined(__APPLE__) */
+ 
++#if defined(__HAIKU__)
++void uv__haiku_fs_event_loop_close(uv_loop_t* loop);
++int uv__haiku_fs_event_fork(uv_loop_t* loop);
++#endif
++
+ int uv__make_pipe(int fds[2], int flags);
+ 
+ #if defined(__APPLE__)
+diff --git a/src/unix/loop.c b/src/unix/loop.c
+index da9fa3c..9ad4e94 100644
+--- a/src/unix/loop.c
++++ b/src/unix/loop.c
+@@ -47,6 +47,10 @@ int uv_loop_init(uv_loop_t* loop) {
+   memset(&lfields->loop_metrics.metrics,
+          0,
+          sizeof(lfields->loop_metrics.metrics));
++#if defined(__HAIKU__)
++  /* Set explicitly: a replacement calloc() need not zero the fields. */
++  lfields->fs_events = NULL;
++#endif
+ 
+   heap_init((struct heap*) &loop->timer_heap);
+   uv__queue_init(&loop->wq);
+@@ -169,6 +173,9 @@ void uv__loop_close(uv_loop_t* loop) {
+   uv__loop_internal_fields_t* lfields;
+ 
+   uv__signal_loop_cleanup(loop);
++#if defined(__HAIKU__)
++  uv__haiku_fs_event_loop_close(loop);
++#endif
+   uv__platform_loop_delete(loop);
+   uv__async_stop(loop);
+ 
+diff --git a/src/unix/posix-poll.c b/src/unix/posix-poll.c
+index 5b7d75c..bb410a0 100644
+--- a/src/unix/posix-poll.c
++++ b/src/unix/posix-poll.c
+@@ -47,8 +47,15 @@ void uv__platform_loop_delete(uv_loop_t* loop) {
+ }
+ 
+ int uv__io_fork(uv_loop_t* loop) {
++  int err;
++
+   uv__platform_loop_delete(loop);
+-  return uv__platform_loop_init(loop);
++  err = uv__platform_loop_init(loop);
++#if defined(__HAIKU__)
++  if (err == 0)
++    err = uv__haiku_fs_event_fork(loop);
++#endif
++  return err;
+ }
+ 
+ /* Allocate or dynamically resize our poll fds array.  */
+diff --git a/src/uv-common.h b/src/uv-common.h
+index 5452a54..418fb35 100644
+--- a/src/uv-common.h
++++ b/src/uv-common.h
+@@ -436,6 +436,9 @@ struct uv__loop_internal_fields_s {
+   struct uv__iou iou;
+   void* inv;  /* used by uv__platform_invalidate_fd() */
+ #endif  /* __linux__ */
++#ifdef __HAIKU__
++  struct uv__haiku_fs_events* fs_events;  /* see haiku-fsevents.c */
++#endif  /* __HAIKU__ */
+ };
+ 
+ #if defined(_WIN32)
+diff --git a/test/task.h b/test/task.h
+index c67657d..45674ff 100644
+--- a/test/task.h
++++ b/test/task.h
+@@ -385,8 +385,7 @@ UNUSED static int can_ipv6(void) {
+   return supported;
+ }
+ 
+-#if defined(__CYGWIN__) || defined(__MSYS__) || defined(__PASE__) || defined(__QNX__) || \
+-    defined(__HAIKU__)
++#if defined(__CYGWIN__) || defined(__MSYS__) || defined(__PASE__) || defined(__QNX__)
+ # define NO_FS_EVENTS "Filesystem watching not supported on this platform."
+ #endif
+ 
+-- 
+2.56.1
+
