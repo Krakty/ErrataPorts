@@ -362,3 +362,89 @@ index a88b1d5..72ca6f7 100644
 -- 
 2.45.1
 
+From 1fbd247be6315636c38b9afd029eb216276d52e4 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:42:27 -0600
+Subject: Haiku: map all memory banks in the 32-bit area on x86_64
+
+With the JIT enabled, banks that are not mapped into the natmem area are
+allocated from the heap, which is above 4 GB on Haiku x86_64. The JIT
+stores 32-bit host pointers to them (isinrom() for the Kickstart ROM) and
+aborted with "64-bit pointer" for an A1200 (68020, 24-bit addressing).
+Return true from needmman() on Haiku x86_64, as on Windows.
+---
+ src/memory.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/memory.cpp b/src/memory.cpp
+index 3cd7dee..1cc8da1 100644
+--- a/src/memory.cpp
++++ b/src/memory.cpp
+@@ -77,6 +77,14 @@ static bool needmman (void)
+     // FIXME: check if FS-UAE should return true here for Windows as well
+ #endif
+ 	return true;
++#endif
++#if defined(__HAIKU__) && defined(CPU_64_BIT)
++	/* Memory banks that are not in the 32-bit natmem area come from the
++	 * heap, which is anywhere in the address space on Haiku. The JIT
++	 * compiler stores 32-bit host pointers to them (e.g. isinrom() for the
++	 * Kickstart ROM) and aborts with "64-bit pointer" for 68020 models
++	 * with a 24-bit address space (A1200). Map every bank, as on Windows. */
++	return true;
+ #endif
+ 	if (canjit ())
+ 		return true;
+-- 
+2.56.1
+
+From 546edf722a9c5518dc30bf6b303dbbe004d4c3fb Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 10:55:30 -0600
+Subject: Haiku: install the JIT segfault handler on x86_64
+
+The JIT accesses Amiga memory directly and relies on a SIGSEGV handler
+to emulate accesses to unmapped or I/O addresses. Without register
+access macros for Haiku's ucontext_t no handler was installed ("JIT:
+WARNING: No segfault handler installed") and 68030/68040 models with
+the JIT (A3000, A4000) crashed in translated code.
+---
+ src/jit/exception_handler.cpp | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/src/jit/exception_handler.cpp b/src/jit/exception_handler.cpp
+index c396649..6e04f0e 100644
+--- a/src/jit/exception_handler.cpp
++++ b/src/jit/exception_handler.cpp
+@@ -135,6 +135,28 @@ typedef void *CONTEXT_T;
+ #define CONTEXT_RSI(context) (((struct ucontext *) context)->uc_mcontext.gregs[REG_ESI])
+ #define CONTEXT_RDI(context) (((struct ucontext *) context)->uc_mcontext.gregs[REG_EDI])
+ 
++#elif defined(__HAIKU__) && defined(CPU_x86_64)
++
++typedef void *CONTEXT_T;
++#define HAVE_CONTEXT_T 1
++#define CONTEXT_RIP(context) (((ucontext_t *) context)->uc_mcontext.rip)
++#define CONTEXT_RAX(context) (((ucontext_t *) context)->uc_mcontext.rax)
++#define CONTEXT_RCX(context) (((ucontext_t *) context)->uc_mcontext.rcx)
++#define CONTEXT_RDX(context) (((ucontext_t *) context)->uc_mcontext.rdx)
++#define CONTEXT_RBX(context) (((ucontext_t *) context)->uc_mcontext.rbx)
++#define CONTEXT_RSP(context) (((ucontext_t *) context)->uc_mcontext.rsp)
++#define CONTEXT_RBP(context) (((ucontext_t *) context)->uc_mcontext.rbp)
++#define CONTEXT_RSI(context) (((ucontext_t *) context)->uc_mcontext.rsi)
++#define CONTEXT_RDI(context) (((ucontext_t *) context)->uc_mcontext.rdi)
++#define CONTEXT_R8(context)  (((ucontext_t *) context)->uc_mcontext.r8)
++#define CONTEXT_R9(context)  (((ucontext_t *) context)->uc_mcontext.r9)
++#define CONTEXT_R10(context) (((ucontext_t *) context)->uc_mcontext.r10)
++#define CONTEXT_R11(context) (((ucontext_t *) context)->uc_mcontext.r11)
++#define CONTEXT_R12(context) (((ucontext_t *) context)->uc_mcontext.r12)
++#define CONTEXT_R13(context) (((ucontext_t *) context)->uc_mcontext.r13)
++#define CONTEXT_R14(context) (((ucontext_t *) context)->uc_mcontext.r14)
++#define CONTEXT_R15(context) (((ucontext_t *) context)->uc_mcontext.r15)
++
+ #elif defined(__DARWIN_UNIX03) && defined(CPU_x86_64)
+ 
+ typedef void *CONTEXT_T;
+-- 
+2.56.1
+
