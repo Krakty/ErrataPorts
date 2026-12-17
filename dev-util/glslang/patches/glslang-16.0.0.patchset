@@ -1,32 +1,56 @@
-From 6591f2be7f977d296bfb748b2bb2c0c38cee4a13 Mon Sep 17 00:00:00 2001
-From: Augustin Cavalier <waddlesplash@gmail.com>
-Date: Wed, 31 Dec 2025 15:37:20 -0500
-Subject: HACK: Don't finalize in the command-line tool to avoid
- use-after-frees.
+From 9e31c041969454f25fdd70304dabdc6769dbc676 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 14:10:59 -0600
+Subject: [PATCH] SymbolTable: copy retargeted names into the pool of the
+ cloned level
 
+TSymbolTableLevel::clone() copy-constructed the retargeted symbol names
+and inserted the originals as map keys. With the reference-counted
+std::string of the old libstdc++ ABI, which Haiku uses, a copy shares
+the buffer and keeps the allocator of the original, so the clones of
+the built-in levels kept pointing into the temporary pool of
+SetupBuiltinSymbolTable(). That pool is deleted right after the
+process-wide tables are cloned from it, and ShFinalize() then compared
+names in freed memory (found with Haiku's guarded heap).
 
-diff --git a/StandAlone/StandAlone.cpp b/StandAlone/StandAlone.cpp
-index 7734bb8..3ccaffc 100644
---- a/StandAlone/StandAlone.cpp
-+++ b/StandAlone/StandAlone.cpp
-@@ -1755,7 +1755,7 @@ int singleMain()
-         glslang::FinalizeProcess();    // also test reference counting of users
-         glslang::FinalizeProcess();    // also test reference counting of users
-         CompileAndLinkShaderFiles(workList);
--        glslang::FinalizeProcess();
-+        //glslang::FinalizeProcess();
-     } else {
-         ShInitialize();
-         ShInitialize();  // also test reference counting of users
-@@ -1786,7 +1786,7 @@ int singleMain()
-             }
-         }
- 
--        ShFinalize();
-+        //ShFinalize();
+Copy the names through the current pool and use the copies for the
+retargeted map entries.
+---
+ glslang/MachineIndependent/SymbolTable.cpp | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/SymbolTable.cpp b/glslang/MachineIndependent/SymbolTable.cpp
+index dbcd575..9f2d421 100644
+--- a/glslang/MachineIndependent/SymbolTable.cpp
++++ b/glslang/MachineIndependent/SymbolTable.cpp
+@@ -454,8 +454,17 @@ TSymbolTableLevel* TSymbolTableLevel::clone() const
+     symTableLevel->anonId = anonId;
+     symTableLevel->thisLevel = thisLevel;
+     symTableLevel->retargetedSymbols.clear();
++    // Copy the names into the current pool. With the reference-counted
++    // std::string of the old libstdc++ ABI (as on Haiku), copy-constructing
++    // a TString shares the buffer and keeps the allocator of the original,
++    // so the copies would point into the pool of this level. That pool is
++    // the temporary one of SetupBuiltinSymbolTable(), deleted right after
++    // the shared tables are cloned from it, and ShFinalize() then read the
++    // freed names.
+     for (auto &s : retargetedSymbols) {
+-        symTableLevel->retargetedSymbols.push_back({s.first, s.second});
++        symTableLevel->retargetedSymbols.push_back(
++            {TString(s.first.data(), s.first.size()),
++             TString(s.second.data(), s.second.size())});
      }
- 
-     if (CompileFailed.load())
+     std::vector<bool> containerCopied(anonId, false);
+     tLevel::const_iterator iter;
+@@ -482,7 +491,7 @@ TSymbolTableLevel* TSymbolTableLevel::clone() const
+         }
+     }
+     // Now point retargeted symbols to the newly created versions of them
+-    for (auto &s : retargetedSymbols) {
++    for (auto &s : symTableLevel->retargetedSymbols) {
+         TSymbol* sym = symTableLevel->find(s.second);
+         if (!sym)
+             continue;
 -- 
-2.52.0
+2.56.1
 
