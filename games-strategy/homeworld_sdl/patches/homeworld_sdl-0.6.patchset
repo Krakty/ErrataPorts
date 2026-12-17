@@ -22,3 +22,74 @@ index caef1af..cc3e4b8
 -- 
 2.37.3
 
+From f9a3b197f58c8fe36e5bd0f32801fd61dfca8a58 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 12:17:14 -0600
+Subject: Find data files in any case on Haiku, use HW_Data for loose
+ files
+
+Haiku's file systems are case-sensitive, but File.h turned the
+case-insensitive file name search off for __HAIKU__ (as for Windows and
+macOS), so HW_Comp.vce, HOMEWORLD.BIG etc. from a CD or install were not
+found. Turn it on, and open the .big archives by the name the search
+found (bigOpenAllBigFiles() fopen()ed the name as written).
+
+The Haiku build also took loose files (HW_Music.wxd, HW_comp.vce, .big
+overrides) from a fixed /boot/home/config/non-packaged/data/homeworld/
+override folder instead of the data folder given in HW_Data, so the
+music and speech files next to Homeworld.big were never found. Use the
+data folder, as on Linux.
+---
+ src/Game/BigFile.c | 6 ++++++
+ src/Game/File.h    | 4 +++-
+ src/SDL/utility.c  | 2 --
+ 3 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/Game/BigFile.c b/src/Game/BigFile.c
+index c685a5e..44edf5a 100755
+--- a/src/Game/BigFile.c
++++ b/src/Game/BigFile.c
+@@ -2497,6 +2497,12 @@ bool bigOpenAllBigFiles(void)
+                 dbgFatalf(DBG_Loc, "Unable to find required .big file: %s", bigFilePath);
+             }
+         }
++        else
++        {
++            // fileExists() found it, possibly with a different case
++            // (HOMEWORLD.BIG): open the name it found.
++            strcpy(bigFilePath, filePathTempBuffer);
++        }
+         
+         // can't fileOpen them because fileOpen wraps the .big archives themselves
+         bigFilePrecedence[bigfile_i].filePtr = fopen(bigFilePath, "rb");
+diff --git a/src/Game/File.h b/src/Game/File.h
+index c4facef..642d670 100644
+--- a/src/Game/File.h
++++ b/src/Game/File.h
+@@ -19,7 +19,9 @@
+ // whether or not case-insensitive searches for files should be performed
+ // based on the target platform.
+ #ifndef FILE_CASE_INSENSITIVE_SEARCH
+-    #if defined (_WIN32) || defined (_MACOSX) || defined (__HAIKU__)
++    // Haiku's BFS is case-sensitive like Linux file systems: the data files
++    // from the CD or an install come as HW_Comp.vce, HOMEWORLD.BIG etc.
++    #if defined (_WIN32) || defined (_MACOSX)
+         #define FILE_CASE_INSENSITIVE_SEARCH 0
+     #else
+         #define FILE_CASE_INSENSITIVE_SEARCH 1
+diff --git a/src/SDL/utility.c b/src/SDL/utility.c
+index d1c468c..febc8b7 100644
+--- a/src/SDL/utility.c
++++ b/src/SDL/utility.c
+@@ -3622,8 +3622,6 @@ char* utyGameSystemsPreInit(void)
+         
+         overrideBigPath = filePathTempBuffer;
+ 
+-#elif __HAIKU__
+-        overrideBigPath = "/boot/home/config/non-packaged/data/homeworld/override";
+ #else
+         // in absence of environment vars (like in a retail install), assume
+         // data file structure will start alongside the EXE
+-- 
+2.56.1
+
