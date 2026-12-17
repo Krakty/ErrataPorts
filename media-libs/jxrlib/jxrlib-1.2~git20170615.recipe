@@ -1,0 +1,115 @@
+SUMMARY="Reference library for the JPEG XR image format"
+DESCRIPTION="jxrlib is Microsoft's open source reference implementation of \
+JPEG XR (ITU-T T.832, ISO/IEC 29199-2), an image format with lossy and \
+lossless compression, high dynamic range and wide gamut colour, and alpha \
+channels. It was formerly known as HD Photo and Windows Media Photo, and is \
+used in .jxr/.wdp/.hdp files.
+
+The package contains the codec library (libjpegxr), the glue library with the \
+file format layer (libjxrglue), and the JxrEncApp and JxrDecApp command line \
+tools."
+HOMEPAGE="https://github.com/4creators/jxrlib"
+COPYRIGHT="2009-2013 Microsoft Corporation
+	2013-2022 Mathieu Malaterre (CMake build and Debian fixes)"
+LICENSE="BSD (2-clause)"
+REVISION="1"
+srcGitRev="f7521879862b9085318e814c6157490dd9dbbdb4"
+SOURCE_URI="https://github.com/4creators/jxrlib/archive/$srcGitRev.tar.gz"
+CHECKSUM_SHA256="8ab20a21f6c3f8cfdedd2511b03a2009e52cce7fa6550202c355063d0d83213e"
+SOURCE_FILENAME="jxrlib-$portVersion.tar.gz"
+SOURCE_DIR="jxrlib-$srcGitRev"
+# Debian's patches: a CMake build with shared libraries and versioned
+# sonames, pkg-config file, and fixes for bugs and current compilers.
+PATCHES="jxrlib-$portVersion.patchset"
+
+ARCHITECTURES="all !x86_gcc2"
+SECONDARY_ARCHITECTURES="x86"
+
+libVersion="1.2"
+libVersionCompat="$libVersion compat >= 0"
+
+commandBinDir=$binDir
+commandSuffix=$secondaryArchSuffix
+if [ "$targetArchitecture" != "$effectiveTargetArchitecture" ]; then
+	commandBinDir=$prefix/bin
+	commandSuffix=
+fi
+
+PROVIDES="
+	jxrlib$secondaryArchSuffix = $portVersion
+	lib:libjpegxr$secondaryArchSuffix = $libVersionCompat
+	lib:libjxrglue$secondaryArchSuffix = $libVersionCompat
+	cmd:JxrDecApp$commandSuffix
+	cmd:JxrEncApp$commandSuffix
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	"
+
+PROVIDES_devel="
+	jxrlib${secondaryArchSuffix}_devel = $portVersion
+	devel:libjpegxr$secondaryArchSuffix = $libVersionCompat
+	devel:libjxrglue$secondaryArchSuffix = $libVersionCompat
+	"
+REQUIRES_devel="
+	jxrlib$secondaryArchSuffix == $portVersion base
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:cmake
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	"
+
+TEST_REQUIRES="
+	cmd:cmp
+	cmd:head
+	"
+
+defineDebugInfoPackage jxrlib$secondaryArchSuffix \
+	"$libDir"/libjpegxr.so.$libVersion \
+	"$libDir"/libjxrglue.so.$libVersion \
+	"$commandBinDir"/JxrDecApp \
+	"$commandBinDir"/JxrEncApp
+
+BUILD()
+{
+	cmake -Bbuild -DCMAKE_BUILD_TYPE=Release \
+		$cmakeDirArgs \
+		-DJXRLIB_INSTALL_BIN_DIR="$commandBinDir" \
+		-DJXRLIB_INSTALL_LIB_DIR="$libDir" \
+		-DJXRLIB_INSTALL_INCLUDE_DIR="$includeDir/jxrlib"
+	make -C build $jobArgs
+}
+
+INSTALL()
+{
+	make -C build install
+
+	prepareInstalledDevelLibs \
+		libjpegxr \
+		libjxrglue
+	fixPkgconfig
+
+	packageEntries devel \
+		"$developDir"
+}
+
+TEST()
+{
+	# A lossless round trip: random 24-bit RGB through the encoder at
+	# quality 1 (lossless) and back must give the same image.
+	cd build
+	printf 'P6\n97 61\n255\n' > test.pnm
+	head -c $((97 * 61 * 3)) /dev/urandom >> test.pnm
+	LIBRARY_PATH="$PWD:$LIBRARY_PATH" ./JxrEncApp -i test.pnm -o test.jxr -q 1
+	LIBRARY_PATH="$PWD:$LIBRARY_PATH" ./JxrDecApp -i test.jxr -o round.pnm
+	cmp test.pnm round.pnm
+	# and a lossy one must still decode to an image of the same size
+	LIBRARY_PATH="$PWD:$LIBRARY_PATH" ./JxrEncApp -i test.pnm -o lossy.jxr -q 0.8
+	LIBRARY_PATH="$PWD:$LIBRARY_PATH" ./JxrDecApp -i lossy.jxr -o lossy.pnm
+	head -c 13 lossy.pnm | cmp - <(head -c 13 test.pnm)
+}
