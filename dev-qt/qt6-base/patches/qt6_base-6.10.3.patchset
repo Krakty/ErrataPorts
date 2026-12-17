@@ -1107,3 +1107,51 @@ index 71a7799..72347f5 100644
 -- 
 2.51.0
 
+
+From 6d49a5afd51b580cf0879faf3e0e8a2b93634209 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:39:32 -0600
+Subject: [PATCH] Haiku: create the runtime directory
+
+QStandardPaths::writableLocation(RuntimeLocation) returned the
+application's settings directory without creating it. KIO creates the
+sockets of its workers there, so KF6 applications failed with "Can not
+create a socket for launching a KIO worker" until something else had
+created the directory. Create it, as the generic Unix implementation
+does.
+
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/corelib/io/qstandardpaths_haiku.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/corelib/io/qstandardpaths_haiku.cpp b/src/corelib/io/qstandardpaths_haiku.cpp
+index 2560722..a8f0b97 100644
+--- a/src/corelib/io/qstandardpaths_haiku.cpp
++++ b/src/corelib/io/qstandardpaths_haiku.cpp
+@@ -10,6 +10,7 @@
+ #include <qcoreapplication.h>
+ #endif
+ 
++#include <qdir.h>
+ #include <qfile.h>
+ 
+ #include <FindDirectory.h>
+@@ -129,6 +130,14 @@ QString QStandardPaths::writableLocation(StandardLocation type)
+         return haikuAppStandardPath(B_USER_SETTINGS_DIRECTORY);
+     case GenericConfigLocation:
+         return haikuStandardPath(B_USER_SETTINGS_DIRECTORY);
++    case RuntimeLocation: {
++        // As on other Unix systems the runtime directory must exist: KIO, for
++        // one, creates the sockets of its workers there.
++        const QString path = haikuAppStandardPath(B_USER_SETTINGS_DIRECTORY);
++        if (!path.isEmpty())
++            QDir().mkpath(path);
++        return path;
++    }
+     default:
+         return haikuAppStandardPath(B_USER_SETTINGS_DIRECTORY);
+     }
+-- 
+2.56.1
+
