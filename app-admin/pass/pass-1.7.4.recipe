@@ -45,7 +45,7 @@ COPYRIGHT="2005-2012, Git project
 	2017, Sam Mason
 	"
 LICENSE="GNU GPL v2"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="https://git.zx2c4.com/password-store/snapshot/password-store-$portVersion.tar.xz"
 SOURCE_DIR="password-store-$portVersion"
 CHECKSUM_SHA256="cfa9faf659f2ed6b38e7a7c3fb43e177d00edbacc6265e6e32215ff40e3793c0"
@@ -67,6 +67,9 @@ REQUIRES="
 	cmd:tree
 	"
 
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 BUILD_PREREQUIRES="
 	cmd:make
 	"

@@ -8,7 +8,7 @@ HOMEPAGE="https://math.nist.gov/tnt/index.html"
 COPYRIGHT="1999 - 2010, Roldan Pozo,
 	U.S. National Institute of Standards and Technology"
 LICENSE="Public Domain"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://math.nist.gov/tnt/tnt_${portVersion//./_}.zip"
 CHECKSUM_SHA256="479609bbc249e91c00392597fc48387fed8431471615c02826a8a0545673f3af"
 SOURCE_DIR="tnt"
@@ -20,6 +20,10 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

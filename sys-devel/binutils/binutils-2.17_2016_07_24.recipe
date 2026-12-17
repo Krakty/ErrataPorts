@@ -5,7 +5,7 @@ SOURCE_URI="https://github.com/haiku/buildtools/archive/$commit.tar.gz"
 SOURCE_FILENAME="$portName-$portVersion.tar.gz"
 SOURCE_DIR="buildtools-$commit/legacy/binutils"
 CHECKSUM_SHA256="23673f9e754e2301cddb4b29f0516ada757190ae7751779536073fe2060443fc"
-REVISION="4"
+REVISION="5"
 LICENSE="
 	GNU GPL v2
 	GNU LGPL v2
@@ -37,9 +37,9 @@ REQUIRES="
 	haiku$secondaryArchSuffix
 	"
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
-	haiku${secondaryArchSuffix}_devel
 	cmd:autoconf
 	cmd:find
 	cmd:flex

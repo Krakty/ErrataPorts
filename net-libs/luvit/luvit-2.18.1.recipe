@@ -28,7 +28,7 @@ COPYRIGHT="2012 The Luvit Authors
 	Joyent, Inc. and other Node contributors.
 	"
 LICENSE="Apache v2"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://github.com/luvit/luvit/archive/refs/tags/$portVersion.tar.gz"
 CHECKSUM_SHA256="b792781d77028edb7e5761e96618c96162bd68747b8fced9a6fc52f123837c2c"
 SOURCE_FILENAME="luvit-$portVersion.zip"
@@ -53,6 +53,9 @@ REQUIRES="
 	lib:libuv$secondaryArchSuffix
 	"
 
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 BUILD_PREREQUIRES="
 	cmd:install
 	cmd:lulit

@@ -6,7 +6,7 @@ domain."
 HOMEPAGE="https://elixir-lang.org"
 COPYRIGHT="2012-2020 Plataformatec"
 LICENSE="Apache v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/elixir-lang/elixir/releases/download/v$portVersion/Precompiled.zip"
 SOURCE_FILENAME="elixir-$portVersion-Precompiled.zip"
 SOURCE_DIR=""
@@ -27,6 +27,7 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 BUILD_PREREQUIRES="

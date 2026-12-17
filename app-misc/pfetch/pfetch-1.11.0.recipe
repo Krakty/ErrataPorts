@@ -8,7 +8,7 @@ HOMEPAGE="https://github.com/Un1q32/pfetch"
 COPYRIGHT="2016-2021 Dylan Araps
 2024-2025 Joey Reinhart"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="$HOMEPAGE/archive/$portVersion/$portVersionedName.tar.gz"
 CHECKSUM_SHA256="5098c9d359a4b33bea27c8740b7ceeef0f3ba83daf4d2a6de9ffdb3f6ab8a3d9"
 
@@ -20,6 +20,10 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

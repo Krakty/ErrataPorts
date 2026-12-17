@@ -9,7 +9,7 @@ git config --global interactive.diffFilter \"diff-so-fancy --patch\""
 HOMEPAGE="https://github.com/so-fancy/diff-so-fancy"
 COPYRIGHT="2016 So Fancy team"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/so-fancy/diff-so-fancy/releases/download/v$portVersion/diff-so-fancy#noarchive"
 CHECKSUM_SHA256="de90659705436cf17d9a8aaad7012c9ed82d7f16eadf1ecee3d6badb0717b73f"
 
@@ -26,6 +26,10 @@ PROVIDES="
 REQUIRES="
 	haiku
 	cmd:perl
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

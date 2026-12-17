@@ -4,7 +4,7 @@ Convert to HTML, ASCII, TkMan, DocBook, and other formats."
 HOMEPAGE="https://sourceforge.net/projects/polyglotman/"
 COPYRIGHT="2003 Thomas A. Phelps"
 LICENSE="Artistic"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="http://downloads.sourceforge.net/project/polyglotman/polyglotman/3.2/rman-3.2.tar.gz"
 CHECKSUM_SHA256="68a130696b251966db10a4774e2bc8083a0147b83f64c11e9bb4cd654da32d5f"
 PATCHES="rman-3.2.patchset"
@@ -20,9 +20,9 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
-	haiku_devel
 	cmd:gcc
 	cmd:ld
 	cmd:make

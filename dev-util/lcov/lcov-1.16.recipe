@@ -7,7 +7,7 @@ function and branch coverage measurement."
 HOMEPAGE="http://ltp.sourceforge.net/coverage/lcov.php"
 COPYRIGHT="2002 - 2022 The lcov Developers"
 LICENSE="GNU GPL v2"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://github.com/linux-test-project/lcov/releases/download/v$portVersion/lcov-$portVersion.tar.gz"
 CHECKSUM_SHA256="987031ad5528c8a746d4b52b380bc1bffe412de1f2b9c2ba5224995668e3240b"
 PATCHES="lcov-$portVersion.patchset"
@@ -28,6 +28,7 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
 	cmd:make

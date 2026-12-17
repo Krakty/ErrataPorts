@@ -8,7 +8,7 @@ COPYRIGHT="1995 Ke Jin
 	1996-2014 OpenLink Software"
 LICENSE="GNU LGPL v2
 	BSD (3-clause)"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://sf.net/projects/iodbc/files/iodbc/$portVersion/libiodbc-$portVersion.tar.gz"
 CHECKSUM_SHA256="51c5ff3a7d9a54202486cb77a3514e0e379a135beefcd5d12b96d1901f9dfb62"
 PATCHES="libiodbc-$portVersion.patchset"
@@ -40,8 +40,10 @@ REQUIRES_devel="
 	libiodbc$secondaryArchSuffix == $portVersion base
 	"
 
-BUILD_PREREQUIRES="
+BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
 	cmd:awk
 	cmd:find
 	cmd:gcc$secondaryArchSuffix

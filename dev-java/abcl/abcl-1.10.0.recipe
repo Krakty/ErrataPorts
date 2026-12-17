@@ -8,7 +8,7 @@ to implement (parts of) the application using Java to Lisp integration APIs."
 HOMEPAGE="http://abcl.org/"
 COPYRIGHT="1999-2026 ABCL development team"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://abcl.org/releases/$portVersion/abcl-bin-$portVersion.tar.gz"
 CHECKSUM_SHA256="1ccd44d06136e0e79eb1c64be28d8d373d10711f35c78c4d27309e4159547132"
 SOURCE_DIR="abcl-bin-$portVersion"
@@ -22,6 +22,10 @@ PROVIDES="
 REQUIRES="
 	haiku
 	java:environment >= 21
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

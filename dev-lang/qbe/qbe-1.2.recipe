@@ -7,7 +7,7 @@ and prevents embarking on a never-ending path of diminishing returns."
 HOMEPAGE="http://c9x.me/compile/"
 COPYRIGHT="2015-2023 Quentin Carbonneaux"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="http://c9x.me/compile/release/qbe-1.2.tar.xz"
 CHECKSUM_SHA256="a6d50eb952525a234bf76ba151861f73b7a382ac952d985f2b9af1df5368225d"
 
@@ -21,8 +21,10 @@ REQUIRES="
 	haiku
 	"
 
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 BUILD_PREREQUIRES="
-	haiku_devel
 	cmd:gcc
 	cmd:make
 	"

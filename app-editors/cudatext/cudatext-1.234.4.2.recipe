@@ -26,7 +26,7 @@ HOMEPAGE="https://cudatext.github.io/
 	https://github.com/Alexey-T/CudaText"
 COPYRIGHT="2026 Alexey Torgashin"
 LICENSE="MPL v2.0"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/Begasus/CudaText-Haikuports/archive/refs/tags/$portVersion.tar.gz"
 CHECKSUM_SHA256="329f89e9d0fac898d1e21c328ebafd8077960b13f69fc6fd1abfa8a4b6891f35"
 SOURCE_DIR="CudaText-Haikuports-$portVersion/files"
@@ -56,6 +56,11 @@ elif [ "$targetArchitecture" = x86_64 ]; then
 	lib:libQt6Pas$secondaryArchSuffix
 	"
 fi
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+
 INSTALL()
 {
 	mkdir -p $appsDir $dataDir $postInstallDir

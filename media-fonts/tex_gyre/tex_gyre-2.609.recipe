@@ -25,7 +25,7 @@ COPYRIGHT="2006-2018 for TeX Gyre extensions by B. Jackowski, J.M. Nowacki et \
 al. (on behalf of TeX Users Groups). Vietnamese characters were added by Han \
 The Thanh."
 LICENSE="GUST-FONT-LICENSE"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://www.gust.org.pl/projects/e-foundry/tex-gyre/whole/tex_gyre-otf-${portVersion//./_}-31_03_2026.zip"
 CHECKSUM_SHA256="1731555aea263ad82e7f555fb6483ec98342593d63822f658f7a9f8023d85a33"
 SOURCE_DIR=""
@@ -38,6 +38,10 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

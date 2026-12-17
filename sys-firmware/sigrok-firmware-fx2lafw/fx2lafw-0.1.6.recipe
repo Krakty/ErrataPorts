@@ -11,7 +11,7 @@ capturing data."
 HOMEPAGE="https://sigrok.org/wiki/Fx2lafw"
 COPYRIGHT="2014-2018 Sigrok contributors"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://sigrok.org/download/source/sigrok-firmware-fx2lafw/sigrok-firmware-fx2lafw-$portVersion.tar.gz"
 SOURCE_DIR="sigrok-firmware-fx2lafw-$portVersion"
 CHECKSUM_SHA256="e4c96927324f50d08071aa646124d8b6adfe89352ab650ccdad4b3d587fca5a3"
@@ -26,6 +26,7 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
 	cmd:awk

@@ -7,7 +7,7 @@ or minimized launch, and read the user guide to find out some tips."
 HOMEPAGE="https://github.com/tmtfx/feedgator"
 COPYRIGHT="2026 Fabio Tomat (TmTFx)"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/tmtfx/FeedGator/archive/refs/tags/$portVersion.tar.gz"
 CHECKSUM_SHA256="e088071dd846212464a6e5cc21a6add09b7a6b43975ed7ee4f589ff7f4ca4caf"
 SOURCE_DIR="FeedGator-$portVersion"
@@ -24,6 +24,10 @@ REQUIRES="
 	haiku
 	haiku_pyapi_python310
 	feedparser_python310
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 
 INSTALL()

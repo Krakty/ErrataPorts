@@ -8,7 +8,7 @@ formats, and its quality have been improving in a daily basis."
 HOMEPAGE="http://jocr.sofrceforge.net"
 COPYRIGHT="2000-2013 Joerg Schulenburg"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="http://www-e.uni-magdeburg.de/jschulen/ocr/gocr-$portVersion.tar.gz"
 CHECKSUM_SHA256="bc261244f887419cba6d962ec1ad58eefd77176885093c4a43061e7fd565f5b5"
 PATCHES="gocr-0.50.patchset"
@@ -24,8 +24,10 @@ REQUIRES="
 	haiku
 	"
 
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 BUILD_PREREQUIRES="
-	haiku_devel
 	cmd:aclocal
 	cmd:autoconf
 	cmd:gcc

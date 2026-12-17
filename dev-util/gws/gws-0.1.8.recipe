@@ -26,7 +26,7 @@ a small documentation, and there it is. I hope you will enjoy it!"
 HOMEPAGE="https://streakycobra.github.io/gws/"
 COPYRIGHT="2015 Fabien Dubosson"
 LICENSE="MIT"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://github.com/StreakyCobra/gws/releases/download/0.1.8/gws#noarchive"
 CHECKSUM_SHA256="1663ea0aaa592890f0bbb2a1e7d26cf02d4b47606b1d2e0e31262692cef2805d"
 
@@ -42,6 +42,7 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
 	"

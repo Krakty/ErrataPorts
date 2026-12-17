@@ -7,7 +7,7 @@ COPYRIGHT="
 	1992 NEC Corporation, Tokyo, Japan.
 	"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 srcGitRev="dcde6bbd57a7e2cc506bfbc393e900ee5d078b04"
 SOURCE_URI="https://github.com/mt819/CannaIM/archive/$srcGitRev.tar.gz"
 CHECKSUM_SHA256="00dcea71e29c19b2cebab7ce1fcefe3024cd9d066e13cce6deafea2ff8efbd6b"
@@ -30,9 +30,9 @@ REQUIRES="
 	"
 
 BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
-	haiku_devel
 	cmd:gcc
 	cmd:jam
 	"

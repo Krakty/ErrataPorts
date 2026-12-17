@@ -15,7 +15,7 @@ HOMEPAGE="https://github.com/LongDirtyAnimAlf/fpcupdeluxe/"
 COPYRIGHT="2014 Reinier Olislagers / DonAlfredo"
 LICENSE="GNU LGPL v3
 	MIT"
-REVISION="1"
+REVISION="2"
 if [ "$targetArchitecture" = x86_gcc2 ]; then
 	SOURCE_URI="$HOMEPAGE/releases/download/v${portVersion/\~/}/fpcupdeluxe-i386-haiku-qt5.zip"
 	CHECKSUM_SHA256="95b4724d0a90b4459e83c214867f925e3718f108141dbc4f541f6e759a265ffe"
@@ -50,6 +50,10 @@ else
 		lib:libQt6pas$secondaryArchSuffix
 		"
 fi
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
 
 INSTALL()
 {

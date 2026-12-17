@@ -8,7 +8,7 @@ COPYRIGHT="1998-2002 Tal Davidson
 	2006-2018 Jim Pattee
 	2023 The Artistic Style Authors"
 LICENSE="GNU LGPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://downloads.sf.net/astyle/astyle-$portVersion.tar.bz2"
 CHECKSUM_SHA256="0f32cb097dc121099cca420a0762c62297d5a5dbc8b994fc755cb47ff4c6c666"
 PATCHES="astyle-$portVersion.patchset"
@@ -33,8 +33,10 @@ REQUIRES="
 	haiku$secondaryArchSuffix
 	"
 
-BUILD_PREREQUIRES="
+BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
 	cmd:make
 	cmd:g++$secondaryArchSuffix
 	"
