@@ -5,7 +5,7 @@ having been used for many years in at least classical, pop, techno, and ambient.
 HOMEPAGE="https://github.com/csound/csound"
 COPYRIGHT="1991-2020 The Csound Developers"
 LICENSE="GNU LGPL v2.1"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="$HOMEPAGE/archive/$portVersion.tar.gz"
 CHECKSUM_SHA256="b84be8237fa9258ef60fdddf36fae27b20c11665811bf5ed12540da9a9a4414e"
 SOURCE_FILENAME="csound-$portVersion.tar.gz"
@@ -180,7 +180,7 @@ BUILD()
 	fi
 
 	cmake .. $cmakeDirArgs \
-		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DCMAKE_INSTALL_MODULEDIR=$dataDir/cmake/Modules/Csound \
 		-DCMAKE_SHARED_LINKER_FLAGS="-lnetwork" \
 		-DCMAKE_SKIP_INSTALL_RPATH=YES \
