@@ -20,7 +20,7 @@ HOMEPAGE="https://sourceware.org/gdb/"
 COPYRIGHT="2024-2025 Free Software Foundation, Inc."
 LICENSE="GNU GPL v2
 	GNU GPL v3"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="https://ftp.gnu.org/gnu/gdb/gdb-$portVersion.tar.xz"
 CHECKSUM_SHA256="1c036c0d72e4b3d1fb5c94c88632add6f9d76f4d7c4d2ea793c12a9f19a3228c"
 PATCHES="gdb-$portVersion.patchset"

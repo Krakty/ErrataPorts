@@ -8479,3 +8479,128 @@ index 83f284d..23c7afa 100644
 -- 
 2.51.0
 
+From 346b8663d699c0374a04c32aed25169099d5d53d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:53:52 -0600
+Subject: [PATCH] gdbserver: take the initial stops of all threads when
+ attaching on Haiku
+
+haiku_nat::attach stops every thread of the team with debug_thread(),
+and each thread then reports that stop (THREAD_DEBUGGED, a SIGTRAP),
+the main thread after the events for the already loaded images.
+gdbserver's attach_inferior waits for a single event: with images loaded
+that was a library event, so the attach stops stayed queued. When GDB
+resumed the program, gdbserver reported them as "Program received signal
+SIGTRAP" in whatever the thread was doing, and the other threads were not
+known to GDB until then. Native gdb -p consumes these stops itself and
+was clean.
+
+Register all threads and drain their initial events in attach, then
+report one stop of the main thread with no signal to the first wait.
+---
+ gdbserver/haiku-low.cc | 64 ++++++++++++++++++++++++++++++++++++++++++
+ gdbserver/haiku-low.h  |  6 ++++
+ 2 files changed, 70 insertions(+)
+
+diff --git a/gdbserver/haiku-low.cc b/gdbserver/haiku-low.cc
+index 933f5ed..cc503a2 100644
+--- a/gdbserver/haiku-low.cc
++++ b/gdbserver/haiku-low.cc
+@@ -119,6 +119,61 @@ haiku_process_target::attach (unsigned long pid)
+ 
+   low_arch_setup (process);
+ 
++  /* haiku_nat::attach stopped every existing thread with debug_thread (),
++     and each of them reports that stop once (THREAD_DEBUGGED, a SIGTRAP),
++     after the main thread's events for the already loaded images.  The
++     gdbserver core waits for one event after attaching and reports it as
++     the attach stop; the other stops used to stay queued and showed up as
++     SIGTRAPs once GDB resumed the program, and the other threads stayed
++     unknown until then.  Register all threads and take their initial stops
++     here, then report a single clean stop of the main thread.  */
++  const haiku_nat::team_info *team = haiku_nat::get_team (pid);
++  std::vector<ptid_t> threads;
++  haiku_nat::for_each_thread (pid, [&] (const haiku_nat::thread_info &info) {
++    if (team == nullptr || info.tid != team->debugger_nub_thread)
++      threads.emplace_back (pid, 0, info.tid);
++    return 0;
++  });
++
++  ptid_t stop_ptid = null_ptid;
++  for (ptid_t ptid : threads)
++    {
++      if (find_thread_ptid (ptid) == nullptr)
++        process->add_thread (ptid, nullptr);
++
++      while (true)
++        {
++          target_waitstatus status;
++          if (haiku_nat::wait (ptid, &status, 0) == minus_one_ptid)
++            break;
++
++          if (status.kind () == TARGET_WAITKIND_LOADED)
++            {
++              process->dlls_changed = true;
++              continue;
++            }
++
++          if (status.kind () == TARGET_WAITKIND_THREAD_EXITED)
++            {
++              thread_info *info = find_thread_ptid (ptid);
++              if (info != nullptr)
++                process->remove_thread (info);
++              break;
++            }
++
++          /* The thread's attach stop.  */
++          if (stop_ptid == null_ptid || ptid.tid () == pid)
++            stop_ptid = ptid;
++          break;
++        }
++    }
++
++  if (stop_ptid != null_ptid)
++    {
++      m_attach_stop_ptid = stop_ptid;
++      m_attach_stop_status.set_stopped (GDB_SIGNAL_0);
++    }
++
+   return 0;
+ }
+ 
+@@ -181,6 +236,15 @@ haiku_process_target::wait (ptid_t ptid, struct target_waitstatus *ourstatus,
+ 
+   client_state &cs = get_client_state ();
+ 
++  /* Report the stop that attach took for the whole team.  */
++  if (m_attach_stop_ptid != null_ptid && m_attach_stop_ptid.matches (ptid))
++    {
++      ptid_t wptid = m_attach_stop_ptid;
++      *ourstatus = m_attach_stop_status;
++      m_attach_stop_ptid = null_ptid;
++      return wptid;
++    }
++
+   while (true)
+     {
+       ptid_t wptid = haiku_nat::wait (ptid, ourstatus, target_options);
+diff --git a/gdbserver/haiku-low.h b/gdbserver/haiku-low.h
+index 3c92b90..de9394a 100644
+--- a/gdbserver/haiku-low.h
++++ b/gdbserver/haiku-low.h
+@@ -88,6 +88,12 @@ class haiku_process_target : public process_stratum_target
+ 
+   bool supports_catch_syscall () override;
+ 
++private:
++  /* The stop that attach reports to the first wait: the attach drains the
++     initial stops of all threads itself (see attach).  */
++  ptid_t m_attach_stop_ptid = null_ptid;
++  target_waitstatus m_attach_stop_status;
++
+ protected:
+   /* The architecture-specific "low" methods are listed below.  */
+ 
+-- 
+2.56.1
+
