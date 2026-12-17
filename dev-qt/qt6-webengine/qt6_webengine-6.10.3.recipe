@@ -36,6 +36,7 @@ PROVIDES="
 	lib:libQt6WebEngineQuick = $libVersionCompat
 	lib:libQt6WebEngineQuickDelegatesQml = $libVersionCompat
 	lib:libQt6WebEngineWidgets = $libVersionCompat
+	lib:libvk_swiftshader
 	"
 REQUIRES="
 	haiku
@@ -60,6 +61,7 @@ REQUIRES="
 	lib:libQt6WebChannel == $libVersion
 	lib:libQt6Widgets == $libVersion
 	lib:libvulkan
+		# not linked: ANGLE loads the Vulkan loader for SwiftShader at runtime
 	lib:libz
 	"
 
