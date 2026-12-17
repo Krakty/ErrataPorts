@@ -1,0 +1,40 @@
+From eed5db41a28f8d90f4c8ab72e409cc6a73f271c5 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:30:15 -0600
+Subject: LauncherEntryHandler: don't crash without a D-Bus session bus
+
+QDBusConnection::interface() returns nullptr when there is no usable
+session bus (no dbus-daemon, as on Haiku unless one is started by
+hand), and Konversation crashed on start-up calling asyncCall() on it
+(haikuports/haikuports#14926). Only ask for the bus names when the
+interface exists.
+---
+ src/launcherentryhandler.cpp | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/launcherentryhandler.cpp b/src/launcherentryhandler.cpp
+index 09b0603..95fccf6 100644
+--- a/src/launcherentryhandler.cpp
++++ b/src/launcherentryhandler.cpp
+@@ -32,10 +32,14 @@ LauncherEntryHandler::LauncherEntryHandler(QObject* parent)
+             this, &LauncherEntryHandler::handleServiceRegistered);
+     connect(m_unityServiceWatcher, &QDBusServiceWatcher::serviceUnregistered,
+             this, &LauncherEntryHandler::handleServiceUnregistered);
+-    QDBusPendingCall listNamesCall = QDBusConnection::sessionBus().interface()->asyncCall(QStringLiteral("ListNames"));
+-    auto callWatcher = new QDBusPendingCallWatcher(listNamesCall, this);
+-    connect(callWatcher, &QDBusPendingCallWatcher::finished,
+-            this, &LauncherEntryHandler::handleListNamesReply);
++    // Without a usable session bus there is no bus interface: interface()
++    // returns nullptr, and there is no launcher to talk to either.
++    if (QDBusConnectionInterface* bus = QDBusConnection::sessionBus().interface()) {
++        QDBusPendingCall listNamesCall = bus->asyncCall(QStringLiteral("ListNames"));
++        auto callWatcher = new QDBusPendingCallWatcher(listNamesCall, this);
++        connect(callWatcher, &QDBusPendingCallWatcher::finished,
++                this, &LauncherEntryHandler::handleListNamesReply);
++    }
+ 
+     connect(Preferences::self(), &Preferences::showLauncherEntryCountChanged, this, &LauncherEntryHandler::setEnabled);
+ }
+-- 
+2.56.1
+
