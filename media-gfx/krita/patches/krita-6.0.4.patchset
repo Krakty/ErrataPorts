@@ -20,3 +20,43 @@ index aea8532..483acef 100644
 -- 
 2.54.0
 
+From 9da21822b27fd31c20b38b50194445ee1dbcd16f Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:34:32 -0600
+Subject: [PATCH] Haiku: install the default resources on the first start
+
+KisResourceLocator::initialize() copies the default bundles from
+<application root>/share/krita on the first start. On Haiku the
+application root is <prefix>/apps/ and the data is in <prefix>/data/krita,
+so nothing was copied and Krita said that no resource bundles were
+enabled (HaikuPorts #15122).
+---
+ libs/ui/KisApplication.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/libs/ui/KisApplication.cpp b/libs/ui/KisApplication.cpp
+index 2550218..ac62381 100644
+--- a/libs/ui/KisApplication.cpp
++++ b/libs/ui/KisApplication.cpp
+@@ -481,7 +481,17 @@ bool KisApplication::registerResources()
+         QMessageBox::critical(qApp->activeWindow(), i18nc("@title:window", "Krita: Fatal error"), i18n("%1\n\nKrita will quit now.", KisResourceCacheDb::lastError()));
+     }
+ 
+-    KisResourceLocator::LocatorError r = KisResourceLocator::instance()->initialize(KoResourcePaths::getApplicationRoot() + "/share/krita");
++#ifdef Q_OS_HAIKU
++    // The application is in <prefix>/apps, its data in <prefix>/data/krita:
++    // there is no <application root>/share/krita, and without the default
++    // bundles from there the first start had no resources at all.
++    const QString installationResourcesLocation
++        = KoResourcePaths::getApplicationRoot() + "../data/krita";
++#else
++    const QString installationResourcesLocation
++        = KoResourcePaths::getApplicationRoot() + "/share/krita";
++#endif
++    KisResourceLocator::LocatorError r = KisResourceLocator::instance()->initialize(installationResourcesLocation);
+     connect(KisResourceLocator::instance(), SIGNAL(progressMessage(const QString&)), this, SLOT(setSplashScreenLoadingText(const QString&)));
+     if (r != KisResourceLocator::LocatorError::Ok && qApp->inherits("KisApplication")) {
+         QMessageBox::critical(qApp->activeWindow(), i18nc("@title:window", "Krita: Fatal error"), KisResourceLocator::instance()->errorMessages().join('\n') + i18n("\n\nKrita will quit now."));
+-- 
+2.56.1
+
