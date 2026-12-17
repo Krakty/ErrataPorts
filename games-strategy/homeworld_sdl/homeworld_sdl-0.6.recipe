@@ -7,7 +7,7 @@ released the source code to the public under license."
 HOMEPAGE="https://gitlab.com/ThibaultLemaire/HomeworldSDL/"
 COPYRIGHT="1999-2000 Sierra On-Line, Inc."
 LICENSE="RE-INC-EULA"
-REVISION="4"
+REVISION="5"
 SOURCE_URI="https://bitbucket.org/extrowerk/homeworld-sdl-haiku/get/e80d5e8c7a73.tar.gz"
 CHECKSUM_SHA256="f098c3f713eca5718433ffb4bc9a7ad71eb7d584cbf9fe9eb3a1266363843bd1"
 SOURCE_DIR="extrowerk-homeworld-sdl-haiku-e80d5e8c7a73"
@@ -23,7 +23,6 @@ PROVIDES="
 REQUIRES="
 	haiku$secondaryArchSuffix
 	lib:libGL$secondaryArchSuffix
-	lib:libGLU$secondaryArchSuffix
 	lib:libSDL_1.2$secondaryArchSuffix
 	"
 
@@ -41,6 +40,7 @@ BUILD_PREREQUIRES="
 	cmd:ld$secondaryArchSuffix
 	cmd:libtool$secondaryArchSuffix
 	cmd:make
+	cmd:pkg_config$secondaryArchSuffix
 	cmd:unzip
 	cmd:yacc$secondaryArchSuffix
 	"
@@ -51,11 +51,36 @@ BUILD()
 	echo "Bootstrapping Homewold_SDL"
 	bash ./bootstrap
 
+	# A 64-bit build must be configured with --enable-x86_64 (-D_X86_64):
+	# without it the memory cookies keep their 32-bit layout and the game
+	# aborts at once with "Bad cookie size: 56, 32" (haikuports#5210).
+	local archArgs=
+	if [ "$targetArchitecture" = x86_64 ]; then
+		archArgs=--enable-x86_64
+	fi
+
+	# 1999 C code: "bool" is a typedef here (C23 keyword in GCC 15), and
+	# GCC 14+ made its old-style conversions errors.
+	export CFLAGS="-O2 -std=gnu17 -fpermissive"
+
 	echo "Configuring Homeworld_SDL"
-	runConfigure ../configure -C --bindir=$appsDir/Homeworld_SDL
+	runConfigure ../configure -C --bindir=$appsDir/Homeworld_SDL $archArgs
 
 	echo "Building Homeworld_SDL"
 	make $jobArgs
+
+	if [ "$targetArchitecture" = x86_64 ]; then
+		# The x86_64 binary also needs the 64-bit data in HomeworldSDL.big.
+		cd ..
+		gcc -o tools/biggie/biggie $CFLAGS -D_LINUX_FIX_ME \
+			-Isrc/ThirdParty/CRC -Isrc/SDL -Isrc/ThirdParty/LZSS \
+			$(pkg-config --cflags sdl) \
+			tools/biggie/main.c tools/biggie/options.c src/Game/BigFile.c \
+			Haiku/src/ThirdParty/CRC/libhw_CRC.a \
+			Haiku/src/ThirdParty/LZSS/libhw_LZSS.a \
+			$(pkg-config --libs sdl)
+		sh HomeworldSDL_big/convert_directory_to_big_file
+	fi
 }
 
 INSTALL()
@@ -71,10 +96,39 @@ INSTALL()
 	cp homeworld $appsDir/Homeworld_SDL/homeworld_sdl
 	cd ..
 	unzip -o ./Haiku_Extra/Homeworld_Haiku_Start.sh.zip
+	if [ "$targetArchitecture" = x86_64 ]; then
+		cp ../HomeworldSDL.big $appsDir/Homeworld_SDL/
+		# The game looks for HomeworldSDL.big next to Homeworld.big.
+		sed -i '/^then$/a\
+   ln -sf "$(/bin/finddir B_SYSTEM_APPS_DIRECTORY)/Homeworld_SDL/HomeworldSDL.big" "$(dirname "$FILE")/HomeworldSDL.big"' \
+			Homeworld_Haiku_Start.sh
+	fi
 	cp Homeworld_Haiku_Start.sh $appsDir/Homeworld_SDL/Start_Homeworld_SDL.sh
 
 	echo "Adding Homeworld_SDL to the Deskbar"
 
 	addAppDeskbarSymlink $appsDir/Homeworld_SDL/Start_Homeworld_SDL.sh \
 		Homeworld_SDL
+}
+
+TEST_REQUIRES="
+	cmd:grep
+	cmd:timeout
+	"
+
+TEST()
+{
+	# Without game data the game must get past its memory setup and stop
+	# at the first missing data file. A 64-bit build without -D_X86_64
+	# aborted in memStartup() with "Bad cookie size" (haikuports#5210).
+	rm -rf test-data && mkdir test-data
+	touch test-data/HW_Music.wxd test-data/HW_comp.vce
+	local output
+	output=$(HW_Data=$PWD/test-data timeout 60 Haiku/src/homeworld \
+		/settingspath $PWD/test-data/settings 2>&1) || true
+	echo "$output"
+	if echo "$output" | grep -q "Bad cookie size"; then
+		return 1
+	fi
+	echo "$output" | grep -q "Unable to open file: HW_Music.wxd"
 }
