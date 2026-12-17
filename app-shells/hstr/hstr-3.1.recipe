@@ -4,7 +4,7 @@ shell history suggest box for Bash and Zsh."
 HOMEPAGE="http://me.mindforger.com/projects/hh.html"
 COPYRIGHT="2014-2023 Martin Dvorak"
 LICENSE="Apache v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://github.com/dvorka/hstr/archive/$portVersion.tar.gz"
 CHECKSUM_SHA256="e5293d4fe2502662f19c793bef416e05ac020490218e71c75a5e92919c466071"
 PATCHES="hstr-$portVersion.patchset"
@@ -60,4 +60,18 @@ BUILD()
 INSTALL()
 {
 	make install
+}
+
+TEST()
+{
+	# haikuports#13067: get_home_file_path() overflowed its buffer on Haiku.
+	# Run the history lookup on a guarded heap so that any overflow faults.
+	local testHome="$PWD/test-home"
+	rm -rf "$testHome"
+	mkdir -p "$testHome/config/settings"
+	printf 'ls -la\necho hstr-test\n' > "$testHome/config/settings/bash_history"
+	env -u HISTFILE HOME="$testHome" LD_PRELOAD=libroot_debug.so MALLOC_DEBUG=g \
+		src/hstr -n hstr-test > test-output.txt
+	grep -qx "echo hstr-test" test-output.txt
+	rm -rf "$testHome" test-output.txt
 }
