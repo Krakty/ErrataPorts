@@ -419,3 +419,41 @@ index 7afb5a9..ed444f3 100644
 -- 
 2.56.1
 
+src/video/haiku/SDL_BApp.h
+ src/main/haiku/SDL_BApp.h | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+From cc8f253e0df1be801323da7eab1643b62ab4ecbc Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 18:15:18 +0000
+Subject: Haiku: report key repeat
+
+While a key is held down, app_server sends further B_KEY_DOWN messages
+for it. The Haiku backend dropped every key down of a key it already
+had as pressed, so applications never got repeated SDL_KEYDOWN events
+(repeat = 1) or repeated SDL_TEXTINPUT. Pass them on:
+SDL_SendKeyboardKey() itself marks a key down of a pressed key as a
+repeat.
+---
+ src/main/haiku/SDL_BApp.h | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/src/main/haiku/SDL_BApp.h b/src/main/haiku/SDL_BApp.h
+index 22130c4..ddc6f7c 100644
+--- a/src/main/haiku/SDL_BApp.h
++++ b/src/main/haiku/SDL_BApp.h
+@@ -300,10 +300,8 @@ class SDL_BHandler : public BHandler
+             return;
+         }
+ 
+-        /* Make sure this isn't a repeated event (key pressed and held) */
+-        if (state == SDL_PRESSED && HAIKU_GetKeyState(scancode) == SDL_PRESSED) {
+-            return;
+-        }
++        /* A key that is held down is sent again (with "be:key_repeat"):
++           pass it on, SDL_SendKeyboardKey() reports it as a repeat */
+         HAIKU_SetKeyState(scancode, state);
+         SDL_SendKeyboardKey(state, HAIKU_GetScancodeFromBeKey(scancode));
+ 
+-- 
+2.54.0
+
