@@ -59,7 +59,6 @@ REQUIRES="
 	lib:libicudata$secondaryArchSuffix
 	lib:libicui18n$secondaryArchSuffix
 	lib:libicuuc$secondaryArchSuffix
-	lib:libintl$secondaryArchSuffix
 	lib:libjpeg$secondaryArchSuffix
 	lib:libpcre2_16$secondaryArchSuffix
 	lib:libpng16$secondaryArchSuffix
@@ -67,6 +66,7 @@ REQUIRES="
 	lib:libssl$secondaryArchSuffix
 	lib:libstdc++$secondaryArchSuffix
 	lib:libvulkan$secondaryArchSuffix
+		# not linked: QtGui loads the Vulkan loader at runtime (QVulkanInstance)
 	lib:libz$secondaryArchSuffix
 	lib:libzstd$secondaryArchSuffix
 	"
