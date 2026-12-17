@@ -1,4 +1,4 @@
-From 72300041b056e4f1259578e6abc5e1914d632f59 Mon Sep 17 00:00:00 2001
+From 30d7e5a30b66488387388c7a6d23f90ee07481ee Mon Sep 17 00:00:00 2001
 From: DruSatori <dru@druware.com>
 Date: Sun, 29 Nov 2026 15:26:11 -0500
 Subject: [PATCH] Pass SOURCE_DATE_EPOCH and PYTHONHASHSEED to the build shell
@@ -22,9 +22,10 @@ index 830e79b..96bcd3d 100644
  			env[key] = os.environ[key]
  
 -- 
-2.54.0 (Apple Git-157)
+2.56.1
 
-From 6f0d28f20e80cfab6603bd57a314107e3c3eb8ed Mon Sep 17 00:00:00 2001
+
+From 7ae0e0222e77903b05443eddcca4b2d653731b65 Mon Sep 17 00:00:00 2001
 From: DruSatori <dru@druware.com>
 Date: Mon, 30 Nov 2026 13:07:31 -0500
 Subject: [PATCH] Port: always run the port's own recipe in a shared work dir
@@ -136,5 +137,1411 @@ index 0000000..8f0e718
 +    assert (workDir / 'port.recipe').read_text() \
 +        == 'REVISION="1"; updateRevisionVariables \nBUILD()\n{\n\tfoo\n}\n'
 -- 
-2.54.0 (Apple Git-157)
+2.56.1
+
+
+From 70693d0d7cbe6f09a960717e401a11609f2b45b3 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 03:02:19 -0600
+Subject: [PATCH] Lock the dependency-info repository against concurrent runs
+
+Every haikuporter run rewrites the shared repository/ directory: it reads
+.portIdForPackageIdMap and .portNameForPackageNameMap, rewrites the
+<package>.DependencyInfo files and <port>.DependencyInfoMarker of changed
+recipes, drops stale ones (obsoleting their packages), writes recipeCache/
+entries and finally rewrites both maps. Two runs started together did all
+of that at the same time, with plain truncate-and-write file updates:
+
+- a run reading a map while another one rewrote it got a JSON error, took
+  the map as empty, and then removed every dependency-info as stale (and
+  moved the packages to packages/.obsolete), leaving the markers behind,
+  so later runs did not recreate them;
+- a dependency-info was removed and recreated non-atomically, so a run
+  resolving dependencies could find it missing or empty, and two runs
+  removing it raced in exists()/remove();
+- recipeCache/ entries, the work dir port.recipe and hpkgInfoCache were
+  written in place while other runs read them.
+
+Take an exclusive flock() on <repository>-lock (next to the repository,
+which gets removed when it is repopulated, and matched by the haikuports
+.gitignore) while reading, updating and writing back the repository, and
+a shared one while resolving dependencies against it. Write the maps,
+dependency-infos, recipe cache entries, the prepared recipe and the
+hpkgInfoCache through a temporary file and rename(), and guard
+hpkgInfoCache with its own lock. An unreadable map now triggers a
+repopulation instead of being taken as empty.
+
+Two runs working on the same port share its work dir, so each run holds
+a lock on <work dir>.lock for the ports it builds and a second run on the
+same port is rejected with a clear message. Two RenkuOS builds of the
+same port started together otherwise mounted the chroot of the shared
+work dir at the same time, which panicked the kernel (ASSERT
+vnodes.IsEmpty() in fs_mount()).
+
+Locks nest within a process, since flock() locks of two open() calls of
+one process conflict on Haiku as elsewhere.
+
+Assisted-by: Claude Opus 5.5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/Main.py        |   8 +++
+ HaikuPorter/Package.py     |  18 ++---
+ HaikuPorter/PackageInfo.py |  75 +++++++++++++--------
+ HaikuPorter/Port.py        | 109 ++++++++++++++++++++----------
+ HaikuPorter/Repository.py  | 123 +++++++++++++++++++++-------------
+ HaikuPorter/Utils.py       | 131 +++++++++++++++++++++++++++++++++++++
+ tests/test_port.py         | 124 +++++++++++++++++++++++++++++++++++
+ 7 files changed, 476 insertions(+), 112 deletions(-)
+
+diff --git a/HaikuPorter/Main.py b/HaikuPorter/Main.py
+index be8966d..601a6c6 100644
+--- a/HaikuPorter/Main.py
++++ b/HaikuPorter/Main.py
+@@ -469,6 +469,10 @@ class Main(object):
+ 
+ 			port = allPorts[portSpec['id']]
+ 
++			if not self.options.buildMaster:
++				# reject working on a port another process is working on
++				port.lockWorkDir()
++
+ 			if self.options.clean:
+ 				port.cleanWorkDirectory()
+ 			elif self.options.purge:
+@@ -672,6 +676,10 @@ class Main(object):
+ 		if port.versionedName in self.builtPortIDs:
+ 			return
+ 
++		# required ports get built here, too, make sure no other process is
++		# building the same port right now
++		port.lockWorkDir()
++
+ 		targetPath = self._setupForPossiblyObsoletePort(port)
+ 
+ 		print('-' * 70)
+diff --git a/HaikuPorter/Package.py b/HaikuPorter/Package.py
+index 3a7a5c2..fc04bf3 100644
+--- a/HaikuPorter/Package.py
++++ b/HaikuPorter/Package.py
+@@ -26,9 +26,10 @@ from .Configuration import Configuration
+ from .Options import getOption
+ from .RecipeTypes import Architectures, Status
+ from .ShellScriptlets import getScriptletPrerequirements
+-from .Utils import (ensureCommandIsAvailable, escapeForPackageInfo,
+-                    haikuporterRepoUrl, haikuportsRepoUrl, info,
+-                    naturalCompare, sysExit, touchFile, warn)
++from .Utils import (atomicallyWrittenFile, ensureCommandIsAvailable,
++                    escapeForPackageInfo, haikuporterRepoUrl,
++                    haikuportsRepoUrl, info, naturalCompare, sysExit,
++                    touchFile, warn)
+ 
+ # -- The supported package types ----------------------------------------------
+ 
+@@ -482,12 +483,11 @@ class Package(object):
+ 		architecture = kwargs.get('architecture', self.architecture)
+ 		fakeProvides = kwargs.get('fakeProvides', False)
+ 
+-		# If it exists, remove the file first. Otherwise we might write to the
+-		# wrong file, if it is a symlink.
+-		if os.path.exists(dependencyInfoPath):
+-			os.remove(dependencyInfoPath)
+-
+-		with codecs.open(dependencyInfoPath, 'w', 'utf-8') as infoFile:
++		# Replace the file atomically: other haikuporter processes may be
++		# resolving dependencies against it right now, so it must never be
++		# missing or half-written. This also replaces a symlink instead of
++		# writing to its target.
++		with atomicallyWrittenFile(dependencyInfoPath) as infoFile:
+ 			dependencyInfo = {
+ 				'name': self.name,
+ 				'version': self.version,
+diff --git a/HaikuPorter/PackageInfo.py b/HaikuPorter/PackageInfo.py
+index 901e513..fd5ebda 100644
+--- a/HaikuPorter/PackageInfo.py
++++ b/HaikuPorter/PackageInfo.py
+@@ -15,16 +15,24 @@ from copy import deepcopy
+ from subprocess import check_output
+ 
+ from .Configuration import Configuration
+-from .Utils import sysExit
++from .Utils import (atomicallyWrittenFile, fileLock, repositoryLockFile,
++                    sysExit)
++
++def _hpkgCacheLockFile(hpkgCacheDir):
++	# Not the repository lock: the cache is written while resolving
++	# dependencies, which holds the repository lock in shared mode.
++	return repositoryLockFile(hpkgCacheDir) + '-hpkgInfoCache'
+ 
+ def pickleCacheBackup():
+ 	hpkgCacheDir = Configuration.getRepositoryPath()
+ 	hpkgCachePath = os.path.join(hpkgCacheDir, 'hpkgInfoCache')
+ 	hpkgCachePathBackup = os.path.join(hpkgCacheDir, 'hpkgInfoCache.backup')
+-	if os.path.exists(hpkgCachePath):
+-		if os.path.exists(hpkgCachePathBackup):
+-			os.remove(hpkgCachePathBackup)
+-		shutil.copy(hpkgCachePath, hpkgCachePathBackup)
++	with fileLock(_hpkgCacheLockFile(hpkgCacheDir), exclusive=False,
++			description='the package info cache'):
++		if os.path.exists(hpkgCachePath):
++			with atomicallyWrittenFile(hpkgCachePathBackup, 'wb') as backup:
++				with open(hpkgCachePath, 'rb') as cacheFile:
++					shutil.copyfileobj(cacheFile, backup)
+ 
+ # -- Resolvable class ---------------------------------------------------------
+ 
+@@ -99,35 +107,50 @@ class PackageInfo(object):
+ 		if not os.path.exists(cls.hpkgCachePath):
+ 			return
+ 
++		# Other haikuporter processes append to the cache file concurrently,
++		# read it under a shared lock and rewrite it under an exclusive one.
+ 		prune = False
+-		with open(cls.hpkgCachePath, 'rb') as cacheFile:
+-			while True:
+-				try:
+-					entry = pickle.load(cacheFile)
+-					path = entry['path']
+-					if not os.path.exists(path) \
+-						or (os.path.getsize(path) != 0 \
+-							and os.path.getmtime(path) > entry['modifiedTime']):
++		with fileLock(_hpkgCacheLockFile(cls.hpkgCacheDir), exclusive=False,
++				description='the package info cache'):
++			with open(cls.hpkgCachePath, 'rb') as cacheFile:
++				while True:
++					try:
++						entry = pickle.load(cacheFile)
++						path = entry['path']
++						if not os.path.exists(path) \
++							or (os.path.getsize(path) != 0 \
++								and os.path.getmtime(path)
++									> entry['modifiedTime']):
++							prune = True
++							continue
++
++						cls.hpkgCache[path] = entry
++					except EOFError:
++						break
++					except Exception:
++						# a damaged entry, drop it and everything after it
+ 						prune = True
+-						continue
+-
+-					cls.hpkgCache[path] = entry
+-				except EOFError:
+-					break
++						break
+ 
+ 		if prune:
+-			with open(cls.hpkgCachePath, 'wb') as cacheFile:
+-				for entry in cls.hpkgCache.values():
+-					pickle.dump(entry, cacheFile, pickle.HIGHEST_PROTOCOL)
++			with fileLock(_hpkgCacheLockFile(cls.hpkgCacheDir),
++					description='the package info cache'):
++				with atomicallyWrittenFile(cls.hpkgCachePath, 'wb') \
++						as cacheFile:
++					for entry in cls.hpkgCache.values():
++						pickle.dump(entry, cacheFile, pickle.HIGHEST_PROTOCOL)
+ 
+ 	@classmethod
+ 	def _writeToCache(cls, packageInfo):
+ 		cls.hpkgCache[packageInfo['path']] = deepcopy(packageInfo)
+-		if not os.path.exists(cls.hpkgCacheDir):
+-			os.makedirs(cls.hpkgCacheDir)
+-
+-		with open(cls.hpkgCachePath, 'ab') as cacheFile:
+-			pickle.dump(packageInfo, cacheFile, pickle.HIGHEST_PROTOCOL)
++		os.makedirs(cls.hpkgCacheDir, exist_ok=True)
++
++		# append the entry with a single write under the cache lock
++		data = pickle.dumps(packageInfo, pickle.HIGHEST_PROTOCOL)
++		with fileLock(_hpkgCacheLockFile(cls.hpkgCacheDir),
++				description='the package info cache'):
++			with open(cls.hpkgCachePath, 'ab') as cacheFile:
++				cacheFile.write(data)
+ 
+ 	def _parseFromHpkgOrPackageInfoFile(self, silent=False):
+ 		if self.path.endswith('.hpkg'):
+diff --git a/HaikuPorter/Port.py b/HaikuPorter/Port.py
+index 9e3ecfe..6079b8f 100644
+--- a/HaikuPorter/Port.py
++++ b/HaikuPorter/Port.py
+@@ -35,8 +35,10 @@ from .RequiresUpdater import RequiresUpdater
+ from .ShellScriptlets import (cleanupChrootScript, getShellVariableSetters,
+                               recipeActionScript, setupChrootScript)
+ from .Source import Source
+-from .Utils import (filteredEnvironment, info, naturalCompare,
+-                    storeStringInFile, symlinkGlob, sysExit, touchFile, warn)
++from .Utils import (acquireFileLockForProcess, atomicallyWrittenFile,
++                    filteredEnvironment, fileLock, info, naturalCompare,
++                    repositoryLockFile, storeStringInFile, symlinkGlob,
++                    sysExit, touchFile, warn)
+ 
+ # -- Modules preloaded for chroot ---------------------------------------------
+ # These modules need to be preloaded in order to avoid problems with python
+@@ -233,11 +235,13 @@ class Port(object):
+ 		   All recipes of a port with the same version share the work dir,
+ 		   so this must run again right before the prepared file is used."""
+ 
+-		if not os.path.exists(os.path.dirname(self.preparedRecipeFile)):
+-			os.makedirs(os.path.dirname(self.preparedRecipeFile))
++		os.makedirs(os.path.dirname(self.preparedRecipeFile), exist_ok=True)
+ 
++		# Replace the file atomically: another haikuporter process updating
++		# its repository parses changed recipes, which rewrites this file,
++		# while this port may be in the middle of a build that sources it.
+ 		with codecs.open(self.recipeFilePath, 'r', 'utf-8') as fi:
+-			with codecs.open(self.preparedRecipeFile, 'w', 'utf-8') as fo:
++			with atomicallyWrittenFile(self.preparedRecipeFile) as fo:
+ 				p = re.compile('(REVISION="[^"]*")')
+ 				for line in fi:
+ 					newline = p.sub(r'\1; updateRevisionVariables ', line)
+@@ -561,18 +565,23 @@ class Port(object):
+ 		"""
+ 
+ 		dependencyInfoFiles = self.getDependencyInfoFiles()
+-		requiredPackages = self._resolveDependencies(
+-			dependencyInfoFiles,
+-			Port.testRequiresTypes if forTestPhase else Port.buildRequiresTypes,
+-			repositories + [self._repositoryDir],
+-			'required or prerequired ports for {}'.format(
+-				'test' if forTestPhase else 'build'),
+-			stopAtHpkgs=getOption('updateDependencies') \
+-				or presentDependencyPackages is None \
+-					and not getOption('missingDependencies'),
+-			presentDependencyPackages=presentDependencyPackages,
+-			ignoreBase=forTestPhase
+-		)
++		# keep other haikuporter processes from updating the repository while
++		# resolving against it
++		with fileLock(repositoryLockFile(self._repositoryDir), exclusive=False,
++				description='the dependency-info repository'):
++			requiredPackages = self._resolveDependencies(
++				dependencyInfoFiles,
++				Port.testRequiresTypes if forTestPhase
++					else Port.buildRequiresTypes,
++				repositories + [self._repositoryDir],
++				'required or prerequired ports for {}'.format(
++					'test' if forTestPhase else 'build'),
++				stopAtHpkgs=getOption('updateDependencies') \
++					or presentDependencyPackages is None \
++						and not getOption('missingDependencies'),
++				presentDependencyPackages=presentDependencyPackages,
++				ignoreBase=forTestPhase
++			)
+ 
+ 		# return list of unique ports which need to be built before this one
+ 		processedPackages = set()
+@@ -657,6 +666,25 @@ class Port(object):
+ 
+ 		return False
+ 
++	@property
++	def workDirLockFile(self):
++		# next to the work dir, which gets removed when cleaning; the name
++		# matches the haikuports .gitignore entry /*/*/work-*
++		return self.workDir + '.lock'
++
++	def lockWorkDir(self):
++		"""Makes sure that no other haikuporter process is working on this
++		   port, holding a lock on the work dir until this process exits.
++
++		   All recipes of a port dir with the same version share the work dir,
++		   so this rejects concurrent builds of any of them."""
++
++		if not acquireFileLockForProcess(self.workDirLockFile, blocking=False):
++			sysExit('%s is already being worked on by another haikuporter '
++				'process (the lock on %s is taken). Wait for that process to '
++				'finish, or build a different port.'
++				% (self.versionedName, self.workDirLockFile))
++
+ 	def cleanWorkDirectory(self):
+ 		"""Clean the working directory"""
+ 
+@@ -988,32 +1016,47 @@ class Port(object):
+ 		recipeCacheFile = os.path.join(recipeCacheDir, self.name + '-'
+ 			+ self.version + '-' + self.effectiveTargetArchitecture)
+ 
+-		if (os.path.exists(self.preparedRecipeFile)
+-			and os.path.exists(recipeCacheFile)
+-			and os.path.getmtime(recipeCacheFile)
+-				>= os.path.getmtime(self.recipeFilePath)):
+-			with codecs.open(recipeCacheFile, 'r', 'utf-8') as cacheFile:
+-				cached = json.loads(cacheFile.read())
+-				if 'exception' in cached:
+-					sysExit(cached['exception'])
+-				return cached
+-
+-		if not os.path.exists(recipeCacheDir):
+-			os.makedirs(recipeCacheDir)
++		cached = None
++		try:
++			if (os.path.exists(self.preparedRecipeFile)
++				and os.path.getmtime(recipeCacheFile)
++					>= os.path.getmtime(self.recipeFilePath)):
++				with codecs.open(recipeCacheFile, 'r', 'utf-8') as cacheFile:
++					cached = json.loads(cacheFile.read())
++		except (OSError, ValueError):
++			# missing or unreadable cache entry, just parse the recipe
++			cached = None
++		if cached is not None:
++			if 'exception' in cached:
++				sysExit(cached['exception'])
++			return cached
+ 
+ 		try:
+ 			recipeKeysByExtension, definedPhases \
+ 				= self.validateRecipeFile(showWarnings)
+ 		except SystemExit as exception:
+-			with codecs.open(recipeCacheFile, 'w', 'utf-8') as cacheFile:
+-				cacheFile.write(json.dumps({'exception': str(exception)}))
++			self._writeRecipeCacheFile(recipeCacheFile,
++				{'exception': str(exception)})
+ 			raise
+ 
+-		with codecs.open(recipeCacheFile, 'w', 'utf-8') as cacheFile:
+-			cacheFile.write(json.dumps((recipeKeysByExtension, definedPhases)))
++		self._writeRecipeCacheFile(recipeCacheFile,
++			(recipeKeysByExtension, definedPhases))
+ 
+ 		return recipeKeysByExtension, definedPhases
+ 
++	def _writeRecipeCacheFile(self, recipeCacheFile, data):
++		"""Atomically store parsed recipe data in the recipe cache. Other
++		   haikuporter processes may read the entry at the same time."""
++
++		try:
++			os.makedirs(os.path.dirname(recipeCacheFile), exist_ok=True)
++			with atomicallyWrittenFile(recipeCacheFile) as cacheFile:
++				cacheFile.write(json.dumps(data))
++		except OSError as e:
++			# the cache is an optimization only
++			warn('unable to write recipe cache file %s: %s'
++				% (recipeCacheFile, e))
++
+ 	def _parseRecipeFile(self, showWarnings, forceAllowUnstable=False):
+ 		"""Parse the recipe-file of the specified port"""
+ 
+diff --git a/HaikuPorter/Repository.py b/HaikuPorter/Repository.py
+index ee00e05..2b6b166 100644
+--- a/HaikuPorter/Repository.py
++++ b/HaikuPorter/Repository.py
+@@ -19,7 +19,9 @@ from .Configuration import Configuration
+ from .DependencyResolver import DependencyResolver
+ from .Options import getOption
+ from .Port import Port
+-from .Utils import prefixLines, sysExit, touchFile, versionCompare, warn
++from .Utils import (atomicallyWrittenFile, fileLock, prefixLines,
++                    repositoryLockFile, sysExit, touchFile, versionCompare,
++                    warn)
+ 
+ # -- Repository class ---------------------------------------------------------
+ 
+@@ -46,7 +48,24 @@ class Repository(object):
+ 			= self.path + '/.portIdForPackageIdMap'
+ 		self._portNameForPackageNameFilePath \
+ 			= self.path + '/.portNameForPackageNameMap'
++		self._lockFilePath = repositoryLockFile(self.path)
++
++		# Several haikuporter processes may share this repository. Each of
++		# them reads the port-for-package maps, rewrites the dependency-infos
++		# of changed recipes, drops stale ones and writes the maps back, all of
++		# which has to happen without another process doing the same at the
++		# same time.
++		with self.lock():
++			self._initRepository(preserveFlags)
++		self._activePorts = None
++
++	def lock(self, exclusive=True):
++		"""Returns a context manager holding the repository lock"""
++
++		return fileLock(self._lockFilePath, exclusive,
++			description='the dependency-info repository')
+ 
++	def _initRepository(self, preserveFlags):
+ 		# check repository format
+ 		formatVersion = self._readFormatVersion()
+ 		if formatVersion > Repository.currentFormatVersion:
+@@ -58,10 +77,9 @@ class Repository(object):
+ 
+ 		# update repository if it exists and isn't empty, populate it otherwise
+ 		self._initAllPorts()
+-		self._initPortForPackageMaps()
++		mapsAreValid = self._initPortForPackageMaps()
+ 		if (os.path.isdir(self.path) and os.listdir(self.path)
+-			and os.path.exists(self._portIdForPackageIdFilePath)
+-			and os.path.exists(self._portNameForPackageNameFilePath)
++			and mapsAreValid
+ 			and formatVersion == Repository.currentFormatVersion):
+ 			if not getOption('noRepositoryUpdate'):
+ 				self._updateRepository()
+@@ -72,10 +90,12 @@ class Repository(object):
+ 			if formatVersion < Repository.currentFormatVersion:
+ 				warn('Found old repository format - repopulating the '
+ 					'repository ...')
++			elif os.path.isdir(self.path) and os.listdir(self.path):
++				warn('The port-for-package maps of the repository are missing '
++					'or unreadable - repopulating the repository ...')
+ 			self._populateRepository(preserveFlags)
+ 			self._writeFormatVersion()
+ 		self._writePortForPackageMaps()
+-		self._activePorts = None
+ 
+ 	def getPortIdForPackageId(self, packageId):
+ 		"""return the port-ID for the given package-ID"""
+@@ -318,41 +338,54 @@ class Repository(object):
+ 
+ 	def _initPortForPackageMaps(self):
+ 		"""Initialize dictionaries that map package names/IDs to port
+-		   names/IDs"""
++		   names/IDs. Returns whether both maps could be read.
++
++		   An unreadable map must not be taken as an empty one: updating the
++		   repository with empty maps drops every dependency-info as stale
++		   (and obsoletes the corresponding packages)."""
++
++		valid = True
+ 
+ 		self._portIdForPackageId = {}
+-		if os.path.exists(self._portIdForPackageIdFilePath):
+-			try:
+-				with open(self._portIdForPackageIdFilePath, 'r') as fh:
+-					self._portIdForPackageId = json.load(fh)
+-			except BaseException as e:
+-				print(e)
++		try:
++			with open(self._portIdForPackageIdFilePath, 'r') as fh:
++				self._portIdForPackageId = json.load(fh)
++		except FileNotFoundError:
++			valid = False
++		except (OSError, ValueError) as e:
++			warn('unable to read %s: %s'
++				% (self._portIdForPackageIdFilePath, e))
++			self._portIdForPackageId = {}
++			valid = False
+ 
+ 		self._portNameForPackageName = {}
+-		if os.path.exists(self._portNameForPackageNameFilePath):
+-			try:
+-				with open(self._portNameForPackageNameFilePath, 'r') as fh:
+-					self._portNameForPackageName = json.load(fh)
+-			except BaseException as e:
+-				print(e)
++		try:
++			with open(self._portNameForPackageNameFilePath, 'r') as fh:
++				self._portNameForPackageName = json.load(fh)
++		except FileNotFoundError:
++			valid = False
++		except (OSError, ValueError) as e:
++			warn('unable to read %s: %s'
++				% (self._portNameForPackageNameFilePath, e))
++			self._portNameForPackageName = {}
++			valid = False
++
++		return valid
+ 
+ 	def _writePortForPackageMaps(self):
+ 		"""Writes dictionaries that map package names/IDs to port
+ 		   names/IDs to a file"""
+ 
+-		try:
+-			with open(self._portIdForPackageIdFilePath, 'w') as fh:
+-				json.dump(self._portIdForPackageId, fh, sort_keys=True,
+-					indent=4, separators=(',', ' : '))
+-		except BaseException as e:
+-			print(e)
++		# Replace the files atomically, a reader must never see them empty
++		with atomicallyWrittenFile(self._portIdForPackageIdFilePath,
++				durable=True) as fh:
++			json.dump(self._portIdForPackageId, fh, sort_keys=True,
++				indent=4, separators=(',', ' : '))
+ 
+-		try:
+-			with open(self._portNameForPackageNameFilePath, 'w') as fh:
+-				json.dump(self._portNameForPackageName, fh, sort_keys=True,
+-					indent=4, separators=(',', ' : '))
+-		except BaseException as e:
+-			print(e)
++		with atomicallyWrittenFile(self._portNameForPackageNameFilePath,
++				durable=True) as fh:
++			json.dump(self._portNameForPackageName, fh, sort_keys=True,
++				indent=4, separators=(',', ' : '))
+ 
+ 	def _readFormatVersion(self):
+ 		"""Read format version of repository from file"""
+@@ -370,14 +403,12 @@ class Repository(object):
+ 	def _writeFormatVersion(self):
+ 		"""Writes the version of the repository format into a file"""
+ 
+-		try:
+-			data = {
+-				'formatVersion': Repository.currentFormatVersion
+-			}
+-			with open(self._formatVersionFilePath, 'w') as fh:
+-				json.dump(data, fh, indent=4, separators=(',', ' : '))
+-		except BaseException as e:
+-			print(e)
++		data = {
++			'formatVersion': Repository.currentFormatVersion
++		}
++		with atomicallyWrittenFile(self._formatVersionFilePath,
++				durable=True) as fh:
++			json.dump(data, fh, indent=4, separators=(',', ' : '))
+ 
+ 	def _populateRepository(self, preserveFlags):
+ 		"""Remove and refill the repository with all DependencyInfo-files from
+@@ -392,7 +423,13 @@ class Repository(object):
+ 		return
+ 
+ 	def supportBackwardsCompatibility(self, name, version):
+-		self._updateRepository({'name': name, 'version': version})
++		with self.lock():
++			# another process may have changed the maps in the meantime
++			if self._initPortForPackageMaps():
++				self._updateRepository({'name': name, 'version': version})
++			else:
++				warn('unable to read the port-for-package maps, not updating '
++					'the dependency-infos of %s-%s' % (name, version))
+ 
+ 	def _updateRepository(self, explicitPortVersion=None, preserveFlags=True):
+ 		"""Update all DependencyInfo-files in the repository as needed"""
+@@ -407,13 +444,12 @@ class Repository(object):
+ 			if not self.quiet:
+ 				print('Checking if any dependency-infos need to be updated ...')
+ 		else:
+-			os.makedirs(self.path)
++			os.makedirs(self.path, exist_ok=True)
+ 			if not self.quiet:
+ 				print('Populating repository ...')
+ 
+ 		skippedDir = os.path.join(self.path, '.skipped')
+-		if not os.path.exists(skippedDir):
+-			os.mkdir(skippedDir)
++		os.makedirs(skippedDir, exist_ok=True)
+ 
+ 		for portName in sorted(self._portVersionsByName.keys(),
+ 				key=str.lower):
+@@ -567,8 +603,7 @@ class Repository(object):
+ 			if not self.quiet:
+ 				print('\tobsoleting package ' + packageFileName)
+ 			obsoletePackage = obsoleteDir + '/' + packageFileName
+-			if not os.path.exists(obsoleteDir):
+-				os.mkdir(obsoleteDir)
++			os.makedirs(obsoleteDir, exist_ok=True)
+ 			os.rename(package, obsoletePackage)
+ 
+ 	def _removeStalePortForPackageMappings(self, activePorts):
+diff --git a/HaikuPorter/Utils.py b/HaikuPorter/Utils.py
+index 96bcd3d..2a4383c 100644
+--- a/HaikuPorter/Utils.py
++++ b/HaikuPorter/Utils.py
+@@ -6,7 +6,9 @@
+ # -- Modules ------------------------------------------------------------------
+ 
+ import codecs
++import contextlib
+ import copy
++import fcntl
+ import glob
+ import logging
+ import os
+@@ -15,6 +17,7 @@ import shutil
+ import subprocess
+ import sys
+ import tarfile
++import tempfile
+ import time
+ import zipfile
+ from subprocess import PIPE, Popen
+@@ -212,6 +215,134 @@ def storeStringInFile(string, theFile):
+ 	with codecs.open(theFile, 'w', 'utf-8') as fo:
+ 		fo.write(string)
+ 
++@contextlib.contextmanager
++def atomicallyWrittenFile(theFile, mode='w', encoding=None, durable=False):
++	"""Returns a file object for writing that replaces theFile only when the
++	   with-block completes successfully.
++
++	   The data goes into a temporary file in the same directory, which is
++	   renamed over theFile at the end. Another process opening theFile
++	   always sees either the complete old or the complete new contents,
++	   never an empty or half-written file. If theFile is a symlink, the
++	   symlink itself is replaced. With durable=True the data is synced to
++	   disk before the rename."""
++
++	directory = os.path.dirname(theFile) or '.'
++	fd, temporaryFile = tempfile.mkstemp(dir=directory,
++		prefix='.' + os.path.basename(theFile) + '.', suffix='.tmp')
++	try:
++		if 'b' in mode:
++			fileObject = os.fdopen(fd, mode)
++		else:
++			fileObject = os.fdopen(fd, mode, encoding=encoding or 'utf-8')
++		with fileObject:
++			yield fileObject
++			fileObject.flush()
++			if durable:
++				os.fsync(fileObject.fileno())
++		# mkstemp() creates the file with mode 0600, use the default mode
++		os.chmod(temporaryFile, 0o666 & ~_currentUmask())
++		os.replace(temporaryFile, theFile)
++	except BaseException:
++		try:
++			os.unlink(temporaryFile)
++		except OSError:
++			pass
++		raise
++
++def _currentUmask():
++	umask = os.umask(0o022)
++	os.umask(umask)
++	return umask
++
++# -- file locks ---------------------------------------------------------------
++
++# Locks held by this process: lock file path -> [fd, exclusive, count].
++# flock() locks belong to the open file description, so a second open() of
++# the same lock file in this process would conflict with the first one. Nested
++# requests for a lock this process already holds are therefore counted here
++# instead of being passed to flock() again.
++_heldFileLocks = {}
++
++class FileLockBusyError(Exception):
++	"""Raised when a non-blocking lock request finds the lock taken"""
++
++def _acquireFileLock(lockFile, exclusive, blocking, description):
++	"""Acquires a flock() on lockFile, nesting within this process"""
++
++	lockFile = os.path.abspath(lockFile)
++	held = _heldFileLocks.get(lockFile)
++	if held:
++		if exclusive and not held[1]:
++			# upgrading a shared lock is prone to deadlocks
++			raise RuntimeError('cannot upgrade shared lock on ' + lockFile
++				+ ' to an exclusive one')
++		held[2] += 1
++		return
++
++	lockDir = os.path.dirname(lockFile)
++	if not os.path.exists(lockDir):
++		os.makedirs(lockDir, exist_ok=True)
++	fd = os.open(lockFile, os.O_RDWR | os.O_CREAT, 0o666)
++	operation = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
++	try:
++		try:
++			fcntl.flock(fd, operation | fcntl.LOCK_NB)
++		except BlockingIOError:
++			if not blocking:
++				raise FileLockBusyError(lockFile)
++			info('Waiting for another haikuporter process to release the '
++				'lock on %s (%s) ...' % (description or 'it', lockFile))
++			fcntl.flock(fd, operation)
++	except BaseException:
++		os.close(fd)
++		raise
++	_heldFileLocks[lockFile] = [fd, exclusive, 1]
++
++def _releaseFileLock(lockFile):
++	lockFile = os.path.abspath(lockFile)
++	held = _heldFileLocks[lockFile]
++	held[2] -= 1
++	if held[2] == 0:
++		del _heldFileLocks[lockFile]
++		# closing the file releases the flock() lock
++		os.close(held[0])
++
++@contextlib.contextmanager
++def fileLock(lockFile, exclusive=True, blocking=True, description=None):
++	"""Holds an advisory flock() lock on lockFile for the with-block.
++
++	   This serializes haikuporter processes that share a tree, repository or
++	   work directory. Shared locks may be held by several processes at once,
++	   an exclusive one by a single process only. When blocking is False and
++	   the lock is taken, FileLockBusyError is raised."""
++
++	_acquireFileLock(lockFile, exclusive, blocking, description)
++	try:
++		yield
++	finally:
++		_releaseFileLock(lockFile)
++
++def acquireFileLockForProcess(lockFile, exclusive=True, blocking=True,
++		description=None):
++	"""Acquires a lock (as fileLock() does) that is held until this process
++	   exits. Returns False if blocking is False and the lock is taken."""
++
++	try:
++		_acquireFileLock(lockFile, exclusive, blocking, description)
++	except FileLockBusyError:
++		return False
++	return True
++
++def repositoryLockFile(repositoryPath):
++	"""The lock file serializing changes of the repository at the given path.
++
++	   It lives next to the repository directory, since the latter gets
++	   removed when it is repopulated. A lock file named <repository>-lock
++	   also matches the haikuports .gitignore entry /repository-*."""
++
++	return os.path.normpath(repositoryPath) + '-lock'
++
+ def readStringFromFile(theFile):
+ 	"""Returns the contents of the file with the given name as a string"""
+ 
+diff --git a/tests/test_port.py b/tests/test_port.py
+index 8f0e718..77646c1 100644
+--- a/tests/test_port.py
++++ b/tests/test_port.py
+@@ -26,3 +26,127 @@ def test_prepared_recipe_file_follows_the_port_in_a_shared_work_dir(tmp_path):
+ 
+     assert (workDir / 'port.recipe').read_text() \
+         == 'REVISION="1"; updateRevisionVariables \nBUILD()\n{\n\tfoo\n}\n'
++
++
++# -- concurrent haikuporter processes ------------------------------------------
++
++import json
++import os
++import subprocess
++import sys
++
++import pytest
++
++from HaikuPorter.Repository import Repository
++from HaikuPorter.Utils import (acquireFileLockForProcess, atomicallyWrittenFile,
++                               fileLock, repositoryLockFile)
++
++_tryLockInChild = '''
++import fcntl, os, sys
++fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)
++mode = fcntl.LOCK_EX if sys.argv[2] == 'ex' else fcntl.LOCK_SH
++try:
++    fcntl.flock(fd, mode | fcntl.LOCK_NB)
++    print('acquired')
++except BlockingIOError:
++    print('busy')
++'''
++
++
++def _childLockState(lockFile, mode):
++    return subprocess.run([sys.executable, '-c', _tryLockInChild,
++        str(lockFile), mode], capture_output=True, text=True,
++        check=True).stdout.strip()
++
++
++def test_file_lock_excludes_other_processes_and_nests(tmp_path):
++    lockFile = tmp_path / 'repository-lock'
++    with fileLock(str(lockFile)):
++        assert _childLockState(lockFile, 'sh') == 'busy'
++        # nesting in this process must not deadlock on its own flock()
++        with fileLock(str(lockFile), exclusive=False):
++            assert _childLockState(lockFile, 'ex') == 'busy'
++        assert _childLockState(lockFile, 'ex') == 'busy'
++    assert _childLockState(lockFile, 'ex') == 'acquired'
++
++
++def test_shared_file_lock_admits_shared_but_not_exclusive(tmp_path):
++    lockFile = tmp_path / 'repository-lock'
++    with fileLock(str(lockFile), exclusive=False):
++        assert _childLockState(lockFile, 'sh') == 'acquired'
++        assert _childLockState(lockFile, 'ex') == 'busy'
++        with pytest.raises(RuntimeError):
++            with fileLock(str(lockFile)):
++                pass
++
++
++def test_process_lock_is_rejected_when_taken(tmp_path):
++    lockFile = tmp_path / 'work-1.0.lock'
++    holder = subprocess.Popen([sys.executable, '-c',
++        'import fcntl, os, sys\n'
++        'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n'
++        'fcntl.flock(fd, fcntl.LOCK_EX)\n'
++        'print("locked", flush=True)\n'
++        'sys.stdin.read()\n', str(lockFile)],
++        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
++    try:
++        assert holder.stdout.readline().strip() == 'locked'
++        assert not acquireFileLockForProcess(str(lockFile), blocking=False)
++    finally:
++        holder.stdin.close()
++        holder.wait()
++
++
++def test_repository_lock_file_lives_next_to_the_repository(tmp_path):
++    assert repositoryLockFile(str(tmp_path / 'repository') + '/') \
++        == str(tmp_path / 'repository') + '-lock'
++
++
++def _umask():
++    umask = os.umask(0o022)
++    os.umask(umask)
++    return umask
++
++
++def test_atomically_written_file_replaces_or_keeps(tmp_path):
++    target = tmp_path / '.portIdForPackageIdMap'
++    target.write_text('old')
++    with pytest.raises(ValueError):
++        with atomicallyWrittenFile(str(target)) as fh:
++            fh.write('half')
++            raise ValueError()
++    assert target.read_text() == 'old'
++    with atomicallyWrittenFile(str(target)) as fh:
++        fh.write('new')
++        # not visible before the with-block completes
++        assert target.read_text() == 'old'
++    assert target.read_text() == 'new'
++    assert sorted(os.listdir(tmp_path)) == ['.portIdForPackageIdMap']
++    assert target.stat().st_mode & 0o777 == 0o666 & ~_umask()
++
++
++def _makeRepository(path):
++    repository = Repository.__new__(Repository)
++    repository.path = str(path)
++    repository._portIdForPackageIdFilePath \
++        = str(path / '.portIdForPackageIdMap')
++    repository._portNameForPackageNameFilePath \
++        = str(path / '.portNameForPackageNameMap')
++    return repository
++
++
++def test_unreadable_port_for_package_map_is_not_taken_as_empty(tmp_path):
++    """An empty map makes the repository update drop all dependency-infos as
++    stale, so a damaged one has to be reported as invalid."""
++    repository = _makeRepository(tmp_path)
++    (tmp_path / '.portIdForPackageIdMap').write_text('{"foo-1-1" : "fo')
++    (tmp_path / '.portNameForPackageNameMap').write_text('{"foo" : "foo"}')
++    assert not repository._initPortForPackageMaps()
++
++    (tmp_path / '.portIdForPackageIdMap').write_text(
++        json.dumps({'foo-1': 'foo-1'}))
++    assert repository._initPortForPackageMaps()
++    assert repository.getPortIdForPackageId('foo-1') == 'foo-1'
++
++    os.remove(tmp_path / '.portNameForPackageNameMap')
++    assert not repository._initPortForPackageMaps()
+-- 
+2.56.1
+
+
+From 69a5326c25fd4fcaa97996aa3266f5b62e793f4a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 03:05:39 -0600
+Subject: [PATCH] Support port-local files as secondary sources
+
+A SOURCE_URI_<n> that is a local file, for example one shipped in the
+port's additional-files directory, broke the build:
+
+- Package._generatePackageInfo() wrote every SOURCE_URI except those
+  containing "file://" into the "source-urls" of each package, so a plain
+  path like "additional-files/foo.tar.xz" ended up in the .PackageInfo of
+  the build package, and "package create" failed with "invalid url";
+- SourceFetcherForLocalFile appended the path to the port dir it derived
+  from the download dir, so an absolute path (the "/..." form of the
+  HaikuPorter recipe documentation, e.g. one built from $portBaseDir, or
+  file:///...) was not found, and neither was a relative one when the
+  downloads are not kept in the port directory. A "#noarchive" suffix
+  stayed in the path, and a dangling download symlink from an earlier
+  run made the fetch fail. Once fetched, the stored URI of an absolute
+  path would also have failed the next run in parseCheckoutUri()
+  ("Couldn't parse repository type"), so local sources are now relinked
+  on every run instead.
+
+The supported forms of a local source are now, for any SOURCE_URI_<n>:
+
+  SOURCE_URI_2="additional-files/foo.tar.xz"          (relative to the
+                                                        port directory)
+  SOURCE_URI_2="file://additional-files/foo.tar.xz"   (the same)
+  SOURCE_URI_2="$portBaseDir/additional-files/foo.tar.xz"  (absolute)
+
+each optionally with "#noarchive". Local sources are left out of the
+source-urls (they are no URLs; source packages contain them), are not
+looked up on the download mirror, and a missing file is reported with
+its path and the SOURCE_URI. Recipes no longer need to unpack such files
+in PATCH() via $portBaseDir.
+
+Assisted-by: Claude Opus 5.5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/Package.py       |  7 +++-
+ HaikuPorter/Source.py        | 32 ++++++++++++---
+ HaikuPorter/SourceFetcher.py | 59 ++++++++++++++++++++++------
+ tests/test_port.py           | 76 ++++++++++++++++++++++++++++++++++++
+ 4 files changed, 154 insertions(+), 20 deletions(-)
+
+diff --git a/HaikuPorter/Package.py b/HaikuPorter/Package.py
+index fc04bf3..ff1a88b 100644
+--- a/HaikuPorter/Package.py
++++ b/HaikuPorter/Package.py
+@@ -26,6 +26,7 @@ from .Configuration import Configuration
+ from .Options import getOption
+ from .RecipeTypes import Architectures, Status
+ from .ShellScriptlets import getScriptletPrerequirements
++from .SourceFetcher import isLocalSourceUri
+ from .Utils import (atomicallyWrittenFile, ensureCommandIsAvailable,
+                     escapeForPackageInfo, haikuporterRepoUrl,
+                     haikuportsRepoUrl, info, naturalCompare, sysExit,
+@@ -415,8 +416,10 @@ class Package(object):
+ 					key=cmp_to_key(naturalCompare)):
+ 				uricount = 1
+ 				for uri in self.recipeKeys['SOURCE_URI'][index]:
+-					if 'file://' in uri:
+-						# skip local URIs
++					if isLocalSourceUri(uri):
++						# Skip local sources (plain paths or file:// URIs):
++						# they are no valid URLs, "package create" would
++						# reject them. Source packages contain them anyway.
+ 						continue
+ 
+ 					if uricount < 2:
+diff --git a/HaikuPorter/Source.py b/HaikuPorter/Source.py
+index 533ea48..476ba86 100644
+--- a/HaikuPorter/Source.py
++++ b/HaikuPorter/Source.py
+@@ -19,7 +19,7 @@ from subprocess import CalledProcessError, check_call, check_output
+ from .Configuration import Configuration
+ from .Options import getOption
+ from .SourceFetcher import (createSourceFetcher, foldSubdirIntoSourceDir,
+-                            parseCheckoutUri)
++                            isLocalSourceUri, parseCheckoutUri)
+ from .Utils import (ensureCommandIsAvailable, info, readStringFromFile,
+                     storeStringInFile, sysExit, warn)
+ 
+@@ -82,8 +82,10 @@ class Source(object):
+ 		if not self.fetchTargetName:
+ 			self.fetchTargetName = uriFileName
+ 
++		self.portBaseDir = port.baseDir
++
+ 		downloadMirror = Configuration.getDownloadMirror()
+-		if downloadMirror:
++		if downloadMirror and not isLocalSourceUri(self.uris[0]):
+ 			# add fallback URI using a general source tarball mirror (some
+ 			# original source sites aren't very reliable)
+ 			recipeDirName = os.path.basename(port.baseDir)
+@@ -112,8 +114,23 @@ class Source(object):
+ 		if not os.path.exists(downloadDir):
+ 			os.mkdir(downloadDir)
+ 
+-		# check if we've already downloaded the sources
+ 		uriFile = self.fetchTarget + '.uri'
++
++		# Local sources aren't downloaded, they are (re)linked on every run.
++		# This also keeps the stored URI out of parseCheckoutUri(), which
++		# doesn't understand absolute paths.
++		if isLocalSourceUri(self.uris[0]):
++			sourceFetcher = createSourceFetcher(self.uris[0],
++				self.fetchTarget, self.portBaseDir)
++			try:
++				sourceFetcher.fetch()
++			except NameError as e:
++				sysExit(str(e))
++			self.sourceFetcher = sourceFetcher
++			storeStringInFile(self.uris[0], uriFile)
++			return
++
++		# check if we've already downloaded the sources
+ 		if os.path.exists(self.fetchTarget):
+ 			if os.path.exists(uriFile):
+ 				# create a source fetcher corresponding to the base URI found
+@@ -126,7 +143,8 @@ class Source(object):
+ 					(unusedType, baseUri, rev) = parseCheckoutUri(uri)
+ 					if baseUri == storedBaseUri:
+ 						self.sourceFetcher \
+-							= createSourceFetcher(uri, self.fetchTarget)
++							= createSourceFetcher(uri, self.fetchTarget,
++							self.portBaseDir)
+ 						if rev != storedRev:
+ 							self.sourceFetcher.updateToRev(rev)
+ 							storeStringInFile(uri, self.fetchTarget + '.uri')
+@@ -140,7 +158,8 @@ class Source(object):
+ 					warn("Stored SOURCE_URI is no longer in recipe, automatic "
+ 						 u"repository update won't work")
+ 					self.sourceFetcher \
+-						= createSourceFetcher(storedUri, self.fetchTarget)
++						= createSourceFetcher(storedUri, self.fetchTarget,
++						self.portBaseDir)
+ 
+ 				return
+ 			else:
+@@ -154,7 +173,8 @@ class Source(object):
+ 		for uri in self.uris:
+ 			try:
+ 				info('\nDownloading: ' + uri + ' ...')
+-				sourceFetcher = createSourceFetcher(uri, self.fetchTarget)
++				sourceFetcher = createSourceFetcher(uri, self.fetchTarget,
++							self.portBaseDir)
+ 				sourceFetcher.fetch()
+ 
+ 				# ok, fetching the source was successful, we keep the source
+diff --git a/HaikuPorter/SourceFetcher.py b/HaikuPorter/SourceFetcher.py
+index 1f93d89..40e26dc 100644
+--- a/HaikuPorter/SourceFetcher.py
++++ b/HaikuPorter/SourceFetcher.py
+@@ -361,18 +361,34 @@ class SourceFetcherForGit(object):
+ # -- Fetches sources from local disk ------------------------------------------
+ 
+ class SourceFetcherForLocalFile(object):
+-	def __init__(self, uri, fetchTarget):
++	"""A source that is a file on the build host, see isLocalSourceUri().
++
++	   The URI is a path (optionally prefixed with 'file://' and suffixed with
++	   '#noarchive'). A relative path is relative to the port directory, e.g.
++	   "additional-files/foo.tar.xz", an absolute one (e.g. one starting with
++	   $portBaseDir) is used as is."""
++
++	def __init__(self, uri, fetchTarget, portBaseDir=None):
+ 		self.fetchTarget = fetchTarget
+ 		self.uri = uri
+ 		self.sourceShouldBeValidated = False
++		if portBaseDir is None:
++			# downloads are in <port dir>/download by default
++			portBaseDir = os.path.dirname(os.path.dirname(fetchTarget))
++		self.localFile = localSourcePath(uri, portBaseDir)
+ 
+ 	def fetch(self):
+ 		# just symlink the local file to fetchTarget (if it exists)
+-		portBaseDir = os.path.dirname(os.path.dirname(self.fetchTarget))
+-		localFile = portBaseDir + '/' + self.uri
+-		if not os.path.isfile(localFile):
+-			raise NameError("source %s doesn't exist" % localFile)
+-		os.symlink(localFile, self.fetchTarget)
++		if not os.path.isfile(self.localFile):
++			raise NameError("local source file %s (from SOURCE_URI %s) doesn't "
++				"exist" % (self.localFile, self.uri))
++		# replace whatever an earlier run left behind, e.g. a dangling link
++		if os.path.isdir(self.fetchTarget) \
++				and not os.path.islink(self.fetchTarget):
++			shutil.rmtree(self.fetchTarget)
++		elif os.path.lexists(self.fetchTarget):
++			os.remove(self.fetchTarget)
++		os.symlink(self.localFile, self.fetchTarget)
+ 
+ 	def updateToRev(self, rev):
+ 		pass
+@@ -499,8 +515,29 @@ class SourceFetcherForSubversion(object):
+ 
+ # -- source fetcher factory function for given URI ----------------------------
+ 
+-def createSourceFetcher(uri, fetchTarget):
+-	"""Creates an appropriate source fetcher for the given URI"""
++def isLocalSourceUri(uri):
++	"""Returns whether the given SOURCE_URI refers to a file on the build host
++	   instead of a remote location: either a plain path (relative to the port
++	   directory, e.g. "additional-files/foo.tar.xz", or absolute, e.g.
++	   "$portBaseDir/additional-files/foo.tar.xz") or a file:// URI.
++
++	   Such a URI is no valid URL for the "source-urls" of a package."""
++
++	lowerUri = uri.lower()
++	return lowerUri.startswith('file://') or ':' not in lowerUri
++
++def localSourcePath(uri, portBaseDir):
++	"""Returns the path of the file a local SOURCE_URI refers to"""
++
++	path = uri[7:] if uri.lower().startswith('file://') else uri
++	path = path.split('#', 1)[0]
++	if os.path.isabs(path):
++		return path
++	return os.path.join(portBaseDir, path)
++
++def createSourceFetcher(uri, fetchTarget, portBaseDir=None):
++	"""Creates an appropriate source fetcher for the given URI. portBaseDir is
++	   the port directory that relative local paths are relative to."""
+ 
+ 	lowerUri = uri.lower()
+ 	if lowerUri.startswith('bzr'):
+@@ -519,9 +556,7 @@ def createSourceFetcher(uri, fetchTarget):
+ 		return SourceFetcherForSourcePackage(uri, fetchTarget)
+ 	elif lowerUri.startswith('svn'):
+ 		return SourceFetcherForSubversion(uri, fetchTarget)
+-	elif lowerUri.startswith('file://'):
+-		return SourceFetcherForLocalFile(uri[7:], fetchTarget)
+-	elif ':' not in lowerUri:
+-		return SourceFetcherForLocalFile(uri, fetchTarget)
++	elif isLocalSourceUri(uri):
++		return SourceFetcherForLocalFile(uri, fetchTarget, portBaseDir)
+ 	else:
+ 		sysExit('The protocol of SOURCE_URI %s is unsupported, sorry.' % uri)
+diff --git a/tests/test_port.py b/tests/test_port.py
+index 77646c1..a98eb8b 100644
+--- a/tests/test_port.py
++++ b/tests/test_port.py
+@@ -38,6 +38,8 @@ import sys
+ import pytest
+ 
+ from HaikuPorter.Repository import Repository
++from HaikuPorter.SourceFetcher import (createSourceFetcher, isLocalSourceUri,
++                                       localSourcePath)
+ from HaikuPorter.Utils import (acquireFileLockForProcess, atomicallyWrittenFile,
+                                fileLock, repositoryLockFile)
+ 
+@@ -150,3 +152,77 @@ def test_unreadable_port_for_package_map_is_not_taken_as_empty(tmp_path):
+ 
+     os.remove(tmp_path / '.portNameForPackageNameMap')
+     assert not repository._initPortForPackageMaps()
++
++
++# -- local sources --------------------------------------------------------------
++
++@pytest.mark.parametrize('uri, isLocal', [
++    ('additional-files/foo.tar.xz', True),
++    ('/Ports/haikuports/app-misc/foo/additional-files/foo.tar.xz', True),
++    ('file://additional-files/foo.tar.xz', True),
++    ('additional-files/foo.patch#noarchive', True),
++    ('https://example.org/foo.tar.xz', False),
++    ('git+https://example.org/foo.git#abc', False),
++    ('pkg:/packages/foo_source-1-1-any.hpkg', False),
++])
++def test_local_source_uris_are_recognized(uri, isLocal):
++    assert isLocalSourceUri(uri) == isLocal
++
++
++def test_local_source_paths(tmp_path):
++    portDir = str(tmp_path / 'foo')
++    assert localSourcePath('additional-files/a.tar.xz', portDir) \
++        == portDir + '/additional-files/a.tar.xz'
++    assert localSourcePath('file://additional-files/a.tar.xz', portDir) \
++        == portDir + '/additional-files/a.tar.xz'
++    assert localSourcePath('file:///abs/a.tar.xz', portDir) == '/abs/a.tar.xz'
++    assert localSourcePath(portDir + '/additional-files/a.patch#noarchive',
++        '/elsewhere') == portDir + '/additional-files/a.patch'
++
++
++def test_local_source_is_found_relative_to_the_port_dir(tmp_path):
++    """The download dir need not be in the port dir (DOWNLOAD_IN_PORT_DIRECTORY
++    off), relative local sources are still relative to the port dir."""
++    portDir = tmp_path / 'tree' / 'app-misc' / 'foo'
++    (portDir / 'additional-files').mkdir(parents=True)
++    (portDir / 'additional-files' / 'data.tar').write_bytes(b'data')
++    downloadDir = tmp_path / 'output' / 'app-misc' / 'foo' / 'download'
++    downloadDir.mkdir(parents=True)
++    fetchTarget = downloadDir / 'data.tar'
++    # a dangling symlink from an earlier run must not get in the way
++    os.symlink(tmp_path / 'gone', fetchTarget)
++
++    fetcher = createSourceFetcher('additional-files/data.tar',
++        str(fetchTarget), str(portDir))
++    fetcher.fetch()
++    assert fetchTarget.read_bytes() == b'data'
++
++    missing = createSourceFetcher('additional-files/missing.tar',
++        str(downloadDir / 'missing.tar'), str(portDir))
++    with pytest.raises(NameError, match='missing.tar'):
++        missing.fetch()
++
++
++def test_absolute_local_source_is_fetched_again_on_later_runs(tmp_path):
++    """The stored URI of an earlier run must not go through
++    parseCheckoutUri(), which rejects an absolute path."""
++    from HaikuPorter.Source import Source
++
++    portDir = tmp_path / 'foo'
++    (portDir / 'additional-files').mkdir(parents=True)
++    note = portDir / 'additional-files' / 'note.txt'
++    note.write_text('note')
++    source = Source.__new__(Source)
++    source.uris = [str(note) + '#noarchive']
++    source.fetchTarget = str(portDir / 'download' / 'note.txt')
++    source.portBaseDir = str(portDir)
++
++    for run in range(2):
++        source.fetch(None)
++        assert (portDir / 'download' / 'note.txt').read_text() == 'note'
++        assert (portDir / 'download' / 'note.txt.uri').read_text() \
++            == source.uris[0]
++
++    note.unlink()
++    with pytest.raises(SystemExit, match='note.txt'):
++        source.fetch(None)
+-- 
+2.56.1
+
+
+From 4ef4f3d534d6ba048c93aa19ae732e30d67ea8ff Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 04:19:20 -0600
+Subject: [PATCH] Keep source package dependency-infos in step with the options
+
+Which packages a port has depends on the options: its source package only
+exists with --create-source-packages (or CREATE_SOURCE_PACKAGES). The
+repository update only writes the dependency-infos of a port when its
+recipe is newer than the port's marker, so:
+
+- a --create-source-packages run on an unchanged recipe in a repository
+  updated without that option failed with "No such file or directory:
+  .../<port>_source-<version>.DependencyInfo";
+- a run without the option that re-parsed the recipe dropped the source
+  package from the port-for-package maps, so
+  Repository._removeStaleDependencyInfos() removed its dependency-info as
+  stale and moved the built source package to packages/.obsolete.
+
+Port.getDependencyInfoFiles(), which both dependency resolution and the
+build use, now first writes the dependency-infos of any of the port's
+packages that are missing (under the repository lock), and the
+stale check maps <port>_source and <port>_source_rigged package IDs to
+their port, keeping them as long as that port is active.
+
+Assisted-by: Claude Opus 5.5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
+---
+ HaikuPorter/Port.py       | 35 +++++++++++++++++++++++++-
+ HaikuPorter/Repository.py | 19 ++++++++++++++
+ tests/test_port.py        | 52 +++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 105 insertions(+), 1 deletion(-)
+
+diff --git a/HaikuPorter/Port.py b/HaikuPorter/Port.py
+index 6079b8f..6e955d8 100644
+--- a/HaikuPorter/Port.py
++++ b/HaikuPorter/Port.py
+@@ -522,6 +522,36 @@ class Port(object):
+ 		dependencyInfoMarkerFile = os.path.join(self._repositoryDir, self.dependencyInfoMarkerName)
+ 		touchFile(dependencyInfoMarkerFile)
+ 
++	def ensureDependencyInfosInRepository(self):
++		"""Write the DependencyInfo-files of packages that are missing from
++		   the repository.
++
++		   The repository update only rewrites them when the recipe is newer
++		   than the port's marker, but which packages a port has depends on
++		   the options: the source package only exists with
++		   --create-source-packages (or CREATE_SOURCE_PACKAGES). Without this,
++		   such a run on an unchanged recipe fails on the missing
++		   <port>_source DependencyInfo."""
++
++		self.parseRecipeFileIfNeeded()
++		repositoryDir = self._repositoryDir
++
++		def missingPackages():
++			return [
++				package for package in self.packages
++				if not os.path.exists(package.dependencyInfoFile(repositoryDir))
++			]
++
++		if not missingPackages():
++			return
++
++		with fileLock(repositoryLockFile(repositoryDir),
++				description='the dependency-info repository'):
++			for package in missingPackages():
++				info('writing missing dependency info of '
++					+ package.versionedName)
++				package.writeDependencyInfoIntoRepository(repositoryDir)
++
+ 	def removeDependencyInfosFromRepository(self):
+ 		"""Remove all DependencyInfo-files for this port from the repository"""
+ 		self.parseRecipeFileIfNeeded()
+@@ -624,7 +654,10 @@ class Port(object):
+ 			% (requiredPort.versionedName, self.versionedName))
+ 
+ 	def getDependencyInfoFiles(self):
+-		"""Returns the list of dependency info files for this port."""
++		"""Returns the list of dependency info files for this port, writing
++		   any that are missing from the repository."""
++
++		self.ensureDependencyInfosInRepository()
+ 
+ 		return [
+ 			package.dependencyInfoFile(self._repositoryDir)
+diff --git a/HaikuPorter/Repository.py b/HaikuPorter/Repository.py
+index 2b6b166..4349fd5 100644
+--- a/HaikuPorter/Repository.py
++++ b/HaikuPorter/Repository.py
+@@ -553,6 +553,8 @@ class Repository(object):
+ 			packageID \
+ 				= dependencyInfoFileName[:dependencyInfoFileName.rindex('.')]
+ 			portID = self.getPortIdForPackageId(packageID)
++			if not portID:
++				portID = self._portIdForSourcePackageId(packageID)
+ 
+ 			if not portID or portID not in activePorts:
+ 				if not self.quiet:
+@@ -574,6 +576,23 @@ class Repository(object):
+ 					print('\tremoving ' + dependencyInfoMarkerFileName)
+ 				os.remove(dependencyInfoMarker)
+ 
++	@staticmethod
++	def _portIdForSourcePackageId(packageID):
++		"""Returns the ID of the port a source package belongs to.
++
++		   A source package that only gets built with --create-source-packages
++		   is missing from the port-for-package maps of runs without that
++		   option. Its DependencyInfo (and package) must not be taken as stale
++		   then, as long as its port still exists."""
++
++		if '-' not in packageID:
++			return None
++		name, version = packageID.rsplit('-', 1)
++		for suffix in ('_source_rigged', '_source'):
++			if name.endswith(suffix) and len(name) > len(suffix):
++				return name[:-len(suffix)] + '-' + version
++		return None
++
+ 	def _removeStaleCachedRecipes(self, activePorts):
+ 		"""check for any cached recipe that no longer have a corresponding
+ 		   recipe file"""
+diff --git a/tests/test_port.py b/tests/test_port.py
+index a98eb8b..07225f8 100644
+--- a/tests/test_port.py
++++ b/tests/test_port.py
+@@ -226,3 +226,55 @@ def test_absolute_local_source_is_fetched_again_on_later_runs(tmp_path):
+     note.unlink()
+     with pytest.raises(SystemExit, match='note.txt'):
+         source.fetch(None)
++
++
++# -- source packages and the repository -----------------------------------------
++
++class _FakePackage(object):
++    def __init__(self, versionedName):
++        self.versionedName = versionedName
++        self.written = 0
++
++    def dependencyInfoFile(self, repositoryPath):
++        return os.path.join(repositoryPath,
++            self.versionedName + '.DependencyInfo')
++
++    def writeDependencyInfoIntoRepository(self, repositoryPath):
++        self.written += 1
++        with open(self.dependencyInfoFile(repositoryPath), 'w') as f:
++            f.write('{}')
++
++
++def test_missing_source_package_dependency_info_gets_written(tmp_path):
++    """An existing repository with an unchanged recipe has no dependency-info
++    for the source package, which only --create-source-packages adds."""
++    repository = tmp_path / 'repository'
++    repository.mkdir()
++    main = _FakePackage('foo-1.0')
++    main.writeDependencyInfoIntoRepository(str(repository))
++    source = _FakePackage('foo_source-1.0')
++    port = Port.__new__(Port)
++    port.packages = [main, source]
++    port.parseRecipeFileIfNeeded = lambda: None
++
++    with port.temporaryRepositoryDir(str(repository)):
++        # used by both dependency resolution and the build itself
++        assert port.getDependencyInfoFiles() == [
++            str(repository / 'foo-1.0.DependencyInfo'),
++            str(repository / 'foo_source-1.0.DependencyInfo')]
++        port.getDependencyInfoFiles()
++
++    assert (repository / 'foo_source-1.0.DependencyInfo').exists()
++    # present ones are left alone, missing ones are written once
++    assert (main.written, source.written) == (1, 1)
++
++
++@pytest.mark.parametrize('packageID, portID', [
++    ('foo_source-1.0', 'foo-1.0'),
++    ('foo_bar_source_rigged-2.1~beta', 'foo_bar-2.1~beta'),
++    ('foo_devel-1.0', None),
++    ('_source-1.0', None),
++    ('foo_source', None),
++])
++def test_source_package_ids_map_to_their_port(packageID, portID):
++    assert Repository._portIdForSourcePackageId(packageID) == portID
+-- 
+2.56.1
 
