@@ -9,13 +9,18 @@ turned into patches or SoundFonts."
 HOMEPAGE="http://freepats.zenvoid.org"
 COPYRIGHT="Eric A. Welsh, Walt Gregg"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://web.archive.org/web/20240926225032id_/https://freepats.zenvoid.org/freepats-$portVersion.tar.xz
 	http://freepats.zenvoid.org/freepats-$portVersion.tar.xz"
 CHECKSUM_SHA256="500c61782ff4b22de6887c0a32e68dd98b511c4396ddf89e8cab482c7dcea89e"
 SOURCE_DIR="freepats"
 
 ARCHITECTURES="any"
+
+GLOBAL_WRITABLE_FILES="
+	settings/etc/timidity/timidity.cfg keep-old
+	"
+
 DISABLE_SOURCE_PACKAGE="yes"
 
 PROVIDES="
@@ -35,4 +40,18 @@ INSTALL()
 {
 	mkdir -p $dataDir/midi/freepats
 	cp -R freepats.cfg Drum_000 Tone_000 $dataDir/midi/freepats
+
+	# /etc/timidity/timidity.cfg is where libtimidity (by default), uHexen2,
+	# SDL_mixer and other TiMidity users look for their configuration.
+	# It is a writable file kept across updates, so it names the patches
+	# in the system data directory, not in $dataDir: during the build that
+	# is /packages/timidity_freepats-<version>-<revision>/.self/data, a
+	# path that is gone after the next update.
+	local systemDataDir=$(finddir B_SYSTEM_DATA_DIRECTORY)
+	mkdir -p $sysconfDir/etc/timidity
+	cat > $sysconfDir/etc/timidity/timidity.cfg <<EOF
+# TiMidity configuration using the FreePats patch set
+dir $systemDataDir/midi/freepats
+source $systemDataDir/midi/freepats/freepats.cfg
+EOF
 }
