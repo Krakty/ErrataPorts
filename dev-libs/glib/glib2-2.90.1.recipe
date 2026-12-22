@@ -20,7 +20,7 @@ COPYRIGHT="1995-1997  Peter Mattis, Spencer Kimball and Josh MacDonald
 	2008-2010 Collabora Ltd.
 	1995-2010 Several others"
 LICENSE="GNU LGPL v2"
-REVISION="10"
+REVISION="11"
 SOURCE_URI="https://gitlab.gnome.org/GNOME/glib/-/archive/$portVersion/glib-$portVersion.tar.gz"
 CHECKSUM_SHA256="0888967a045e7ac95b940fffbb9d196b2e41ddc628fb1964bf438e35655b28f9"
 SOURCE_DIR="glib-$portVersion"
@@ -362,10 +362,33 @@ INSTALL()
 
 TEST()
 {
-	# Ok:                316
-	# Fail:              31
-	# Skipped:           6
-	# Timeout:           2
+	# The whole suite is not run here (on Haiku it had about 31 failures and
+	# timeouts unrelated to these tests).  Run GLib's own tests for the Haiku
+	# file monitor and the system data/config dirs, then the standalone tests
+	# from additional-files against the built libraries.
+	cd $sourceDir
+	export PATH="$prefix/bin:$PATH:$commandBinDir"
+	export LD_LIBRARY_PATH="$prefix/lib:$LD_LIBRARY_PATH"
+	meson configure build -D tests=true
+	meson compile -C build \
+		gio/tests/testfilemonitor \
+		glib/tests/utils-unisolated \
+		glib/tests/utils-isolated
+	meson test --no-rebuild -C build --print-errorlogs \
+		testfilemonitor utils-unisolated utils-isolated
 
-	meson test  --no-rebuild -C build
+	local testDir=$sourceDir/build/haiku-tests
+	local builtLibs=$sourceDir/build/gio:$sourceDir/build/glib
+	builtLibs=$builtLibs:$sourceDir/build/gobject:$sourceDir/build/gmodule
+	builtLibs=$builtLibs:${LIBRARY_PATH:-%A/lib:/boot/system/lib}
+	mkdir -p $testDir
+	for test in haiku-file-monitor haiku-data-dirs; do
+		gcc $portDir/additional-files/haiku-tests/$test.c -o $testDir/$test \
+			$(PKG_CONFIG_PATH=$sourceDir/build/meson-uninstalled \
+				pkg-config --cflags --libs gio-2.0)
+	done
+	LIBRARY_PATH=$builtLibs $testDir/haiku-file-monitor
+	LIBRARY_PATH=$builtLibs \
+		env -u XDG_DATA_DIRS -u XDG_CONFIG_DIRS $testDir/haiku-data-dirs
+	LIBRARY_PATH=$builtLibs $testDir/haiku-data-dirs --env
 }

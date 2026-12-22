@@ -759,3 +759,1343 @@ index 37c2888..ebd3f10 100644
 -- 
 2.56.0
 
+
+
+From 4c0cdd76cb3c758c2609f0ae4047615ac891f231 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:16:48 -0600
+Subject: gio: add a Haiku node monitor GFileMonitor backend
+
+GLib had no local file monitor on Haiku: kqueue is disabled (Haiku's
+kqueue is incomplete) and inotify does not exist, so
+g_file_monitor_directory() failed with "Unable to find default local
+file monitor type" and file monitors fell back to polling.
+
+Add a native backend: watch_node() on the directory (B_WATCH_NAME,
+B_WATCH_DIRECTORY, and B_WATCH_CHILDREN with stat/attr for the
+entries) on a shared BLooper thread, BPathMonitor while the directory
+does not exist, events delivered with
+g_file_monitor_source_handle_event().  It registers as "haiku" on the
+gio-local-file-monitor extension point.
+
+testfilemonitor: add a HAIKU environment.  Node monitoring always knows
+the other side of a move, so MOVED_IN/MOVED_OUT carry an other_file
+where inotify has none; the inotify-only CREATED of a not yet existing
+file in dir-not-existent is optional; skip hard-links when the file
+system has no hard links (BFS).
+
+HaikuPorts issue 12621.
+---
+ gio/giomodule.c               |   4 +
+ gio/haiku/ghaikufilemonitor.c | 116 ++++++
+ gio/haiku/ghaikuwatch.cpp     | 720 ++++++++++++++++++++++++++++++++++
+ gio/haiku/ghaikuwatch.h       |  44 +++
+ gio/haiku/meson.build         |  21 +
+ gio/meson.build               |   9 +
+ gio/tests/testfilemonitor.c   |  45 ++-
+ meson.options                 |   2 +-
+ 8 files changed, 957 insertions(+), 4 deletions(-)
+ create mode 100644 gio/haiku/ghaikufilemonitor.c
+ create mode 100644 gio/haiku/ghaikuwatch.cpp
+ create mode 100644 gio/haiku/ghaikuwatch.h
+ create mode 100644 gio/haiku/meson.build
+
+diff --git a/gio/giomodule.c b/gio/giomodule.c
+index 4d09fe5..7e24f53 100644
+--- a/gio/giomodule.c
++++ b/gio/giomodule.c
+@@ -1074,6 +1074,7 @@ _g_io_module_get_default (const gchar         *extension_point,
+ extern GType g_inotify_file_monitor_get_type (void);
+ extern GType g_kqueue_file_monitor_get_type (void);
+ extern GType g_win32_file_monitor_get_type (void);
++extern GType g_haiku_file_monitor_get_type (void);
+ 
+ extern GType _g_unix_volume_monitor_get_type (void);
+ extern GType _g_local_vfs_get_type (void);
+@@ -1371,6 +1372,9 @@ _g_io_modules_ensure_loaded (void)
+ #if defined(FILE_MONITOR_BACKEND_KQUEUE)
+       g_type_ensure (g_kqueue_file_monitor_get_type ());
+ #endif
++#if defined(FILE_MONITOR_BACKEND_HAIKU)
++      g_type_ensure (g_haiku_file_monitor_get_type ());
++#endif
+ #ifdef G_OS_WIN32
+       g_type_ensure (_g_win32_volume_monitor_get_type ());
+       g_type_ensure (g_win32_file_monitor_get_type ());
+diff --git a/gio/haiku/ghaikufilemonitor.c b/gio/haiku/ghaikufilemonitor.c
+new file mode 100644
+index 0000000..efa9f01
+--- /dev/null
++++ b/gio/haiku/ghaikufilemonitor.c
+@@ -0,0 +1,116 @@
++/* GIO - GLib Input, Output and Streaming Library
++ *
++ * Copyright (C) 2026 RenkuOS contributors
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General
++ * Public License along with this library; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include <glib-object.h>
++#include <gio/gfilemonitor.h>
++#include <gio/glocalfilemonitor.h>
++#include <gio/giomodule.h>
++
++#include "ghaikuwatch.h"
++
++#define G_TYPE_HAIKU_FILE_MONITOR    (g_haiku_file_monitor_get_type ())
++#define G_HAIKU_FILE_MONITOR(inst)   (G_TYPE_CHECK_INSTANCE_CAST ((inst), \
++                                      G_TYPE_HAIKU_FILE_MONITOR, GHaikuFileMonitor))
++
++typedef GLocalFileMonitorClass GHaikuFileMonitorClass;
++
++typedef struct
++{
++  GLocalFileMonitor parent_instance;
++
++  GHaikuWatch *watch;
++} GHaikuFileMonitor;
++
++GType g_haiku_file_monitor_get_type (void);
++G_DEFINE_TYPE_WITH_CODE (GHaikuFileMonitor, g_haiku_file_monitor, G_TYPE_LOCAL_FILE_MONITOR,
++                         g_io_extension_point_implement (G_LOCAL_FILE_MONITOR_EXTENSION_POINT_NAME,
++                                                         g_define_type_id, "haiku", 20))
++
++static void
++g_haiku_file_monitor_start (GLocalFileMonitor  *local_monitor,
++                            const gchar        *dirname,
++                            const gchar        *basename,
++                            const gchar        *filename,
++                            GFileMonitorSource *source)
++{
++  GHaikuFileMonitor *monitor = G_HAIKU_FILE_MONITOR (local_monitor);
++
++  g_assert (monitor->watch == NULL);
++
++  if (filename != NULL)
++    {
++      /* G_FILE_MONITOR_WATCH_HARD_LINKS: watch the node behind @filename */
++      gchar *dir = g_path_get_dirname (filename);
++      gchar *base = g_path_get_basename (filename);
++
++      monitor->watch = _g_haiku_watch_start (dir, base, TRUE, source);
++      g_free (dir);
++      g_free (base);
++    }
++  else
++    monitor->watch = _g_haiku_watch_start (dirname, basename, FALSE, source);
++}
++
++static gboolean
++g_haiku_file_monitor_cancel (GFileMonitor *file_monitor)
++{
++  GHaikuFileMonitor *monitor = G_HAIKU_FILE_MONITOR (file_monitor);
++
++  g_clear_pointer (&monitor->watch, _g_haiku_watch_stop);
++
++  return TRUE;
++}
++
++static void
++g_haiku_file_monitor_finalize (GObject *object)
++{
++  GHaikuFileMonitor *monitor = G_HAIKU_FILE_MONITOR (object);
++
++  g_clear_pointer (&monitor->watch, _g_haiku_watch_stop);
++
++  G_OBJECT_CLASS (g_haiku_file_monitor_parent_class)->finalize (object);
++}
++
++static gboolean
++g_haiku_file_monitor_is_supported (void)
++{
++  return TRUE;
++}
++
++static void
++g_haiku_file_monitor_init (GHaikuFileMonitor *monitor)
++{
++}
++
++static void
++g_haiku_file_monitor_class_init (GHaikuFileMonitorClass *klass)
++{
++  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
++  GFileMonitorClass *file_monitor_class = G_FILE_MONITOR_CLASS (klass);
++
++  gobject_class->finalize = g_haiku_file_monitor_finalize;
++  file_monitor_class->cancel = g_haiku_file_monitor_cancel;
++
++  klass->is_supported = g_haiku_file_monitor_is_supported;
++  klass->start = g_haiku_file_monitor_start;
++  klass->mount_notify = FALSE;
++}
+diff --git a/gio/haiku/ghaikuwatch.cpp b/gio/haiku/ghaikuwatch.cpp
+new file mode 100644
+index 0000000..cbb9ebc
+--- /dev/null
++++ b/gio/haiku/ghaikuwatch.cpp
+@@ -0,0 +1,720 @@
++/* GIO - GLib Input, Output and Streaming Library
++ *
++ * Copyright (C) 2026 RenkuOS contributors
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General
++ * Public License along with this library; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* Haiku node monitor backend for GLocalFileMonitor.
++ *
++ * Every monitor watches one directory: the monitored directory itself, or the
++ * directory that contains the monitored file.  All watches share one BLooper
++ * that runs on its own thread; each watch is a BHandler in that looper.
++ *
++ * While the directory exists it is watched with watch_node():
++ *  - B_WATCH_NAME | B_WATCH_DIRECTORY report entries created, removed and
++ *    moved in the directory, and the directory itself being removed or moved;
++ *  - B_WATCH_CHILDREN | B_WATCH_STAT |
++ *    B_WATCH_INTERIM_STAT | B_WATCH_ATTR report stat and attribute changes of
++ *    the directory and of every entry in it, with no per-entry watch;
++ *    File monitors use the same flags and filter on the file's node; in
++ *    G_FILE_MONITOR_WATCH_HARD_LINKS mode the file's node is watched directly
++ *    instead, so changes made through other hard links are seen too.
++ * Because all of these come from the same kernel watch list in order, a
++ * B_STAT_CHANGED never overtakes the B_ENTRY_CREATED of the same file.
++ *
++ * While the directory does not exist (a file monitor for a file whose parent
++ * is missing, or a directory monitor whose directory was removed), the path is
++ * watched with BPathMonitor, which follows the creation of every missing
++ * ancestor.  When the directory appears, the watch switches back to
++ * watch_node().
++ *
++ * Events go to g_file_monitor_source_handle_event(), which is thread safe and
++ * queues them for the GMainContext the monitor was created in.  Stopping a
++ * watch locks the looper, so no handler code for it runs after
++ * _g_haiku_watch_stop() returns.
++ */
++
++#include "config.h"
++
++#include <Entry.h>
++#include <Handler.h>
++#include <Looper.h>
++#include <Message.h>
++#include <Messenger.h>
++#include <NodeMonitor.h>
++#include <Path.h>
++#include <PathMonitor.h>
++#include <String.h>
++
++#include <dirent.h>
++#include <pthread.h>
++#include <string.h>
++#include <sys/stat.h>
++
++#include <map>
++#include <set>
++
++#include <glib.h>
++#include <gio/gio.h>
++
++#include "ghaikuwatch.h"
++
++using BPrivate::BPathMonitor;
++
++static const uint32 kChildStatFlags = B_WATCH_STAT | B_WATCH_INTERIM_STAT
++	| B_WATCH_ATTR;
++static const uint32 kContentFields = B_STAT_SIZE | B_STAT_MODIFICATION_TIME;
++static const uint32 kAttributeFields = B_STAT_MODE | B_STAT_UID | B_STAT_GID
++	| B_STAT_CREATION_TIME | B_STAT_ACCESS_TIME;
++
++struct ChildInfo {
++	BString	name;
++	bool	isDirectory;
++};
++
++struct _GHaikuWatch : public BHandler {
++public:
++								_GHaikuWatch(const char* dirname,
++									const char* basename, bool hardLinks,
++									GFileMonitorSource* source);
++	virtual						~_GHaikuWatch();
++
++			void				Start();
++			void				Stop();
++
++	virtual	void				MessageReceived(BMessage* message);
++
++private:
++			bool				_IsDirectoryMonitor() const
++									{ return fBasename.IsEmpty(); }
++			bool				_Interesting(const char* name) const
++									{ return name != NULL
++										&& (_IsDirectoryMonitor()
++											|| fBasename == name); }
++
++			bool				_Attach(bool notifyExisting);
++			void				_Detach();
++			void				_WatchMissing();
++			void				_StopWatchingMissing();
++
++			void				_AddChild(const char* name,
++									const node_ref* knownRef = NULL,
++									bool* _isDirectory = NULL);
++			void				_ForgetName(const char* name);
++			void				_ForgetNode(const node_ref& nodeRef);
++
++			void				_Emit(GFileMonitorEvent event,
++									const char* child,
++									const char* renameTo = NULL,
++									GFile* other = NULL);
++
++			void				_HandleNodeMonitor(BMessage* message);
++			void				_HandlePathMonitor(BMessage* message);
++			void				_EntryCreated(BMessage* message);
++			void				_EntryRemoved(BMessage* message);
++			void				_EntryMoved(BMessage* message);
++			void				_StatChanged(BMessage* message);
++			void				_AttrChanged(BMessage* message);
++
++private:
++			BString				fDirname;
++			BString				fBasename;
++			bool				fHardLinks;
++			GFileMonitorSource*	fSource;
++
++			bool				fAttached;
++			bool				fWatchingMissing;
++			node_ref			fDirRef;
++			std::map<node_ref, ChildInfo> fChildren;
++			std::set<node_ref>	fWriting;
++				// nodes whose content change was already reported (interim
++				// stat updates, or renamed/moved onto a name) and whose final
++				// stat update therefore only means "changes done"
++};
++
++
++static BLooper* sLooper;
++static pthread_once_t sLooperOnce = PTHREAD_ONCE_INIT;
++
++
++static void
++init_looper()
++{
++	// Generous port capacity: a burst of changes in a big directory must not
++	// make the kernel drop notifications.
++	BLooper* looper = new(std::nothrow) BLooper("GLib file monitor",
++		B_NORMAL_PRIORITY, 1000);
++	if (looper == NULL)
++		return;
++	looper->Run();
++	sLooper = looper;
++}
++
++
++static GFile*
++file_for_entry(dev_t device, ino_t directory, const char* name)
++{
++	if (name == NULL)
++		return NULL;
++
++	entry_ref ref(device, directory, name);
++	BPath path;
++	if (path.SetTo(&ref) != B_OK)
++		return NULL;
++	return g_file_new_for_path(path.Path());
++}
++
++
++_GHaikuWatch::_GHaikuWatch(const char* dirname, const char* basename,
++	bool hardLinks, GFileMonitorSource* source)
++	:
++	BHandler("GLib file monitor watch"),
++	fDirname(dirname),
++	fBasename(basename),
++	fHardLinks(hardLinks),
++	fSource(source),
++	fAttached(false),
++	fWatchingMissing(false)
++{
++	g_source_ref((GSource*)fSource);
++
++	// keep the root directory as "/", strip other trailing slashes
++	while (fDirname.Length() > 1 && fDirname.EndsWith("/"))
++		fDirname.Truncate(fDirname.Length() - 1);
++}
++
++
++_GHaikuWatch::~_GHaikuWatch()
++{
++	g_source_unref((GSource*)fSource);
++}
++
++
++void
++_GHaikuWatch::Start()
++{
++	if (!_Attach(false))
++		_WatchMissing();
++}
++
++
++void
++_GHaikuWatch::Stop()
++{
++	_StopWatchingMissing();
++	_Detach();
++}
++
++
++bool
++_GHaikuWatch::_Attach(bool notifyExisting)
++{
++	struct stat st;
++	if (stat(fDirname.String(), &st) != 0 || !S_ISDIR(st.st_mode))
++		return false;
++
++	fDirRef = node_ref(st.st_dev, st.st_ino);
++	uint32 flags = B_WATCH_NAME | B_WATCH_DIRECTORY;
++	if (!fHardLinks)
++		flags |= B_WATCH_CHILDREN | kChildStatFlags;
++
++	if (watch_node(&fDirRef, flags, this, Looper()) != B_OK)
++		return false;
++	fAttached = true;
++
++	if (!_IsDirectoryMonitor()) {
++		bool isDirectory;
++		struct stat fileStat;
++		BString path(fDirname);
++		path << "/" << fBasename;
++		if (lstat(path.String(), &fileStat) == 0) {
++			_AddChild(fBasename.String(), NULL, &isDirectory);
++			if (notifyExisting) {
++				_Emit(G_FILE_MONITOR_EVENT_CREATED, fBasename.String());
++				_Emit(G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT,
++					fBasename.String());
++			}
++		}
++		return true;
++	}
++
++	// Learn the names of the entries, so that the node-only stat
++	// notifications of B_WATCH_CHILDREN can be mapped to a child.
++	DIR* dir = opendir(fDirname.String());
++	if (dir == NULL)
++		return true;
++	while (struct dirent* entry = readdir(dir)) {
++		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
++			continue;
++		fChildren[node_ref(entry->d_dev, entry->d_ino)].name = entry->d_name;
++	}
++	closedir(dir);
++
++	// d_ino of a mount point is the root of the mounted volume, and we do
++	// not know which entries are directories yet: fix both up with lstat().
++	std::map<node_ref, ChildInfo> children;
++	for (std::map<node_ref, ChildInfo>::iterator it = fChildren.begin();
++			it != fChildren.end(); ++it) {
++		BString path(fDirname);
++		if (path != "/")
++			path << "/";
++		path << it->second.name;
++		struct stat childStat;
++		if (lstat(path.String(), &childStat) != 0)
++			continue;
++		ChildInfo& info = children[node_ref(childStat.st_dev, childStat.st_ino)];
++		info.name = it->second.name;
++		info.isDirectory = S_ISDIR(childStat.st_mode);
++	}
++	fChildren.swap(children);
++	return true;
++}
++
++
++void
++_GHaikuWatch::_Detach()
++{
++	if (!fAttached)
++		return;
++
++	// removes the directory watch and the file node watch of this handler
++	stop_watching(this, Looper());
++	fChildren.clear();
++	fWriting.clear();
++	fAttached = false;
++}
++
++
++void
++_GHaikuWatch::_WatchMissing()
++{
++	if (fWatchingMissing)
++		return;
++
++	if (BPathMonitor::StartWatching(fDirname.String(), B_WATCH_NAME,
++			BMessenger(this, Looper())) == B_OK) {
++		fWatchingMissing = true;
++	}
++
++	// The directory may have appeared before the path monitor was set up.
++	if (_Attach(true))
++		_StopWatchingMissing();
++}
++
++
++void
++_GHaikuWatch::_StopWatchingMissing()
++{
++	if (!fWatchingMissing)
++		return;
++
++	BPathMonitor::StopWatching(fDirname.String(), BMessenger(this, Looper()));
++	fWatchingMissing = false;
++}
++
++
++void
++_GHaikuWatch::_AddChild(const char* name, const node_ref* knownRef,
++	bool* _isDirectory)
++{
++	if (_isDirectory != NULL)
++		*_isDirectory = false;
++	if (!_Interesting(name))
++		return;
++
++	// Prefer the node from the notification: the entry may already be gone
++	// or replaced by the time we get here.
++	BString path(fDirname);
++	if (path != "/")
++		path << "/";
++	path << name;
++	struct stat st;
++	bool haveStat = lstat(path.String(), &st) == 0;
++	node_ref nodeRef;
++	if (knownRef != NULL)
++		nodeRef = *knownRef;
++	else if (haveStat)
++		nodeRef = node_ref(st.st_dev, st.st_ino);
++	else
++		return;
++	if (haveStat && node_ref(st.st_dev, st.st_ino) != nodeRef)
++		haveStat = false;
++
++	_ForgetName(name);
++
++	ChildInfo& info = fChildren[nodeRef];
++	info.name = name;
++	info.isDirectory = haveStat && S_ISDIR(st.st_mode);
++	if (_isDirectory != NULL)
++		*_isDirectory = info.isDirectory;
++
++	// In hard link mode the file's node is watched directly.
++	if (fHardLinks)
++		watch_node(&nodeRef, kChildStatFlags, this, Looper());
++}
++
++
++void
++_GHaikuWatch::_ForgetName(const char* name)
++{
++	for (std::map<node_ref, ChildInfo>::iterator it = fChildren.begin();
++			it != fChildren.end(); ++it) {
++		if (it->second.name == name) {
++			_ForgetNode(it->first);
++			return;
++		}
++	}
++}
++
++
++void
++_GHaikuWatch::_ForgetNode(const node_ref& nodeRef)
++{
++	std::map<node_ref, ChildInfo>::iterator it = fChildren.find(nodeRef);
++	if (it == fChildren.end())
++		return;
++
++	if (fHardLinks)
++		watch_node(&nodeRef, B_STOP_WATCHING, this, Looper());
++	fChildren.erase(it);
++}
++
++
++void
++_GHaikuWatch::_Emit(GFileMonitorEvent event, const char* child,
++	const char* renameTo, GFile* other)
++{
++	g_file_monitor_source_handle_event(fSource, event, child, renameTo, other,
++		g_get_monotonic_time());
++}
++
++
++void
++_GHaikuWatch::MessageReceived(BMessage* message)
++{
++	switch (message->what) {
++		case B_NODE_MONITOR:
++			_HandleNodeMonitor(message);
++			break;
++		case B_PATH_MONITOR:
++			_HandlePathMonitor(message);
++			break;
++		default:
++			BHandler::MessageReceived(message);
++			break;
++	}
++}
++
++
++void
++_GHaikuWatch::_HandleNodeMonitor(BMessage* message)
++{
++	if (!fAttached)
++		return;
++
++	switch (message->GetInt32("opcode", -1)) {
++		case B_ENTRY_CREATED:
++			_EntryCreated(message);
++			break;
++		case B_ENTRY_REMOVED:
++			_EntryRemoved(message);
++			break;
++		case B_ENTRY_MOVED:
++			_EntryMoved(message);
++			break;
++		case B_STAT_CHANGED:
++			_StatChanged(message);
++			break;
++		case B_ATTR_CHANGED:
++			_AttrChanged(message);
++			break;
++	}
++}
++
++
++void
++_GHaikuWatch::_HandlePathMonitor(BMessage* message)
++{
++	// Only used while the directory is missing: wait for it to appear.
++	if (!fWatchingMissing || fAttached)
++		return;
++
++	int32 opcode = message->GetInt32("opcode", -1);
++	if (opcode != B_ENTRY_CREATED && opcode != B_ENTRY_MOVED)
++		return;
++
++	const char* path = message->GetString("path", NULL);
++	if (path == NULL || fDirname != path)
++		return;
++
++	if (_Attach(true))
++		_StopWatchingMissing();
++}
++
++
++void
++_GHaikuWatch::_EntryCreated(BMessage* message)
++{
++	ino_t directory = message->GetInt64("directory", -1);
++	const char* name = message->GetString("name", NULL);
++	if (directory != fDirRef.node || !_Interesting(name))
++		return;
++
++	node_ref nodeRef(message->GetInt32("device", -1),
++		message->GetInt64("node", -1));
++	bool isDirectory;
++	_AddChild(name, &nodeRef, &isDirectory);
++	_Emit(G_FILE_MONITOR_EVENT_CREATED, name);
++
++	// Like inotify: no write is pending for a new directory or symlink, so
++	// say so right away.  Regular files get their CHANGES_DONE_HINT from the
++	// final (non-interim) stat notification, or GLib's own timeout.
++	BString path(fDirname);
++	if (path != "/")
++		path << "/";
++	path << name;
++	struct stat st;
++	if (isDirectory || (lstat(path.String(), &st) == 0 && !S_ISREG(st.st_mode)))
++		_Emit(G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, name);
++}
++
++
++void
++_GHaikuWatch::_EntryRemoved(BMessage* message)
++{
++	ino_t directory = message->GetInt64("directory", -1);
++	node_ref nodeRef(message->GetInt32("device", -1),
++		message->GetInt64("node", -1));
++	const char* name = message->GetString("name", NULL);
++
++	if (nodeRef == fDirRef && directory != fDirRef.node) {
++		// the directory itself was removed
++		if (_IsDirectoryMonitor())
++			_Emit(G_FILE_MONITOR_EVENT_DELETED, NULL);
++		_Detach();
++		_WatchMissing();
++		return;
++	}
++
++	if (directory != fDirRef.node || !_Interesting(name))
++		return;
++
++	_ForgetNode(nodeRef);
++	fWriting.erase(nodeRef);
++
++	// A rename onto an existing name first reports the replaced entry as
++	// removed, then the move.  inotify only reports the move (RENAMED or
++	// MOVED_IN), so if the name exists again with another node, leave it to
++	// the B_ENTRY_MOVED that follows.
++	BString path(fDirname);
++	if (path != "/")
++		path << "/";
++	path << name;
++	struct stat st;
++	if (lstat(path.String(), &st) == 0
++		&& node_ref(st.st_dev, st.st_ino) != nodeRef) {
++		return;
++	}
++
++	_Emit(G_FILE_MONITOR_EVENT_DELETED, name);
++}
++
++
++void
++_GHaikuWatch::_EntryMoved(BMessage* message)
++{
++	dev_t device = message->GetInt32("device", -1);
++	ino_t fromDirectory = message->GetInt64("from directory", -1);
++	ino_t toDirectory = message->GetInt64("to directory", -1);
++	node_ref nodeRef(message->GetInt32("node device", device),
++		message->GetInt64("node", -1));
++	const char* fromName = message->GetString("from name", NULL);
++	const char* toName = message->GetString("name", NULL);
++	if (fromName == NULL || toName == NULL)
++		return;
++
++	if (nodeRef == fDirRef) {
++		// The directory itself was moved away (or renamed): the path no
++		// longer refers to it.  inotify reports IN_MOVE_SELF as DELETED.
++		if (_IsDirectoryMonitor())
++			_Emit(G_FILE_MONITOR_EVENT_DELETED, NULL);
++		_Detach();
++		_WatchMissing();
++		return;
++	}
++
++	bool fromHere = device == fDirRef.device && fromDirectory == fDirRef.node;
++	bool toHere = device == fDirRef.device && toDirectory == fDirRef.node;
++
++	if (fromHere && toHere) {
++		bool fromInteresting = _Interesting(fromName);
++		bool toInteresting = _Interesting(toName);
++		if (!fromInteresting && !toInteresting)
++			return;
++
++		_ForgetName(toName);
++			// replaced by the move
++		_ForgetNode(nodeRef);
++		if (toInteresting)
++			_AddChild(toName, &nodeRef);
++
++		// GLib's atomic replace writes a temporary file, renames it onto the
++		// name and only then closes it; bfs sends the write's stat update on
++		// close.  As with inotify (IN_CLOSE_WRITE), that update must only
++		// produce CHANGES_DONE_HINT, the rename already said what changed.
++		fWriting.insert(nodeRef);
++		_Emit(G_FILE_MONITOR_EVENT_RENAMED, fromName, toName);
++		return;
++	}
++
++	if (fromHere) {
++		if (!_Interesting(fromName))
++			return;
++		_ForgetNode(nodeRef);
++		fWriting.erase(nodeRef);
++		GFile* other = file_for_entry(device, toDirectory, toName);
++		_Emit(G_FILE_MONITOR_EVENT_MOVED_OUT, fromName, NULL, other);
++		if (other != NULL)
++			g_object_unref(other);
++		return;
++	}
++
++	if (toHere) {
++		if (!_Interesting(toName))
++			return;
++		_AddChild(toName, &nodeRef);
++		fWriting.insert(nodeRef);
++		GFile* other = file_for_entry(device, fromDirectory, fromName);
++		_Emit(G_FILE_MONITOR_EVENT_MOVED_IN, toName, NULL, other);
++		if (other != NULL)
++			g_object_unref(other);
++	}
++}
++
++
++void
++_GHaikuWatch::_StatChanged(BMessage* message)
++{
++	node_ref nodeRef(message->GetInt32("device", -1),
++		message->GetInt64("node", -1));
++	uint32 fields = (uint32)message->GetInt32("fields", 0);
++
++	if (nodeRef == fDirRef) {
++		// The directory's own times change with every entry change; only
++		// report real attribute changes, like inotify's IN_ATTRIB.
++		if (_IsDirectoryMonitor() && (fields & B_STAT_INTERIM_UPDATE) == 0
++			&& (fields & (B_STAT_MODE | B_STAT_UID | B_STAT_GID)) != 0) {
++			_Emit(G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED, NULL);
++		}
++		return;
++	}
++
++	bool interim = (fields & B_STAT_INTERIM_UPDATE) != 0;
++
++	// Writes to an open file send interim updates, and closing it sends a
++	// final one with the accumulated fields.  Track this for every node in
++	// the directory, so that a file written under a temporary name and
++	// renamed onto the monitored name (atomic replace) is handled right.
++	bool wasWriting = fWriting.erase(nodeRef) > 0;
++	if (interim && (fields & kContentFields) != 0)
++		fWriting.insert(nodeRef);
++
++	std::map<node_ref, ChildInfo>::iterator it = fChildren.find(nodeRef);
++	if (it == fChildren.end())
++		return;
++
++	const char* name = it->second.name.String();
++
++	if (!it->second.isDirectory && (fields & kContentFields) != 0) {
++		if (interim)
++			_Emit(G_FILE_MONITOR_EVENT_CHANGED, name);
++		else {
++			// The final update is sent when the file is closed (like
++			// IN_CLOSE_WRITE).  It only adds a change if no interim update
++			// reported one (truncate(), utimes(), a write by a mmap ...).
++			if (!wasWriting)
++				_Emit(G_FILE_MONITOR_EVENT_CHANGED, name);
++			_Emit(G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, name);
++		}
++	}
++
++	if (!interim && (fields & kAttributeFields) != 0)
++		_Emit(G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED, name);
++}
++
++
++void
++_GHaikuWatch::_AttrChanged(BMessage* message)
++{
++	node_ref nodeRef(message->GetInt32("device", -1),
++		message->GetInt64("node", -1));
++
++	if (nodeRef == fDirRef) {
++		if (_IsDirectoryMonitor())
++			_Emit(G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED, NULL);
++		return;
++	}
++
++	std::map<node_ref, ChildInfo>::iterator it = fChildren.find(nodeRef);
++	if (it == fChildren.end())
++		return;
++
++	_Emit(G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED, it->second.name.String());
++}
++
++
++// #pragma mark - C API
++
++
++GHaikuWatch*
++_g_haiku_watch_start(const gchar* dirname, const gchar* basename,
++	gboolean hard_links, GFileMonitorSource* source)
++{
++	pthread_once(&sLooperOnce, init_looper);
++	if (sLooper == NULL)
++		return NULL;
++
++	GHaikuWatch* watch = new(std::nothrow) _GHaikuWatch(dirname, basename,
++		hard_links, source);
++	if (watch == NULL)
++		return NULL;
++
++	if (!sLooper->Lock()) {
++		delete watch;
++		return NULL;
++	}
++	sLooper->AddHandler(watch);
++	watch->Start();
++	sLooper->Unlock();
++
++	return watch;
++}
++
++
++void
++_g_haiku_watch_stop(GHaikuWatch* watch)
++{
++	if (watch == NULL)
++		return;
++
++	if (sLooper->Lock()) {
++		watch->Stop();
++		sLooper->RemoveHandler(watch);
++		sLooper->Unlock();
++	}
++	delete watch;
++}
+diff --git a/gio/haiku/ghaikuwatch.h b/gio/haiku/ghaikuwatch.h
+new file mode 100644
+index 0000000..3c8b2c4
+--- /dev/null
++++ b/gio/haiku/ghaikuwatch.h
+@@ -0,0 +1,44 @@
++/* GIO - GLib Input, Output and Streaming Library
++ *
++ * Copyright (C) 2026 RenkuOS contributors
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General
++ * Public License along with this library; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef __G_HAIKU_WATCH_H__
++#define __G_HAIKU_WATCH_H__
++
++#include <gio/glocalfilemonitor.h>
++
++G_BEGIN_DECLS
++
++/* A watch on one directory (and optionally one file in it), driven by Haiku
++ * node monitoring on a shared BLooper thread.  Events are delivered with
++ * g_file_monitor_source_handle_event(), which is thread safe. */
++typedef struct _GHaikuWatch GHaikuWatch;
++
++G_GNUC_INTERNAL
++GHaikuWatch *_g_haiku_watch_start (const gchar        *dirname,
++                                   const gchar        *basename,
++                                   gboolean            hard_links,
++                                   GFileMonitorSource *source);
++
++G_GNUC_INTERNAL
++void         _g_haiku_watch_stop  (GHaikuWatch        *watch);
++
++G_END_DECLS
++
++#endif /* __G_HAIKU_WATCH_H__ */
+diff --git a/gio/haiku/meson.build b/gio/haiku/meson.build
+new file mode 100644
+index 0000000..8794fb4
+--- /dev/null
++++ b/gio/haiku/meson.build
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: LGPL-2.1-or-later
++# Haiku node monitor GFileMonitor backend (watch_node + BPathMonitor).
++
++be_dep = cxx.find_library('be')
++
++haiku_monitor_lib = static_library('haikufilemonitor',
++  sources : ['ghaikufilemonitor.c', 'ghaikuwatch.cpp'],
++  include_directories : [configinc, glibinc],
++  dependencies : [
++    gioenumtypes_dep,
++    libglib_dep,
++    libgobject_dep,
++    gmodule_inc_dep,
++    be_dep,
++  ],
++  gnu_symbol_visibility : 'hidden',
++  pic : true,
++  c_args : [gio_c_args, gio_c_args_internal],
++  # BPathMonitor lives in libbe; its header is a private storage kit header.
++  cpp_args : [gio_c_args, gio_c_args_internal,
++              '-I/boot/system/develop/headers/private/storage'])
+diff --git a/gio/meson.build b/gio/meson.build
+index 9f1eee7..4aa8a96 100644
+--- a/gio/meson.build
++++ b/gio/meson.build
+@@ -837,6 +837,8 @@ if file_monitor_backend == 'auto'
+     file_monitor_backend = 'kqueue'
+   elif host_system == 'windows'
+     file_monitor_backend = 'win32'
++  elif host_system == 'haiku' and have_cxx
++    file_monitor_backend = 'haiku'
+   endif
+ endif
+ 
+@@ -862,6 +864,13 @@ if file_monitor_backend == 'kqueue'
+   internal_deps += [ kqueue_lib ]
+ endif
+ 
++# Haiku node monitoring
++if file_monitor_backend == 'haiku'
++  glib_conf.set('FILE_MONITOR_BACKEND_HAIKU', 1)
++  subdir('haiku')
++  internal_deps += [ haiku_monitor_lib ]
++endif
++
+ if file_monitor_backend == 'win32'
+   glib_conf.set('FILE_MONITOR_BACKEND_WIN32', 1)
+   subdir('win32')
+diff --git a/gio/tests/testfilemonitor.c b/gio/tests/testfilemonitor.c
+index 06ab101..a65f0d3 100644
+--- a/gio/tests/testfilemonitor.c
++++ b/gio/tests/testfilemonitor.c
+@@ -3,6 +3,7 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ #include <gio/gio.h>
++#include <glib/gstdio.h>
+ 
+ static gboolean
+ skip_win32 (void)
+@@ -56,7 +57,8 @@ teardown (Fixture       *fixture,
+ typedef enum {
+   NONE      = 0,
+   INOTIFY   = (1 << 1),
+-  KQUEUE    = (1 << 2)
++  KQUEUE    = (1 << 2),
++  HAIKU     = (1 << 3)
+ } G_GNUC_FLAG_ENUM Environment;
+ 
+ typedef struct
+@@ -122,6 +124,8 @@ get_environment (GFileMonitor *monitor)
+     return KQUEUE;
+ #elif defined(FILE_MONITOR_BACKEND_LIBINOTIFY_KQUEUE)
+     return INOTIFY | KQUEUE;
++#elif defined(FILE_MONITOR_BACKEND_HAIKU)
++    return HAIKU;
+ #else
+   return NONE;
+ #endif
+@@ -207,6 +211,15 @@ check_expected_events (RecordedEvent *expected,
+                 break;
+             }
+ 
++          /* Haiku node monitoring always knows where an entry moved from or
++           * to, so MOVED_IN / MOVED_OUT carry an other_file even where
++           * inotify (which cannot pair events with an unwatched directory)
++           * reports none. */
++          if (env & HAIKU && e1->other_file == NULL &&
++              (e1->event_type == G_FILE_MONITOR_EVENT_MOVED_IN ||
++               e1->event_type == G_FILE_MONITOR_EVENT_MOVED_OUT))
++            ignore_other_file = TRUE;
++
+           if (e1->file != DONT_CARE &&
+               g_strcmp0 (e1->file, e2->file) != 0)
+             break;
+@@ -696,8 +709,9 @@ nodir_step (gpointer user_data)
+ 
+ static RecordedEvent nodir_output[] = {
+   { -1, NULL, NULL, 0, NONE },
+-  { G_FILE_MONITOR_EVENT_CREATED, "nosuchfile", NULL, -1, KQUEUE },
+-  { G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, "nosuchfile", NULL, -1, KQUEUE },
++  /* Only the parent directory is created in step 0: Haiku reports nothing */
++  { G_FILE_MONITOR_EVENT_CREATED, "nosuchfile", NULL, -1, KQUEUE | HAIKU },
++  { G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT, "nosuchfile", NULL, -1, KQUEUE | HAIKU },
+   { -1, NULL, NULL, 1, NONE },
+   { G_FILE_MONITOR_EVENT_CREATED, "nosuchfile", NULL, -1, NONE },
+   { G_FILE_MONITOR_EVENT_CHANGED, "nosuchfile", NULL, -1, KQUEUE },
+@@ -1004,6 +1018,31 @@ test_file_hard_links (Fixture       *fixture,
+   if (skip_win32 ())
+     return;
+ 
++#ifdef HAVE_LINK
++  /* link() exists, but some file systems (e.g. Haiku's BFS) have no hard
++   * links: skip instead of aborting in the middle of the steps. */
++  {
++    gchar *dir = g_file_get_path (fixture->tmp_dir);
++    gchar *probe = g_build_filename (dir, "link-probe", NULL);
++    gchar *probe2 = g_build_filename (dir, "link-probe2", NULL);
++    gboolean have_links;
++
++    g_file_set_contents (probe, "", 0, NULL);
++    have_links = link (probe, probe2) == 0;
++    g_unlink (probe2);
++    g_unlink (probe);
++    g_free (probe2);
++    g_free (probe);
++    g_free (dir);
++
++    if (!have_links)
++      {
++        g_test_skip ("Hard links not supported by the file system");
++        return;
++      }
++  }
++#endif  /* HAVE_LINK */
++
+ #ifdef HAVE_LINK
+   g_test_message ("Running with hard link tests");
+ #else  /* if !HAVE_LINK */
+diff --git a/meson.options b/meson.options
+index 5ebbe4d..cb19487 100644
+--- a/meson.options
++++ b/meson.options
+@@ -154,6 +154,6 @@ option('introspection',
+ 
+ option('file_monitor_backend',
+        type : 'combo',
+-       choices : ['auto', 'inotify', 'kqueue', 'libinotify-kqueue', 'win32'],
++       choices : ['auto', 'inotify', 'kqueue', 'libinotify-kqueue', 'win32', 'haiku'],
+        value : 'auto',
+        description : 'The name of the system API to use as a GFileMonitor backend')
+-- 
+2.56.0
+
+
+From d19ab1901c77c7434203a5f55c1d3dea3a92ef07 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:16:48 -0600
+Subject: glib: list every Haiku installation location as system data/config
+ dirs
+
+With XDG_DATA_DIRS / XDG_CONFIG_DIRS unset, g_get_system_data_dirs()
+and g_get_system_config_dirs() returned only /boot/system/data and
+/boot/system/settings.  Data of packages installed into ~/config
+(pkgman -H) and of non-packaged software (GSettings schemas, icons,
+mime data ...) was not found.  Use find_paths() so that all four
+locations are returned, in Haiku's lookup order:
+~/config/non-packaged, ~/config, /boot/system/non-packaged,
+/boot/system.  A set (non-empty) variable still wins, as the XDG Base
+Directory spec says.  This also fixes a leak and a NULL dereference when
+find_directory() failed.
+
+utils-unisolated: test this on Haiku in place of the ~/.config checks,
+which do not apply there.
+---
+ glib/gutils.c                 | 65 +++++++++++++++++++++---------
+ glib/tests/utils-unisolated.c | 76 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 121 insertions(+), 20 deletions(-)
+
+diff --git a/glib/gutils.c b/glib/gutils.c
+index e76a4c2..6493e86 100644
+--- a/glib/gutils.c
++++ b/glib/gutils.c
+@@ -2640,6 +2640,34 @@ g_win32_get_system_data_dirs_for_module (void (*address_of_function)(void))
+ 
+ #endif
+ 
++#if defined(__HAIKU__)
++/* Every installation location of a Haiku directory kind, in lookup order:
++ * ~/config/non-packaged, ~/config, /boot/system/non-packaged, /boot/system.
++ * Packages installed into ~/config (pkgman -H) put their data into
++ * ~/config/data, and non-packaged software into the non-packaged trees, so
++ * all four have to be searched, not only /boot/system.  Used only when the
++ * XDG variable is unset or empty (as the XDG Base Directory spec says). */
++static gchar **
++haiku_find_paths_vector (path_base_directory  base,
++                         const gchar         *fallback)
++{
++  char **paths = NULL;
++  size_t count = 0;
++  gchar **result;
++  size_t i;
++
++  if (find_paths (base, NULL, &paths, &count) != B_OK || count == 0)
++    return g_strsplit (fallback, G_SEARCHPATH_SEPARATOR_S, 0);
++
++  result = g_new0 (gchar *, count + 1);
++  for (i = 0; i < count; i++)
++    result[i] = g_strdup (paths[i]);
++  free (paths);
++
++  return result;
++}
++#endif
++
+ static gchar **
+ g_build_system_data_dirs (void)
+ {
+@@ -2650,19 +2678,21 @@ g_build_system_data_dirs (void)
+    * does. Please keep them in sync.
+    */
+ #ifndef G_OS_WIN32
+-  if (!data_dirs || !data_dirs[0])
+ #if defined(__HAIKU__)
+-    {
+-         char path[B_PATH_NAME_LENGTH + B_FILE_NAME_LENGTH];
+-      dev_t volume = dev_for_path("/boot");
+-      if (find_directory(B_SYSTEM_DATA_DIRECTORY, volume, false, path, sizeof(path)) == B_OK)
+-        data_dirs = g_strdup(path);
+-    }
++  if (!data_dirs || !data_dirs[0])
++    data_dir_vector = haiku_find_paths_vector (B_FIND_PATH_DATA_DIRECTORY,
++                                               "/boot/home/config/non-packaged/data:"
++                                               "/boot/home/config/data:"
++                                               "/boot/system/non-packaged/data:"
++                                               "/boot/system/data");
++  else
++    data_dir_vector = g_strsplit (data_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
+ #else
++  if (!data_dirs || !data_dirs[0])
+     data_dirs = "/usr/local/share/:/usr/share/";
+-#endif
+ 
+   data_dir_vector = g_strsplit (data_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
++#endif
+ #else
+   if (!data_dirs || !data_dirs[0])
+     data_dir_vector = g_strdupv ((gchar **) g_win32_get_system_data_dirs_for_module_real (NULL));
+@@ -2756,19 +2786,14 @@ g_build_system_config_dirs (void)
+       g_free (special_conf_dirs);
+     }
+ #elif defined(__HAIKU__)
+-  if (conf_dirs)
+-    {
+-      conf_dir_vector = g_strsplit (conf_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
+-    }
++  if (conf_dirs && conf_dirs[0])
++    conf_dir_vector = g_strsplit (conf_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
+   else
+-    {
+-      char path[B_PATH_NAME_LENGTH + B_FILE_NAME_LENGTH];
+-      dev_t volume = dev_for_path("/boot");
+-      if (find_directory(B_SYSTEM_SETTINGS_DIRECTORY, volume, false, path, sizeof(path)) == B_OK)
+-        conf_dir_vector = g_strsplit (path, G_SEARCHPATH_SEPARATOR_S, 0);
+-      else 
+-        conf_dir_vector = g_strsplit ("", G_SEARCHPATH_SEPARATOR_S, 0);
+-    }
++    conf_dir_vector = haiku_find_paths_vector (B_FIND_PATH_SETTINGS_DIRECTORY,
++                                               "/boot/home/config/non-packaged/settings:"
++                                               "/boot/home/config/settings:"
++                                               "/boot/system/non-packaged/settings:"
++                                               "/boot/system/settings");
+ #else
+   if (!conf_dirs || !conf_dirs[0])
+     conf_dirs = "/etc/xdg";
+diff --git a/glib/tests/utils-unisolated.c b/glib/tests/utils-unisolated.c
+index 01d4a3b..f54bc74 100644
+--- a/glib/tests/utils-unisolated.c
++++ b/glib/tests/utils-unisolated.c
+@@ -95,6 +95,76 @@ test_xdg_dirs (void)
+ #endif
+ }
+ 
++#ifdef __HAIKU__
++/* With XDG_DATA_DIRS / XDG_CONFIG_DIRS unset, the system dirs must cover all
++ * four Haiku installation locations (home non-packaged, home, system
++ * non-packaged, system), in that order. */
++static void
++test_haiku_system_dirs (void)
++{
++  if (g_test_subprocess ())
++    {
++      const gchar * const expected_data[] = {
++        "/boot/home/config/non-packaged/data",
++        "/boot/home/config/data",
++        "/boot/system/non-packaged/data",
++        "/boot/system/data",
++        NULL
++      };
++      const gchar * const expected_config[] = {
++        "/boot/home/config/non-packaged/settings",
++        "/boot/home/config/settings",
++        "/boot/system/non-packaged/settings",
++        "/boot/system/settings",
++        NULL
++      };
++
++      g_assert_null (g_getenv ("XDG_DATA_DIRS"));
++      g_assert_null (g_getenv ("XDG_CONFIG_DIRS"));
++      g_assert_cmpstrv (g_get_system_data_dirs (), expected_data);
++      g_assert_cmpstrv (g_get_system_config_dirs (), expected_config);
++      return;
++    }
++  else
++    {
++      gchar **envp = g_get_environ ();
++
++      envp = g_environ_unsetenv (envp, "XDG_DATA_DIRS");
++      envp = g_environ_unsetenv (envp, "XDG_CONFIG_DIRS");
++      g_test_trap_subprocess_with_envp (NULL, (const gchar * const *) envp, 0,
++                                        G_TEST_SUBPROCESS_DEFAULT);
++      g_strfreev (envp);
++      g_test_trap_assert_passed ();
++    }
++}
++
++/* A set variable still wins. */
++static void
++test_haiku_system_dirs_env (void)
++{
++  if (g_test_subprocess ())
++    {
++      const gchar * const expected_data[] = { "/a/data", "/b/data", NULL };
++      const gchar * const expected_config[] = { "/a/settings", NULL };
++
++      g_assert_cmpstrv (g_get_system_data_dirs (), expected_data);
++      g_assert_cmpstrv (g_get_system_config_dirs (), expected_config);
++      return;
++    }
++  else
++    {
++      gchar **envp = g_get_environ ();
++
++      envp = g_environ_setenv (envp, "XDG_DATA_DIRS", "/a/data:/b/data", TRUE);
++      envp = g_environ_setenv (envp, "XDG_CONFIG_DIRS", "/a/settings", TRUE);
++      g_test_trap_subprocess_with_envp (NULL, (const gchar * const *) envp, 0,
++                                        G_TEST_SUBPROCESS_DEFAULT);
++      g_strfreev (envp);
++      g_test_trap_assert_passed ();
++    }
++}
++#endif
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -104,7 +174,13 @@ main (int   argc,
+   g_test_init (&argc, &argv, NULL);
+ 
+   /* You almost certainly want to add a test to glib/tests/utils.c instead of here. */
++#ifdef __HAIKU__
++  /* Haiku uses find_directory() for the user dirs, not ~/.config etc. */
++  g_test_add_func ("/utils/haiku-system-dirs", test_haiku_system_dirs);
++  g_test_add_func ("/utils/haiku-system-dirs-env", test_haiku_system_dirs_env);
++#else
+   g_test_add_func ("/utils/xdgdirs", test_xdg_dirs);
++#endif
+ 
+   return g_test_run ();
+ }
+-- 
+2.56.0
+
