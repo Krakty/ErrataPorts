@@ -5,7 +5,7 @@ incorporates useful features from the Korn and C shells (ksh and csh)."
 HOMEPAGE="https://www.gnu.org/software/bash/"
 COPYRIGHT="1987-2026 Free Software Foundation, Inc."
 LICENSE="GNU GPL v3"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz
 	https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz"
 for i in {001..015}; do
@@ -69,8 +69,6 @@ BUILD_PREREQUIRES="
 	cmd:sed
 	"
 
-GLOBAL_WRITABLE_FILES="settings/bashrc keep-old"
-
 PATCH()
 {
 	cd $sourceDir
@@ -101,12 +99,9 @@ INSTALL()
 	make install-strip
 	ln -s bash $binDir/sh
 
-	# Use bash-completion, if available
-	cat <<'EOF' > $settingsDir/bashrc
-#!/bin/bash
-[[ $PS1 && -f /system/data/bash-completion/bash_completion ]] && \
-    . /system/data/bash-completion/bash_completion
-EOF
+	# No $settingsDir/bashrc: bash only reads ~/config/settings/bashrc, and
+	# Terminal runs login shells that read /etc/profile, whose profile.d loads
+	# bash-completion (bash_completion package).
 }
 
 TEST()
