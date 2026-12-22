@@ -22,6 +22,15 @@ SOURCE_URI="$QT_MIRROR_URI/qt/${portVersion%.*}/$portVersion/submodules/qtwebeng
 CHECKSUM_SHA256="07c95f81d64391b3dd5b0edce7fc7eb2e8d39844e4904f82ae53f5533f4cf043"
 SOURCE_DIR="qtwebengine-everywhere-src-$portVersion"
 PATCHES="qt6_webengine-$portVersion.patchset"
+
+# SwiftShader at the revision Chromium 134's DEPS pins: Qt's source snapshot
+# strips its third_party directories.
+swiftshaderRevision="86cf34f50cbe5a9f35da7eedad0f4d4127fb8342"
+SOURCE_URI_2="https://github.com/google/swiftshader/archive/$swiftshaderRevision.tar.gz
+	https://codeload.github.com/google/swiftshader/tar.gz/$swiftshaderRevision"
+CHECKSUM_SHA256_2="252b382210ab2a12e07af4595ffd8337f83743631e047fecf6c3c98da2bbd86d"
+SOURCE_FILENAME_2="swiftshader-$swiftshaderRevision.tar.gz"
+SOURCE_DIR_2="swiftshader-$swiftshaderRevision"
 ARCHITECTURES="!all x86_64"
 
 libVersion="$portVersion"
@@ -129,11 +138,14 @@ BUILD_PREREQUIRES="
 
 PATCH()
 {
-	# SwiftShader's third_party directories, which Qt's source snapshot
-	# strips, at the revision Chromium 134's DEPS pins (86cf34f5), with
-	# their Haiku fixes.
-	tar xJf $portBaseDir/additional-files/swiftshader-third_party-86cf34f5.tar.xz \
-		--strip-components=1 -C $sourceDir
+	# The SwiftShader third_party directories Chromium builds, with their
+	# Haiku fixes.
+	local target=$sourceDir/src/3rdparty/chromium/third_party/swiftshader/third_party
+	mkdir -p $target
+	for dir in astc-encoder llvm-subzero marl SPIRV-Headers SPIRV-Tools subzero; do
+		rm -rf $target/$dir
+		cp -a $sourceDir2/third_party/$dir $target/
+	done
 	patch -p1 -d $sourceDir \
 		< $portBaseDir/additional-files/swiftshader-third_party-haiku.patch
 	# The source tree's .gitignore hides these; add them so haikuporter's
