@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Reproducer for HaikuPorts #12921: rustc's stacker must know the thread
+# stack limit on Haiku, or every ensure_sufficient_stack() call moves the
+# compiler onto a 1 MiB segment that its deep parser recursion overflows.
+# Before the fix (stacker 0.1.21 as vendored by rustc 1.94): exits 1.
+# After (patched vendor copy, see README): exits 0.
+[package]
+name = "stacker-haiku"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+stacker = "=0.1.21"

@@ -1,0 +1,182 @@
+SUMMARY="Modern and safe systems programming language"
+DESCRIPTION="Rust is a systems programming language that runs blazingly fast, \
+prevents almost all crashes*, and eliminates data races."
+HOMEPAGE="https://www.rust-lang.org/"
+COPYRIGHT="2026 The Rust Project Developers"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="https://static.rust-lang.org/dist/rustc-$portVersion-src.tar.xz"
+CHECKSUM_SHA256="174fce10ce012317ca995810296d8af199318838180b03d68a853e0f02d4b571"
+SOURCE_DIR="rustc-$portVersion-src"
+PATCHES="rust-$portVersion.patchset"
+
+ARCHITECTURES="!x86_gcc2 ?x86 ?x86_64"
+SECONDARY_ARCHITECTURES="?x86"
+
+cargoVersion="0.95.0"
+rustfmtVersion="1.8.0"
+clippyVersion="0.1.94"
+
+# Same commands as rust_bin, built from source so that the vendored crates
+# can carry Haiku fixes (stacker: HaikuPorts #12921).
+PROVIDES="
+	rust_bin$secondaryArchSuffix = $portVersion
+	cmd:rustc$secondaryArchSuffix = $portVersion
+	cmd:rustdoc$secondaryArchSuffix = $portVersion
+	cmd:rustfmt$secondaryArchSuffix = $portVersion
+	cmd:cargo$secondaryArchSuffix = $cargoVersion
+	cmd:cargo_clippy$secondaryArchSuffix = $clippyVersion
+	cmd:cargo_fmt$secondaryArchSuffix = $cargoVersion
+	cmd:clippy_driver$secondaryArchSuffix = $clippyVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	lib:libcrypto$secondaryArchSuffix >= 3
+	lib:libLLVM_21$secondaryArchSuffix
+	lib:libssl$secondaryArchSuffix >= 3
+	lib:libz$secondaryArchSuffix
+	"
+CONFLICTS="
+	rust_bin$secondaryArchSuffix
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	devel:libcrypto$secondaryArchSuffix >= 3
+	devel:libLLVM_21$secondaryArchSuffix
+	devel:libssl$secondaryArchSuffix >= 3
+	devel:libz$secondaryArchSuffix
+	"
+# The stage0 compiler is the prebuilt toolchain of the same version
+# (local rebuild); LLVM is the system llvm21.
+BUILD_PREREQUIRES="
+	rust_bin$secondaryArchSuffix == $portVersion
+	cmd:cmake
+	cmd:gcc$secondaryArchSuffix
+	cmd:git
+	cmd:llvm_config >= 21
+	cmd:make
+	cmd:ninja
+	cmd:python3
+	"
+
+relativeInstallDir="develop/tools$secondaryArchSubDir/rust"
+installDir="$prefix/$relativeInstallDir"
+
+rustTriple()
+{
+	case "$effectiveTargetArchitecture" in
+		x86) echo i686-unknown-haiku ;;
+		x86_64) echo x86_64-unknown-haiku ;;
+	esac
+}
+
+BUILD()
+{
+	local triple=$(rustTriple)
+	tr -d '\t' > bootstrap.toml <<- EOL
+		change-id = "ignore"
+
+		[llvm]
+		download-ci-llvm = false
+		link-shared = true
+
+		[build]
+		build = "$triple"
+		host = ["$triple"]
+		target = ["$triple"]
+		cargo = "/$relativeBinDir/cargo"
+		rustc = "/$relativeBinDir/rustc"
+		local-rebuild = true
+		vendor = true
+		submodules = false
+		extended = true
+		tools = ["cargo", "clippy", "rustdoc", "rustfmt", "src"]
+		docs = false
+		verbose = 1
+
+		[install]
+		prefix = "$installDir"
+		libdir = "$installDir/lib"
+		mandir = "$manDir"
+		docdir = "$developDocDir"
+		sysconfdir = "$dataDir"
+
+		[rust]
+		channel = "stable"
+		download-rustc = false
+		rpath = false
+		deny-warnings = false
+		debuginfo-level = 0
+
+		[target.$triple]
+		llvm-config = "/$relativeBinDir/llvm-config"
+
+		[dist]
+		src-tarball = false
+		compression-formats = ["gz"]
+EOL
+	# rustc needs a lot of address space while building stage 1.
+	export DISABLE_ASLR=1
+	./x.py dist $jobArgs
+}
+
+INSTALL()
+{
+	local triple=$(rustTriple)
+	cd $sourceDir/build/dist
+	for f in rustc-$portVersion-$triple.tar.gz \
+	         rust-std-$portVersion-$triple.tar.gz \
+	         cargo-$portVersion-$triple.tar.gz \
+	         clippy-$portVersion-$triple.tar.gz \
+	         rustfmt-$portVersion-$triple.tar.gz; do
+		tar xzf $f
+		./${f%.tar.gz}/install.sh \
+			--prefix=$installDir \
+			--docdir=$developDocDir \
+			--mandir=$manDir \
+			--sysconfdir=$dataDir \
+			--disable-ldconfig
+	done
+
+	# move zsh data to the datadir
+	if [ -d $installDir/share/zsh ]; then
+		mkdir -p $dataDir
+		mv $installDir/share/zsh $dataDir
+	fi
+	rm -rf $installDir/share
+
+	# clean out unneccesary files created by the rust installer
+	rm -f $installDir/lib/rustlib/components \
+		$installDir/lib/rustlib/install.log \
+		$installDir/lib/rustlib/manifest-* \
+		$installDir/lib/rustlib/rust-installer-version \
+		$installDir/lib/rustlib/uninstall.sh
+
+	# link the binaries in $binDir
+	mkdir -p $binDir
+	for f in $installDir/bin/*; do
+		symlinkRelative -sfn $f $binDir
+	done
+}
+
+TEST()
+{
+	# HaikuPorts #12921: rustc must keep its compiler thread on the big
+	# thread stack (stacker knows the stack limit on Haiku). The test crate
+	# fails with stacker 0.1.21 as published and passes with the patched
+	# vendored copy; then the built compiler must parse deep nesting that
+	# overflows the 1 MiB segments the unpatched rustc ends up on.
+	local triple=$(rustTriple)
+	local stage=$sourceDir/build/$triple/stage2/bin
+	local test=$portDir/additional-files/tests
+	local work=$sourceDir/build/test-12921
+	rm -rf $work
+	cp -r $test/stacker-haiku $work
+	cd $work
+	PATH=$stage:$PATH cargo run --offline --release \
+		--config "patch.crates-io.stacker.path=\"$sourceDir/vendor/stacker-0.1.21\"" \
+		--config "source.crates-io.replace-with=\"vendored\"" \
+		--config "source.vendored.directory=\"$sourceDir/vendor\""
+	sh $test/deep-nesting.sh $stage/rustc $work
+}
