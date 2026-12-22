@@ -8,7 +8,7 @@ archives to be manipulated like real files."
 HOMEPAGE="https://midnight-commander.org"
 COPYRIGHT="1994-2025, Free Software Foundation"
 LICENSE="GNU GPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://ftp.osuosl.org/pub/midnightcommander/mc-$portVersion.tar.xz"
 CHECKSUM_SHA256="cae149d42f844e5185d8c81d7db3913a8fa214c65f852200a9d896b468af164c"
 PATCHES="mc-$portVersion.patchset"
@@ -94,6 +94,21 @@ BUILD()
 INSTALL()
 {
 	make $jobArgs install-strip
+
+	# The settings files are writable copies that survive package updates
+	# (auto-merge), so they must not name the versioned package directory
+	# (/packages/mc-<version>-<rev>/.self/...): that path is gone after an
+	# update or downgrade, which broke the archive viewers of mc.ext.ini
+	# (haikuports#879). Point them at the stable system location instead.
+	local systemDir=$(finddir B_SYSTEM_DIRECTORY)
+	grep -rlF "$prefix/" "$settingsDir/mc" | while read -r f; do
+		sed -i "s|$prefix/|$systemDir/|g" "$f"
+	done
+	if grep -rqF "/packages/" "$settingsDir/mc"; then
+		echo "settings still reference /packages:"
+		grep -rnF "/packages/" "$settingsDir/mc"
+		exit 1
+	fi
 }
 
 TEST()
