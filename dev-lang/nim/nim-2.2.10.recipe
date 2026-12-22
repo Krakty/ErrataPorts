@@ -11,7 +11,7 @@ HOMEPAGE="https://nim-lang.org/"
 COPYRIGHT="2006-2024 Andreas Rumpf
 	2017-2024 Nim contributors"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://nim-lang.org/download/nim-$portVersion.tar.xz"
 SOURCE_DIR="nim-$portVersion"
 CHECKSUM_SHA256="7957b7ed004206bcf10bcc4f3b4744153878e62f2431552a9a8e9d3f40e8d5d5"
@@ -116,6 +116,13 @@ INSTALL()
 	#ln -s "$docDir" "$complierPkgDir/doc"
 
 	install -t "$settingsDir/nim" -m 644 "$portDir/additional-files/config.nims"
+
+	# lib/nim/config points to the writable settings copy, which only
+	# package_daemon creates: in a haikuporter build chroot it does not exist
+	# and nim ran without its nim.cfg (haikuports#10718). Ship the defaults
+	# in etc/nim too, nim's next place to look when config/ has no file.
+	install -d -m 755 "$libDir/nim/etc"
+	cp -a "$settingsDir/nim" "$libDir/nim/etc/nim"
 	# Completions
 	install -d -m 755 "$dataDir/bash-completion/completions" \
 		"$dataDir/zsh/site-functions"

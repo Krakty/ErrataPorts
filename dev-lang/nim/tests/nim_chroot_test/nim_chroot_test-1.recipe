@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+#
+# Reproducer for haikuports#10718 (nim inside a haikuporter build).
+# Copy this directory to dev-lang/nim_chroot_test in a ports tree and run
+#   haikuporter -S --get-dependencies nim_chroot_test
+# The build fails if nim cannot read its system nim.cfg in the build chroot
+# (lib/nim/config is a symlink to /boot/system/settings/nim, which package_daemon
+# fills on a real system but which is empty in the chroot), and passes otherwise.
+SUMMARY="Test: nim compiles with its system config in a haikuporter chroot"
+DESCRIPTION="Build-time test for the nim recipe. Not meant to be published."
+HOMEPAGE="https://nim-lang.org/"
+COPYRIGHT="2026 RenkuOS"
+LICENSE="MIT"
+REVISION="1"
+
+ARCHITECTURES="x86_64"
+DISABLE_SOURCE_PACKAGE="yes"
+
+PROVIDES="
+	nim_chroot_test = $portVersion
+	"
+REQUIRES="
+	haiku
+	"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc
+	cmd:nim
+	"
+
+BUILD()
+{
+	export XDG_CACHE_HOME="$PWD/cache"
+	echo 'echo "hello from nim"' > hello.nim
+	nim --verbosity:2 c -o:hello hello.nim > nim.log 2>&1
+	status=$?
+	grep -E "used config file|Error" nim.log || true
+	[ $status = 0 ] || { cat nim.log; echo "FAIL: nim c failed"; exit 1; }
+	grep -q "used config file '.*/nim.cfg'" nim.log \
+		|| { echo "FAIL: nim did not read its system nim.cfg"; exit 1; }
+	./hello
+	echo "PASS: nim built hello with its system config"
+}
+
+INSTALL()
+{
+	mkdir -p "$dataDir/nim_chroot_test"
+	cp hello "$dataDir/nim_chroot_test/"
+}
