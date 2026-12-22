@@ -1,7 +1,7 @@
-From ecfc5a8d54462e18e13c72173e2623d16d8e25a0 Mon Sep 17 00:00:00 2001
+From 8bf410b294928a0c8071e15cfbad2c15a29c0161 Mon Sep 17 00:00:00 2001
 From: Jordan Whited <jordan@tailscale.com>
 Date: Wed, 20 May 2026 15:43:17 -0700
-Subject: [PATCH 1/6] tun: clear virtioNetHdr when deleting item from
+Subject: [PATCH 1/7] tun: clear virtioNetHdr when deleting item from
  tcpGROTable
 
 Otherwise the deleted packet gets written to the TUN fd with an invalid
@@ -128,10 +128,10 @@ index d87e636..3101f6d 100644
 -- 
 2.43.0
 
-From 2631ce99a06f27120d581611cf125d68bc6aa565 Mon Sep 17 00:00:00 2001
+From c2c91474536812ba36810741ead31346a7acbcd0 Mon Sep 17 00:00:00 2001
 From: "Jason A. Donenfeld" <Jason@zx2c4.com>
 Date: Tue, 6 Oct 2026 18:45:05 +0200
-Subject: [PATCH 2/6] device: noise: reject response consumption after
+Subject: [PATCH 2/7] device: noise: reject response consumption after
  intermediate initiation
 
 Two threads begin processing the identical response message, received
@@ -221,10 +221,10 @@ index 5cf1702..a0aca36 100644
 -- 
 2.43.0
 
-From b3bc704ef0ee21a36298601a9e1e5ff90377ac52 Mon Sep 17 00:00:00 2001
+From 79f769cd18829b6b788698694525cb8dd69032bb Mon Sep 17 00:00:00 2001
 From: "Jason A. Donenfeld" <Jason@zx2c4.com>
 Date: Sun, 25 Oct 2026 00:09:52 +0200
-Subject: [PATCH 3/6] device: don't overflow uint16 when adding v4 header
+Subject: [PATCH 3/7] device: don't overflow uint16 when adding v4 header
  length
 
 Signed-off-by: Jason A. Donenfeld <Jason@zx2c4.com>
@@ -248,10 +248,10 @@ index 1392957..6f9d90a 100644
 -- 
 2.43.0
 
-From 58fa74fcce4b302a62148cb0d686e0ddc6d0d843 Mon Sep 17 00:00:00 2001
+From e86d6f6f8b23fd37a5d2f43194b22087af50f988 Mon Sep 17 00:00:00 2001
 From: Janos Szenfner <szenfner@outlook.com>
 Date: Sat, 12 Dec 2026 22:52:38 +0100
-Subject: [PATCH 4/6] ipc: support the unix UAPI socket on Haiku
+Subject: [PATCH 4/7] ipc: support the unix UAPI socket on Haiku
 
 Haiku uses unix datagram sockets for the userspace WireGuard IPC mechanism. Its writable runtime state directory is below /boot/system/var rather than /var/run.
 
@@ -369,10 +369,10 @@ index dcce167..138e871 100644
 -- 
 2.43.0
 
-From da26218ab692f905525879a2071a73379266f369 Mon Sep 17 00:00:00 2001
+From 5d542e84c82eddaf0c0d6f62a7b4ec4b54744377 Mon Sep 17 00:00:00 2001
 From: Janos Szenfner <szenfner@outlook.com>
 Date: Sat, 12 Dec 2026 22:52:38 +0100
-Subject: [PATCH 5/6] tun: add a Haiku raw-IP tunnel backend
+Subject: [PATCH 5/7] tun: add a Haiku raw-IP tunnel backend
 
 Haiku tunnel devices are numbered /dev/tun/N nodes carrying raw IPv4 or IPv6 packets. They do not use the four-byte link-layer header used by several other Unix tunnel drivers.
 
@@ -755,10 +755,10 @@ index 0000000..e8aef31
 -- 
 2.43.0
 
-From f0d1c7ac9e4cb75127ddcfca3886b71126790a2e Mon Sep 17 00:00:00 2001
+From 254513d9f498ded4221e683e3c4436666000a7a0 Mon Sep 17 00:00:00 2001
 From: Janos Szenfner <szenfner@outlook.com>
 Date: Sat, 12 Dec 2026 22:52:38 +0100
-Subject: [PATCH 6/6] conn: use directly polled UDP sockets on Haiku
+Subject: [PATCH 6/7] conn: use directly polled UDP sockets on Haiku
 
 The Haiku Go runtime currently cannot reliably cancel or time out pending network reads, so closing a net.UDPConn can deadlock while a receive goroutine is active. wireguard-go routinely rebinds its UDP sockets when listen_port is configured, making the generic net-based bind unusable.
 
@@ -1150,6 +1150,69 @@ index 0000000..f91401d
 +package conn
 +
 +func NewDefaultBind() Bind { return NewHaikuBind() }
+-- 
+2.43.0
+
+From fc59469a2a0819ac8b18083e05e462ed9ce94181 Mon Sep 17 00:00:00 2001
+From: Janos Szenfner <szenfner@outlook.com>
+Date: Sun, 20 Dec 2026 18:11:46 +0100
+Subject: [PATCH 7/7] conn: create Haiku UDP sockets without the SOCK_NONBLOCK
+ type flag
+
+Haiku forwards the non-blocking state to the socket layer only when
+the F_SETFL transition happens: socket_set_flags translates O_NONBLOCK
+into B_SET_NONBLOCKING_IO, which is what actually zeroes the socket
+receive/send timeouts. When the socket is created with SOCK_NONBLOCK
+in its type, the descriptor already carries O_NONBLOCK, so the later
+unix.SetNonblock call sees the flag set and returns without issuing
+F_SETFL at all. The socket layer therefore never learns that the
+socket is non-blocking and recvfrom blocks in the kernel.
+
+Because the receive goroutine holds the socket read-lock while it is
+stuck in recvfrom, closing the bind deadlocks on the write-lock and
+every UAPI set that carries a listen_port hangs forever, which left
+wg setconf unresponsive and prevented any tunnel configuration.
+
+Drop the type flags and let the explicit unix.SetNonblock perform the
+transition as intended. With this, bind close/rebind completes, wg
+setconf succeeds, the WireGuard handshake completes between two
+RenkuOS peers, and ICMP traffic passes through the encrypted tunnel.
+
+Assisted-by: Devin
+Signed-off-by: Janos Szenfner <szenfner@outlook.com>
+---
+ conn/bind_haiku.go | 11 +++++------
+ 1 file changed, 5 insertions(+), 6 deletions(-)
+
+diff --git a/conn/bind_haiku.go b/conn/bind_haiku.go
+index cac50a2..a1650c5 100644
+--- a/conn/bind_haiku.go
++++ b/conn/bind_haiku.go
+@@ -21,11 +21,6 @@ import (
+ 	"golang.zx2c4.com/wireguard/rwcancel"
+ )
+ 
+-const (
+-	haikuSockCloexec  = 0x00080000
+-	haikuSockNonblock = 0x00040000
+-)
+-
+ // Haiku's Go runtime support does not yet reliably cancel pending network
+ // reads when a net.UDPConn is closed. Use direct non-blocking sockets and the
+ // same poll-based cancellation mechanism as the TUN backend instead.
+@@ -65,7 +60,11 @@ func haikuSocketPort(sa unix.Sockaddr) (int, error) {
+ }
+ 
+ func openHaikuUDPSocket(domain, port int) (*haikuUDPSocket, int, error) {
+-	fd, err := unix.Socket(domain, unix.SOCK_DGRAM|haikuSockCloexec|haikuSockNonblock, 0)
++	// The socket must be created without the SOCK_NONBLOCK type flag: the
++	// descriptor would then already carry O_NONBLOCK, and unix.SetNonblock
++	// would skip the F_SETFL transition that forwards B_SET_NONBLOCKING_IO
++	// to the socket layer, leaving the socket blocking in the kernel.
++	fd, err := unix.Socket(domain, unix.SOCK_DGRAM, 0)
+ 	if err != nil {
+ 		return nil, 0, err
+ 	}
 -- 
 2.43.0
 
