@@ -7,7 +7,7 @@ characters, and several more in the making!"
 HOMEPAGE="https://openmortal.sourceforge.net/"
 COPYRIGHT="2003 the OpenMortal Team"
 LICENSE="GNU GPL v2"
-REVISION="8"
+REVISION="9"
 SOURCE_URI="https://downloads.sourceforge.net/openmortal/openmortal-$portVersion.tar.bz2"
 CHECKSUM_SHA256="9c302560d71ddcd3473ba2a1022fd118cbce87a4cd4b3080cb46288a410bb710"
 PATCHES="openmortal-$portVersion.patchset"
@@ -66,6 +66,25 @@ BUILD()
 	autoreconf -fi
 	runConfigure --omit-dirs "docDir dataRootDir" \
 		./configure --build=x86 --host=
+
+	# libperl.so lives in perl's CORE directory, found through the RUNPATH
+	# that "perl -MExtUtils::Embed -e ldopts" adds. perl reports that
+	# directory inside its package (/packages/perl-<version>-<revision>/.self/
+	# ...), which exists only while that very package is active: a package
+	# built against another perl (HaikuPorts' 0.7-7 names perl 5.44.0-1)
+	# cannot start. Point the RUNPATH at the same directory in the system
+	# hierarchy (/boot/system, not $prefix, which is this package during the
+	# build), derived from the perl this is built with.
+	local perlCorePackage perlCoreSystem
+	perlCorePackage=$(perl -MConfig -e 'print "$Config{archlibexp}/CORE"')
+	perlCoreSystem=/boot/system/lib/perl5/$(perl -MConfig \
+		-e 'print "$Config{version}/$Config{archname}"')/CORE
+	sed -i "s|$perlCorePackage|$perlCoreSystem|g" src/Makefile
+	if grep -q "/packages/perl" src/Makefile; then
+		echo "perl package path left in src/Makefile" >&2
+		return 1
+	fi
+
 	make $jobArgs
 }
 
@@ -79,6 +98,20 @@ INSTALL()
 
 TEST()
 {
+	# The RUNPATH must reach libperl.so through the system hierarchy, not
+	# through a /packages/perl-*/ directory of one perl package.
+	local runpath dir found=
+	runpath=$(readelf -d src/openmortal | sed -n 's/.*(RUNPATH).*\[\(.*\)\]/\1/p')
+	echo "RUNPATH: $runpath"
+	case "$runpath" in
+		*/packages/*) return 1 ;;
+	esac
+	for dir in ${runpath//:/ }; do
+		[ -e "$dir/libperl.so" ] && found=$dir/libperl.so
+	done
+	echo "libperl.so via RUNPATH: ${found:-not found}"
+	[ -n "$found" ] || return 1
+
 	# haikuports#15207: the game aborted in perl_parse() at start-up
 	# ("mutex->owner == -1" from the first PerlIO call) because
 	# PERL_SYS_INIT3 was never called. Start the freshly built game (needs
