@@ -6,7 +6,7 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="14"
+REVISION="15"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 SOURCE_URI_2="git+https://gitlab.freedesktop.org/virgl/venus-protocol.git#commit=ca19b6358d7cc491bc3e4de76f04c6700876a8fa"
@@ -62,6 +62,8 @@ REQUIRES_eglvnd="
 	mesa$secondaryArchSuffix == $portVersion base
 	lib:libexpat$secondaryArchSuffix
 	lib:libLLVM$secondaryArchSuffix
+	lib:libwayland_client$secondaryArchSuffix
+	lib:libwayland_server$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
 
@@ -115,6 +117,9 @@ BUILD_REQUIRES="
 	devel:libLLVM$secondaryArchSuffix >= $llvmMajor
 	devel:libexpat$secondaryArchSuffix
 	devel:libvulkan$secondaryArchSuffix
+	devel:libwayland_client$secondaryArchSuffix
+	devel:libwayland_server$secondaryArchSuffix
+	wayland_protocols
 	"
 BUILD_PREREQUIRES="
 	python3.10$secondaryArchSuffix
@@ -132,6 +137,7 @@ BUILD_PREREQUIRES="
 	cmd:gcc$secondaryArchSuffix
 	cmd:ld$secondaryArchSuffix
 	cmd:pkg_config$secondaryArchSuffix
+	cmd:wayland_scanner
 	cmd:which
 	"
 
@@ -169,7 +175,7 @@ BUILD()
 	fi
 
 	meson build \
-		-Degl=enabled -Dglvnd=enabled -Dglx=disabled -Dplatforms=haiku \
+		-Degl=enabled -Dglvnd=enabled -Dglx=disabled -Dplatforms=haiku,wayland \
 		-Dgallium-rusticl=false \
 		-Dgallium-drivers=$galliumDrivers $amdOptions \
 		-Dvulkan-drivers=$vulkanDrivers \
