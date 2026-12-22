@@ -1,0 +1,49 @@
+From 582fdf9129126d644253054ef6ac93d1b9e7dd3e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:49:53 -0600
+Subject: [PATCH] Chimera: convert enums registered as Qt meta-types to int
+
+Setting a property of a Q_ENUM type from a keyword argument (for example
+QSplitter(orientation=Qt.Orientation.Vertical)) goes through
+Chimera::parse(const QMetaProperty&), which takes the property's
+userType() as the meta-type. Once the enum has been registered with
+qRegisterMetaType() that is the enum's own meta-type id rather than
+QMetaType::Int, so fromPyObject() fell through to its default branch and
+passed the enum's sip type to sipForceConvertToType(). That treats it as
+a mapped type and calls a convertor read from past the end of the enum
+type structure: segmentation fault.
+
+The Haiku platform plugin registers Qt::Orientation when the first window
+is created, so calibre crashed on first start (welcome wizard, then the
+main window's QuickviewSplitter). Store the enum's int value, as
+toPyObject() already reads it.
+---
+ qpy/QtCore/qpycore_chimera.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/qpy/QtCore/qpycore_chimera.cpp b/qpy/QtCore/qpycore_chimera.cpp
+index 7d2a4c4..25c09e0 100644
+--- a/qpy/QtCore/qpycore_chimera.cpp
++++ b/qpy/QtCore/qpycore_chimera.cpp
+@@ -1168,7 +1168,17 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
+     default:
+         if (_type)
+         {
+-            if (_name.endsWith('*'))
++            if (sipTypeIsEnum(_type))
++            {
++                // An enum that Qt knows as its own meta-type, eg. a property
++                // of a Q_ENUM type once qRegisterMetaType() has been called
++                // for it (parse(QMetaProperty) takes the property's user
++                // type as is). Its value is an int, as in toPyObject();
++                // sipForceConvertToType() handles only classes and mapped
++                // types.
++                tmp_storage.tmp_int = PyLong_AsLong(py);
++            }
++            else if (_name.endsWith('*'))
+             {
+                 ptr_class = sipForceConvertToType(py, _type, 0,
+                         SIP_NO_CONVERTORS, 0, &iserr);
+-- 
+2.56.1
+
