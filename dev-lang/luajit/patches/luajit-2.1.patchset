@@ -90,3 +90,46 @@ index 3aed365d..330f5d97 100644
 -- 
 2.40.1
 
+From 721236215239351f87b53516aa9427f3f50cb544 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:02:06 -0600
+Subject: [PATCH] Haiku: also search the user's non-packaged tree for modules
+
+LuaJIT only looked below its own package (.self, i.e. /boot/system) and
+/boot/system/non-packaged, so modules installed into
+/boot/home/config/non-packaged (luarocks --local, manual installs) were never
+found. lua 5.2/5.4 on Haiku search that tree first; do the same.
+---
+ src/luaconf.h | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/src/luaconf.h b/src/luaconf.h
+index 3f86b0b..e935932 100644
+--- a/src/luaconf.h
++++ b/src/luaconf.h
+@@ -67,8 +67,20 @@
+ #define LUA_LCPATH1	";" LUA_LCDIR "?.so"
+ #define LUA_LCPATH2	";" LUA_LCDIR "loadall.so"
+ 
+-#define LUA_PATH_DEFAULT	"./?.lua" LUA_JPATH LUA_LLPATH LUA_RLPATH
+-#define LUA_CPATH_DEFAULT	"./?.so" LUA_LCPATH1 LUA_RCPATH LUA_LCPATH2
++#ifdef __HAIKU__
++/* The user's non-packaged tree, searched first as the lua 5.x ports do. */
++#define LUA_HROOT	"/boot/home/config/non-packaged"
++#define LUA_HLDIR	LUA_HROOT "/" LUA_DATA LUA_LUADIR
++#define LUA_HCDIR	LUA_HROOT "/" LUA_LMULTILIB LUA_LUADIR
++#define LUA_HLPATH	";" LUA_HLDIR "?.lua;" LUA_HLDIR "?/init.lua"
++#define LUA_HCPATH	";" LUA_HCDIR "?.so"
++#else
++#define LUA_HLPATH
++#define LUA_HCPATH
++#endif
++
++#define LUA_PATH_DEFAULT	"./?.lua" LUA_JPATH LUA_HLPATH LUA_LLPATH LUA_RLPATH
++#define LUA_CPATH_DEFAULT	"./?.so" LUA_HCPATH LUA_LCPATH1 LUA_RCPATH LUA_LCPATH2
+ #endif
+ 
+ /* Environment variable names for path overrides and initialization code. */
+-- 
+2.56.1
+

@@ -5,7 +5,7 @@ language. LuaJIT is a Just-In-Time Compiler (JIT) for it."
 HOMEPAGE="https://luajit.org/luajit.html"
 COPYRIGHT="2005-2024 Mike Pall"
 LICENSE="MIT"
-REVISION="1"
+REVISION="2"
 # Note: last component of the version is the Unix timestamp of the git commit
 srcGitRev="97813fb924edf822455f91a5fbbdfdb349e5984f"
 SOURCE_URI="https://github.com/LuaJIT/LuaJIT/archive/$srcGitRev.tar.gz"
