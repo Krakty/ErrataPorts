@@ -101,7 +101,7 @@ index e6b82e3..4e240da 100644
 2.54.0
 
 
-From f4fddf23628b1000e1410e677d0a01b4af181867 Mon Sep 17 00:00:00 2001
+From 751484d3abf0a20969a7296a22209b545c899323 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 14:41:11 -0600
 Subject: swscale/yuv2rgb: write rows to their end, and no further
@@ -125,36 +125,28 @@ odd widths, or up to 7 columns, were left as they were too.  For formats
 of whole bytes per pixel, convert the pixels left over through buffers of
 one block in the same way.
 
-libswscale/tests/yuv2rgb_tail (fate-sws-yuv2rgb-tail, and
-fate-sws-yuv2rgb-tail-c for the C code) converts at all widths from 1 to
+tests/api/api-yuv2rgb-tail-test (fate-api-yuv2rgb-tail, and
+fate-api-yuv2rgb-tail-c for the C code) converts at all widths from 1 to
 64 and some larger ones into rows exactly as wide as the picture and
 checks that every pixel is written, nothing past the last row, and that
 the pixels equal those of the same picture converted as part of a wider
-one.
+one.  It uses the public API only, so it links against shared libraries
+too.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 Signed-off-by: Thomas Lindell <tlindell@gmail.com>
 ---
- libswscale/Makefile               |   1 +
  libswscale/swscale_internal.h     |   2 +
- libswscale/tests/yuv2rgb_tail.c   | 188 ++++++++++++++++++++++++++++++
  libswscale/x86/yuv2rgb.c          |  31 +++++
  libswscale/x86/yuv2rgb_template.c |  94 +++++++++++----
  libswscale/yuv2rgb.c              | 124 +++++++++++++++++---
- tests/fate/libswscale.mak         |  11 ++
+ tests/api/Makefile                |   1 +
+ tests/api/api-yuv2rgb-tail-test.c | 188 ++++++++++++++++++++++++++++++
+ tests/fate/api.mak                |  11 ++
  7 files changed, 417 insertions(+), 34 deletions(-)
- create mode 100644 libswscale/tests/yuv2rgb_tail.c
+ create mode 100644 tests/api/api-yuv2rgb-tail-test.c
 
-diff --git a/libswscale/Makefile b/libswscale/Makefile
-index 757997b..d7192a7 100644
---- a/libswscale/Makefile
-+++ b/libswscale/Makefile
-@@ -32,3 +32,4 @@ TESTPROGS = colorspace                                                  \
-             floatimg_cmp                                                \
-             pixdesc_query                                               \
-             swscale                                                     \
-+            yuv2rgb_tail                                                \
 diff --git a/libswscale/swscale_internal.h b/libswscale/swscale_internal.h
 index abeebbb..536b7e4 100644
 --- a/libswscale/swscale_internal.h
@@ -168,200 +160,6 @@ index abeebbb..536b7e4 100644
      int srcW;                     ///< Width  of source      luma/alpha planes.
      int srcH;                     ///< Height of source      luma/alpha planes.
      int dstH;                     ///< Height of destination luma/alpha planes.
-diff --git a/libswscale/tests/yuv2rgb_tail.c b/libswscale/tests/yuv2rgb_tail.c
-new file mode 100644
-index 0000000..15499e0
---- /dev/null
-+++ b/libswscale/tests/yuv2rgb_tail.c
-@@ -0,0 +1,188 @@
-+/*
-+ * Checks the conversion of YUV to RGB at every width from 1 to 64 and a few
-+ * larger ones, into rows exactly as wide as the picture: every pixel of a
-+ * row must be written, nothing past the last row, and the pixels must equal
-+ * those of the same picture converted as part of a wider one.
-+ *
-+ * This file is part of FFmpeg.
-+ *
-+ * FFmpeg is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU Lesser General Public
-+ * License as published by the Free Software Foundation; either
-+ * version 2.1 of the License, or (at your option) any later version.
-+ *
-+ * FFmpeg is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-+ * Lesser General Public License for more details.
-+ *
-+ * You should have received a copy of the GNU Lesser General Public
-+ * License along with FFmpeg; if not, write to the Free Software
-+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
-+ */
-+
-+#include <stdio.h>
-+#include <stdlib.h>
-+#include <string.h>
-+
-+#include "libavutil/cpu.h"
-+#include "libavutil/imgutils.h"
-+#include "libavutil/lfg.h"
-+#include "libavutil/log.h"
-+#include "libavutil/macros.h"
-+#include "libavutil/mem.h"
-+#include "libavutil/pixdesc.h"
-+#include "libswscale/swscale.h"
-+#include "libswscale/version.h"
-+
-+#define HEIGHT 6
-+#define GUARD 64
-+
-+static const enum AVPixelFormat src_formats[] = {
-+    AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUVA420P,
-+};
-+
-+static const enum AVPixelFormat dst_formats[] = {
-+    AV_PIX_FMT_RGB32, AV_PIX_FMT_BGR32, AV_PIX_FMT_RGB24, AV_PIX_FMT_BGR24,
-+    AV_PIX_FMT_RGB565, AV_PIX_FMT_RGB555,
-+#if LIBSWSCALE_VERSION_MAJOR >= 8
-+    /* converted by the same code only since then */
-+    AV_PIX_FMT_GBRP,
-+#endif
-+};
-+
-+static const int extra_widths[] = { 100, 683, 1366, 1918 };
-+
-+static int convert(enum AVPixelFormat src_fmt, enum AVPixelFormat dst_fmt,
-+                   int w, uint8_t *const src[4], const int src_stride[4],
-+                   uint8_t *const dst[4], const int dst_stride[4])
-+{
-+    struct SwsContext *sws = sws_getContext(w, HEIGHT, src_fmt, w, HEIGHT,
-+                                            dst_fmt, SWS_FAST_BILINEAR,
-+                                            NULL, NULL, NULL);
-+    int ret;
-+
-+    if (!sws)
-+        return -1;
-+    ret = sws_scale(sws, (const uint8_t *const *)src, src_stride, 0, HEIGHT,
-+                    dst, dst_stride);
-+    sws_freeContext(sws);
-+    return ret == HEIGHT ? 0 : -1;
-+}
-+
-+/*
-+ * Converts a picture "w" pixels wide into planes with rows of exactly that
-+ * width, twice, once into planes filled with 0x00 and once with 0xff, and the
-+ * same picture as the left part of one up to 16 pixels wider, whose rows are
-+ * all whole blocks of the SIMD code.  All three must have the same pixels,
-+ * and nothing may be written past the last row.
-+ */
-+static int check(enum AVPixelFormat src_fmt, enum AVPixelFormat dst_fmt,
-+                 int w, AVLFG *lfg)
-+{
-+    const int planes = av_pix_fmt_count_planes(dst_fmt);
-+    const int wide_w = FFALIGN(w + 1, 16);
-+    uint8_t *src[4], *tight[2][4] = { { NULL } }, *wide[4] = { NULL };
-+    int src_stride[4], row[4], wide_stride[4];
-+    int i, p, k, y, fail = 0;
-+
-+    /* the wider picture reads the same source planes */
-+    if (av_image_alloc(src, src_stride, wide_w, HEIGHT, src_fmt, 64) < 0 ||
-+        av_image_fill_linesizes(row, dst_fmt, w) < 0 ||
-+        av_image_fill_linesizes(wide_stride, dst_fmt, wide_w) < 0)
-+        return -1;
-+    for (i = 0; i < 4 && src[i]; i++) {
-+        int h = i == 1 || i == 2 ? AV_CEIL_RSHIFT(HEIGHT,
-+                    av_pix_fmt_desc_get(src_fmt)->log2_chroma_h) : HEIGHT;
-+        for (k = 0; k < src_stride[i] * h; k++)
-+            src[i][k] = av_lfg_get(lfg);
-+    }
-+
-+    for (p = 0; p < planes; p++) {
-+        for (i = 0; i < 2; i++) {
-+            tight[i][p] = av_malloc(row[p] * HEIGHT + GUARD);
-+            if (!tight[i][p])
-+                return -1;
-+            memset(tight[i][p], i ? 0xff : 0x00, row[p] * HEIGHT);
-+            memset(tight[i][p] + row[p] * HEIGHT, 0xa5, GUARD);
-+        }
-+        wide[p] = av_mallocz(wide_stride[p] * HEIGHT);
-+        if (!wide[p])
-+            return -1;
-+    }
-+
-+    if (convert(src_fmt, dst_fmt, w, src, src_stride, tight[0], row) < 0 ||
-+        convert(src_fmt, dst_fmt, w, src, src_stride, tight[1], row) < 0 ||
-+        convert(src_fmt, dst_fmt, wide_w, src, src_stride, wide, wide_stride) < 0) {
-+        fail = 8;
-+    } else {
-+        for (p = 0; p < planes; p++) {
-+            /* the same pixels whatever the planes held before */
-+            if (memcmp(tight[0][p], tight[1][p], row[p] * HEIGHT))
-+                fail |= 1;
-+            /* and the same as converted in whole blocks */
-+            for (y = 0; y < HEIGHT; y++)
-+                if (memcmp(tight[0][p] + y * row[p],
-+                           wide[p] + y * wide_stride[p], row[p]))
-+                    fail |= 2;
-+            /* nothing past the last row */
-+            for (i = 0; i < 2; i++)
-+                for (k = 0; k < GUARD; k++)
-+                    if (tight[i][p][row[p] * HEIGHT + k] != 0xa5)
-+                        fail |= 4;
-+        }
-+    }
-+
-+    if (fail)
-+        printf("FAIL %s -> %s width %d:%s%s%s%s\n",
-+               av_get_pix_fmt_name(src_fmt), av_get_pix_fmt_name(dst_fmt), w,
-+               fail & 1 ? " pixels left unwritten" : "",
-+               fail & 2 ? " pixels differ from a wider picture" : "",
-+               fail & 4 ? " written past the end" : "",
-+               fail & 8 ? " conversion failed" : "");
-+
-+    av_freep(&src[0]);
-+    for (p = 0; p < planes; p++) {
-+        av_free(wide[p]);
-+        av_free(tight[0][p]);
-+        av_free(tight[1][p]);
-+    }
-+    return fail;
-+}
-+
-+/*
-+ * An argument limits the CPU features used, as in "mmx+mmxext", or "0" for
-+ * the C code.
-+ */
-+int main(int argc, char **argv)
-+{
-+    AVLFG lfg;
-+    int s, d, w, failures = 0;
-+
-+    av_log_set_level(AV_LOG_ERROR);
-+    if (argc > 1) {
-+        unsigned flags = 0;
-+        if (av_parse_cpu_caps(&flags, argv[1]) < 0) {
-+            fprintf(stderr, "unknown CPU features %s\n", argv[1]);
-+            return 2;
-+        }
-+        av_force_cpu_flags(flags);
-+    }
-+    av_lfg_init(&lfg, 0xdeadbeef);
-+
-+    for (s = 0; s < FF_ARRAY_ELEMS(src_formats); s++) {
-+        for (d = 0; d < FF_ARRAY_ELEMS(dst_formats); d++) {
-+            int fail = 0;
-+            for (w = 1; w <= 64; w++)
-+                fail += check(src_formats[s], dst_formats[d], w, &lfg) != 0;
-+            for (w = 0; w < FF_ARRAY_ELEMS(extra_widths); w++)
-+                fail += check(src_formats[s], dst_formats[d], extra_widths[w],
-+                              &lfg) != 0;
-+            printf("%s -> %s: %s\n", av_get_pix_fmt_name(src_formats[s]),
-+                   av_get_pix_fmt_name(dst_formats[d]),
-+                   fail ? "FAIL" : "ok");
-+            failures += fail;
-+        }
-+    }
-+    return failures ? 1 : 0;
-+}
 diff --git a/libswscale/x86/yuv2rgb.c b/libswscale/x86/yuv2rgb.c
 index 6754062..19b9c8d 100644
 --- a/libswscale/x86/yuv2rgb.c
@@ -773,28 +571,234 @@ index 26282d1..6059679 100644
  static void fill_table(uint8_t* table[256 + 2*YUVRGB_TABLE_HEADROOM], const int elemsize,
                         const int64_t inc, void *y_tab)
  {
-diff --git a/tests/fate/libswscale.mak b/tests/fate/libswscale.mak
-index f8572f9..a245df0 100644
---- a/tests/fate/libswscale.mak
-+++ b/tests/fate/libswscale.mak
-@@ -6,6 +6,17 @@ FATE_LIBSWSCALE += fate-sws-floatimg-cmp
- fate-sws-floatimg-cmp: libswscale/tests/floatimg_cmp$(EXESUF)
- fate-sws-floatimg-cmp: CMD = run libswscale/tests/floatimg_cmp$(EXESUF)
+diff --git a/tests/api/Makefile b/tests/api/Makefile
+index c96e636..1a02760 100644
+--- a/tests/api/Makefile
++++ b/tests/api/Makefile
+@@ -4,6 +4,7 @@ APITESTPROGS-$(call DEMDEC, H264, H264) += api-h264-slice
+ APITESTPROGS-yes += api-seek
+ APITESTPROGS-$(call DEMDEC, H263, H263) += api-band
+ APITESTPROGS-$(HAVE_THREADS) += api-threadmessage
++APITESTPROGS-$(CONFIG_SWSCALE) += api-yuv2rgb-tail
+ APITESTPROGS += $(APITESTPROGS-yes)
  
-+FATE_LIBSWSCALE += fate-sws-yuv2rgb-tail
-+fate-sws-yuv2rgb-tail: libswscale/tests/yuv2rgb_tail$(EXESUF)
-+fate-sws-yuv2rgb-tail: CMD = run libswscale/tests/yuv2rgb_tail$(EXESUF)
-+fate-sws-yuv2rgb-tail: CMP = null
+ APITESTOBJS  := $(APITESTOBJS:%=$(APITESTSDIR)%) $(APITESTPROGS:%=$(APITESTSDIR)/%-test.o)
+diff --git a/tests/api/api-yuv2rgb-tail-test.c b/tests/api/api-yuv2rgb-tail-test.c
+new file mode 100644
+index 0000000..15499e0
+--- /dev/null
++++ b/tests/api/api-yuv2rgb-tail-test.c
+@@ -0,0 +1,188 @@
++/*
++ * Checks the conversion of YUV to RGB at every width from 1 to 64 and a few
++ * larger ones, into rows exactly as wide as the picture: every pixel of a
++ * row must be written, nothing past the last row, and the pixels must equal
++ * those of the same picture converted as part of a wider one.
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "libavutil/cpu.h"
++#include "libavutil/imgutils.h"
++#include "libavutil/lfg.h"
++#include "libavutil/log.h"
++#include "libavutil/macros.h"
++#include "libavutil/mem.h"
++#include "libavutil/pixdesc.h"
++#include "libswscale/swscale.h"
++#include "libswscale/version.h"
++
++#define HEIGHT 6
++#define GUARD 64
++
++static const enum AVPixelFormat src_formats[] = {
++    AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUVA420P,
++};
++
++static const enum AVPixelFormat dst_formats[] = {
++    AV_PIX_FMT_RGB32, AV_PIX_FMT_BGR32, AV_PIX_FMT_RGB24, AV_PIX_FMT_BGR24,
++    AV_PIX_FMT_RGB565, AV_PIX_FMT_RGB555,
++#if LIBSWSCALE_VERSION_MAJOR >= 8
++    /* converted by the same code only since then */
++    AV_PIX_FMT_GBRP,
++#endif
++};
++
++static const int extra_widths[] = { 100, 683, 1366, 1918 };
++
++static int convert(enum AVPixelFormat src_fmt, enum AVPixelFormat dst_fmt,
++                   int w, uint8_t *const src[4], const int src_stride[4],
++                   uint8_t *const dst[4], const int dst_stride[4])
++{
++    struct SwsContext *sws = sws_getContext(w, HEIGHT, src_fmt, w, HEIGHT,
++                                            dst_fmt, SWS_FAST_BILINEAR,
++                                            NULL, NULL, NULL);
++    int ret;
++
++    if (!sws)
++        return -1;
++    ret = sws_scale(sws, (const uint8_t *const *)src, src_stride, 0, HEIGHT,
++                    dst, dst_stride);
++    sws_freeContext(sws);
++    return ret == HEIGHT ? 0 : -1;
++}
++
++/*
++ * Converts a picture "w" pixels wide into planes with rows of exactly that
++ * width, twice, once into planes filled with 0x00 and once with 0xff, and the
++ * same picture as the left part of one up to 16 pixels wider, whose rows are
++ * all whole blocks of the SIMD code.  All three must have the same pixels,
++ * and nothing may be written past the last row.
++ */
++static int check(enum AVPixelFormat src_fmt, enum AVPixelFormat dst_fmt,
++                 int w, AVLFG *lfg)
++{
++    const int planes = av_pix_fmt_count_planes(dst_fmt);
++    const int wide_w = FFALIGN(w + 1, 16);
++    uint8_t *src[4], *tight[2][4] = { { NULL } }, *wide[4] = { NULL };
++    int src_stride[4], row[4], wide_stride[4];
++    int i, p, k, y, fail = 0;
++
++    /* the wider picture reads the same source planes */
++    if (av_image_alloc(src, src_stride, wide_w, HEIGHT, src_fmt, 64) < 0 ||
++        av_image_fill_linesizes(row, dst_fmt, w) < 0 ||
++        av_image_fill_linesizes(wide_stride, dst_fmt, wide_w) < 0)
++        return -1;
++    for (i = 0; i < 4 && src[i]; i++) {
++        int h = i == 1 || i == 2 ? AV_CEIL_RSHIFT(HEIGHT,
++                    av_pix_fmt_desc_get(src_fmt)->log2_chroma_h) : HEIGHT;
++        for (k = 0; k < src_stride[i] * h; k++)
++            src[i][k] = av_lfg_get(lfg);
++    }
++
++    for (p = 0; p < planes; p++) {
++        for (i = 0; i < 2; i++) {
++            tight[i][p] = av_malloc(row[p] * HEIGHT + GUARD);
++            if (!tight[i][p])
++                return -1;
++            memset(tight[i][p], i ? 0xff : 0x00, row[p] * HEIGHT);
++            memset(tight[i][p] + row[p] * HEIGHT, 0xa5, GUARD);
++        }
++        wide[p] = av_mallocz(wide_stride[p] * HEIGHT);
++        if (!wide[p])
++            return -1;
++    }
++
++    if (convert(src_fmt, dst_fmt, w, src, src_stride, tight[0], row) < 0 ||
++        convert(src_fmt, dst_fmt, w, src, src_stride, tight[1], row) < 0 ||
++        convert(src_fmt, dst_fmt, wide_w, src, src_stride, wide, wide_stride) < 0) {
++        fail = 8;
++    } else {
++        for (p = 0; p < planes; p++) {
++            /* the same pixels whatever the planes held before */
++            if (memcmp(tight[0][p], tight[1][p], row[p] * HEIGHT))
++                fail |= 1;
++            /* and the same as converted in whole blocks */
++            for (y = 0; y < HEIGHT; y++)
++                if (memcmp(tight[0][p] + y * row[p],
++                           wide[p] + y * wide_stride[p], row[p]))
++                    fail |= 2;
++            /* nothing past the last row */
++            for (i = 0; i < 2; i++)
++                for (k = 0; k < GUARD; k++)
++                    if (tight[i][p][row[p] * HEIGHT + k] != 0xa5)
++                        fail |= 4;
++        }
++    }
++
++    if (fail)
++        printf("FAIL %s -> %s width %d:%s%s%s%s\n",
++               av_get_pix_fmt_name(src_fmt), av_get_pix_fmt_name(dst_fmt), w,
++               fail & 1 ? " pixels left unwritten" : "",
++               fail & 2 ? " pixels differ from a wider picture" : "",
++               fail & 4 ? " written past the end" : "",
++               fail & 8 ? " conversion failed" : "");
++
++    av_freep(&src[0]);
++    for (p = 0; p < planes; p++) {
++        av_free(wide[p]);
++        av_free(tight[0][p]);
++        av_free(tight[1][p]);
++    }
++    return fail;
++}
++
++/*
++ * An argument limits the CPU features used, as in "mmx+mmxext", or "0" for
++ * the C code.
++ */
++int main(int argc, char **argv)
++{
++    AVLFG lfg;
++    int s, d, w, failures = 0;
++
++    av_log_set_level(AV_LOG_ERROR);
++    if (argc > 1) {
++        unsigned flags = 0;
++        if (av_parse_cpu_caps(&flags, argv[1]) < 0) {
++            fprintf(stderr, "unknown CPU features %s\n", argv[1]);
++            return 2;
++        }
++        av_force_cpu_flags(flags);
++    }
++    av_lfg_init(&lfg, 0xdeadbeef);
++
++    for (s = 0; s < FF_ARRAY_ELEMS(src_formats); s++) {
++        for (d = 0; d < FF_ARRAY_ELEMS(dst_formats); d++) {
++            int fail = 0;
++            for (w = 1; w <= 64; w++)
++                fail += check(src_formats[s], dst_formats[d], w, &lfg) != 0;
++            for (w = 0; w < FF_ARRAY_ELEMS(extra_widths); w++)
++                fail += check(src_formats[s], dst_formats[d], extra_widths[w],
++                              &lfg) != 0;
++            printf("%s -> %s: %s\n", av_get_pix_fmt_name(src_formats[s]),
++                   av_get_pix_fmt_name(dst_formats[d]),
++                   fail ? "FAIL" : "ok");
++            failures += fail;
++        }
++    }
++    return failures ? 1 : 0;
++}
+diff --git a/tests/fate/api.mak b/tests/fate/api.mak
+index 688fc0f..182a174 100644
+--- a/tests/fate/api.mak
++++ b/tests/fate/api.mak
+@@ -27,6 +27,17 @@ fate-api-threadmessage: $(APITESTSDIR)/api-threadmessage-test$(EXESUF)
+ fate-api-threadmessage: CMD = run $(APITESTSDIR)/api-threadmessage-test$(EXESUF) 3 10 30 50 2 20 40
+ fate-api-threadmessage: CMP = null
+ 
++FATE_API-$(CONFIG_SWSCALE) += fate-api-yuv2rgb-tail
++fate-api-yuv2rgb-tail: $(APITESTSDIR)/api-yuv2rgb-tail-test$(EXESUF)
++fate-api-yuv2rgb-tail: CMD = run $(APITESTSDIR)/api-yuv2rgb-tail-test$(EXESUF)
++fate-api-yuv2rgb-tail: CMP = null
 +
 +# the same with the C code only
-+FATE_LIBSWSCALE += fate-sws-yuv2rgb-tail-c
-+fate-sws-yuv2rgb-tail-c: libswscale/tests/yuv2rgb_tail$(EXESUF)
-+fate-sws-yuv2rgb-tail-c: CMD = run libswscale/tests/yuv2rgb_tail$(EXESUF) 0
-+fate-sws-yuv2rgb-tail-c: CMP = null
++FATE_API-$(CONFIG_SWSCALE) += fate-api-yuv2rgb-tail-c
++fate-api-yuv2rgb-tail-c: $(APITESTSDIR)/api-yuv2rgb-tail-test$(EXESUF)
++fate-api-yuv2rgb-tail-c: CMD = run $(APITESTSDIR)/api-yuv2rgb-tail-test$(EXESUF) 0
++fate-api-yuv2rgb-tail-c: CMP = null
 +
- SWS_SLICE_TEST-$(call DEMDEC, MATROSKA, VP9) += fate-sws-slice-yuv422-12bit-rgb48
- fate-sws-slice-yuv422-12bit-rgb48: CMD = run tools/scale_slice_test$(EXESUF) $(TARGET_SAMPLES)/vp9-test-vectors/vp93-2-20-12bit-yuv422.webm 150 100 rgb48
+ FATE_API_SAMPLES-$(CONFIG_AVFORMAT) += $(FATE_API_SAMPLES_LIBAVFORMAT-yes)
  
+ ifdef SAMPLES
 -- 
 2.56.1
 
