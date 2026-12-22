@@ -81,3 +81,32 @@ index 5646bdd..d2aa513 100644
 -- 
 2.52.0
 
+From 5a445b49be79525b781fb1ff12df8c30aa82fa8d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:14:53 -0600
+Subject: [PATCH] Haiku: do not check for updates by default
+
+calibre is installed and updated through the package manager, so its own
+"Update available" check (opt-out via --no-update-check) only offers a
+version the user cannot install from it. Make --no-update-check the
+default (haikuports#11265).
+---
+ src/calibre/gui2/main.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/calibre/gui2/main.py b/src/calibre/gui2/main.py
+index ccc3552..71a9b95 100644
+--- a/src/calibre/gui2/main.py
++++ b/src/calibre/gui2/main.py
+@@ -58,7 +58,7 @@ various URL based actions is in the User Manual.
+                       help=_('Start minimized to system tray.'))
+     parser.add_option('-v', '--verbose', default=0, action='count',
+                       help=_('Ignored, do not use. Present only for legacy reasons'))
+-    parser.add_option('--no-update-check', default=False, action='store_true',
++    parser.add_option('--no-update-check', default=True, action='store_true',
+             help=_('Do not check for updates'))
+     parser.add_option('--ignore-plugins', default=False, action='store_true',
+             help=_('Ignore custom plugins, useful if you installed a plugin'
+-- 
+2.56.1
+
