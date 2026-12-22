@@ -5,7 +5,7 @@ VCDs, and various streaming protocols."
 HOMEPAGE="https://www.videolan.org/vlc/"
 COPYRIGHT="1998-2026 VideoLAN"
 LICENSE="GNU GPL v2"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://download.videolan.org/pub/videolan/vlc/$portVersion/vlc-$portVersion.tar.xz"
 SOURCE_DIR="vlc-$portVersion"
 CHECKSUM_SHA256="e891cae6aa3ccda69bf94173d5105cbc55c7a7d9b1d21b9b21666e69eff3e7e0"
@@ -48,7 +48,7 @@ REQUIRES="
 	lib:libdvdcss$secondaryArchSuffix
 	lib:libdvdnav$secondaryArchSuffix
 	lib:libdvdread$secondaryArchSuffix
-#	lib:libebml$secondaryArchSuffix
+	lib:libebml$secondaryArchSuffix
 	lib:libenca$secondaryArchSuffix
 	lib:libfaad$secondaryArchSuffix
 	lib:libflac$secondaryArchSuffix
@@ -63,7 +63,7 @@ REQUIRES="
 	lib:libjpeg$secondaryArchSuffix
 	lib:liblua$secondaryArchSuffix
 	lib:libmad$secondaryArchSuffix
-#	lib:libmatroska$secondaryArchSuffix
+	lib:libmatroska$secondaryArchSuffix
 #	lib:libmodplug$secondaryArchSuffix
 	lib:libmpcdec$secondaryArchSuffix
 	lib:libmpeg2$secondaryArchSuffix
@@ -118,7 +118,7 @@ BUILD_REQUIRES="
 	devel:libdvdcss$secondaryArchSuffix
 	devel:libdvdnav$secondaryArchSuffix
 	devel:libdvdread$secondaryArchSuffix
-#	devel:libebml$secondaryArchSuffix
+	devel:libebml$secondaryArchSuffix
 	devel:libenca$secondaryArchSuffix
 	devel:libfaad$secondaryArchSuffix
 	devel:libflac$secondaryArchSuffix
@@ -132,7 +132,7 @@ BUILD_REQUIRES="
 	devel:libjpeg$secondaryArchSuffix
 	devel:liblua$secondaryArchSuffix >= 5.2
 	devel:libmad$secondaryArchSuffix
-#	devel:libmatroska$secondaryArchSuffix
+	devel:libmatroska$secondaryArchSuffix
 #	devel:libmodplug$secondaryArchSuffix
 	devel:libmpcdec$secondaryArchSuffix
 	devel:libmpeg2$secondaryArchSuffix

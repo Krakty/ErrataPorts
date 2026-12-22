@@ -2256,3 +2256,46 @@ index 36aaa9d..0ac6b4f 100644
 -- 
 2.52.0
 
+From 29e5829ff1600d784803eae522838a7b4a70f1f3 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 21:16:52 +0000
+Subject: [PATCH] mkv: define the old libebml integer type names on Haiku
+
+The HaikuPorts libebml 1.4.4 carries the upstream change to <cstdint>
+types and no longer defines uint64, int16 etc., which the Matroska demuxer
+still uses: it did not build, so the recipe had disabled it and .mkv files
+went to the avformat demuxer, whose SubRip tracks VLC cannot decode
+(haikuports#11359).
+---
+ modules/demux/mkv/mkv.hpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/modules/demux/mkv/mkv.hpp b/modules/demux/mkv/mkv.hpp
+index 8497d08..63fd3df 100644
+--- a/modules/demux/mkv/mkv.hpp
++++ b/modules/demux/mkv/mkv.hpp
+@@ -55,6 +55,21 @@
+ #include <map>
+ #include <stdexcept>
+ 
++#ifdef __HAIKU__
++/* The HaikuPorts libebml uses <cstdint> types and no longer defines the old
++ * libebml integer type names this demuxer uses. Define them as Haiku's
++ * SupportDefs.h does, so that both can be included together. */
++#include <config/types.h>
++typedef __haiku_int8 int8;
++typedef __haiku_uint8 uint8;
++typedef __haiku_int16 int16;
++typedef __haiku_uint16 uint16;
++typedef __haiku_int32 int32;
++typedef __haiku_uint32 uint32;
++typedef __haiku_int64 int64;
++typedef __haiku_uint64 uint64;
++#endif
++
+ /* libebml and matroska */
+ #include "ebml/EbmlHead.h"
+ #include "ebml/EbmlSubHead.h"
+-- 
+2.54.0
+
