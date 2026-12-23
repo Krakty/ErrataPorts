@@ -3,10 +3,16 @@ DESCRIPTION="npm is a JavaScript package manager for Nodejs."
 HOMEPAGE="https://npmjs.com"
 COPYRIGHT="2016-present, npm, Inc. and Contributors"
 LICENSE="BSD (2-clause)"
-REVISION="1"
-SOURCE_URI="https://github.com/npm/cli/archive/v$portVersion.tar.gz"
-SOURCE_DIR="cli-$portVersion"
-CHECKSUM_SHA256="6b19afc5ba4bf92108ec366feaf82107fc137274c42158588b2cf9117bc870dc"
+REVISION="3"
+# The release tarball npm publishes to its registry: the "npm pack" output
+# of the release, with the built man pages and docs and all 68 runtime
+# dependencies bundled. Building from the GitHub archive instead needs
+# "scripts/resetdeps.js", which downloads ~1040 development packages from
+# the registry; the haikuporter chroot has no network (no DNS).
+SOURCE_URI="https://registry.npmjs.org/npm/-/npm-$portVersion.tgz"
+SOURCE_DIR="package"
+CHECKSUM_SHA256="5cd1e5ab971ea6333f910bc2d50700167c5ef4e66da279b2a3efc874c6b116e4"
+ADDITIONAL_FILES="global-install.sh"
 
 ARCHITECTURES="x86_64 !x86_gcc2"
 
@@ -20,24 +26,42 @@ REQUIRES="
 	"
 
 BUILD_PREREQUIRES="
-	cmd:git
 	cmd:node >= 20
 	"
 
 BUILD()
 {
-	node scripts/resetdeps.js
-	node . run build -w docs
+	# nothing to build: the registry tarball is the built release
+	true
 }
 
 INSTALL()
 {
-	node . install -g --prefix="$prefix" "$(node . pack --ignore-scripts | tail -1)"
+	# offline: every dependency is bundled in the tarball
+	export npm_config_cache="$(pwd)/../npm-cache"
+	node . install -g --offline --no-audit --no-fund --prefix="$prefix" \
+		"$(node . pack --offline --ignore-scripts | tail -1)"
+
+	# The default global prefix is the one npm was installed to, which is
+	# the read-only packagefs: "npm install -g" failed with ENOENT on
+	# /boot/system/lib/node_modules. Use the user's non-packaged directory
+	# instead (its bin is in the default PATH). npm expands ${HOME} itself.
+	echo 'prefix=${HOME}/config/non-packaged' \
+		> "$prefix/lib/node_modules/npm/npmrc"
 }
 
 TEST()
 {
-	# Suites:   ​2 failed​, ​100 passed​, ​102 of 102 completed​
-	# Asserts:  ​​​5 failed​, ​4656 passed​, ​6 skip​, ​of 46
-	node . run test --ignore-scripts
+	# The upstream suite needs ~1000 development packages from the registry
+	# and is not in the release tarball. Offline smoke test instead: the
+	# version, and additional-files/global-install.sh (haikuports#13741) against a
+	# throw-away prefix.
+	test "$(node . --version)" = "$portVersion"
+	tmp="$(pwd)/../npm-test"
+	rm -rf "$tmp"
+	mkdir -p "$tmp/bin" "$tmp/home" "$tmp/prefix"
+	ln -s "$(pwd)/bin/npm-cli.js" "$tmp/bin/npm"
+	HOME="$tmp/home" PATH="$tmp/bin:$PATH" npm_config_offline=true \
+		npm_config_cache="$tmp/cache" npm_config_prefix="$tmp/prefix" \
+		sh "$portDir/additional-files/global-install.sh"
 }
