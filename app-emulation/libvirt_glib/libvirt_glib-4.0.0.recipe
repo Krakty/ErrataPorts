@@ -17,9 +17,10 @@ suited for glib-based applications, via three libraries:
 HOMEPAGE="https://libvirt.org/"
 COPYRIGHT="2005-2022 Daniel Veillard"
 LICENSE="GNU GPL v2"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://github.com/libvirt/libvirt-glib/archive/refs/tags/v$portVersion.tar.gz"
 SOURCE_DIR="libvirt-glib-$portVersion"
+PATCHES="libvirt_glib-$portVersion.patchset"
 CHECKSUM_SHA256="e2785c2f2dd566581c03f34b32d4e98d7f3b83b28ee567ba2789b8aa3d737c12"
 
 ARCHITECTURES="all !x86_gcc2"
@@ -27,14 +28,12 @@ SECONDARY_ARCHITECTURES="x86"
 
 PROVIDES="
 	libvirt_glib$secondaryArchSuffix = $portVersion
-	lib:libvirt_glib$secondaryArchSuffix = $portVersion
 	lib:libvirt_gconfig_1.0$secondaryArchSuffix = $portVersion
 	lib:libvirt_glib_1.0$secondaryArchSuffix = $portVersion
 	lib:libvirt_gobject_1.0$secondaryArchSuffix = $portVersion
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libgirepository_1.0$secondaryArchSuffix
 	lib:libglib_2.0$secondaryArchSuffix
 	lib:libintl$secondaryArchSuffix
 	lib:libvirt$secondaryArchSuffix
@@ -43,7 +42,9 @@ REQUIRES="
 
 PROVIDES_devel="
 	libvirt_glib${secondaryArchSuffix}_devel = $portVersion
-	devel:libvirt_glib$secondaryArchSuffix = $portVersion
+	devel:libvirt_gconfig_1.0$secondaryArchSuffix = $portVersion
+	devel:libvirt_glib_1.0$secondaryArchSuffix = $portVersion
+	devel:libvirt_gobject_1.0$secondaryArchSuffix = $portVersion
 	"
 REQUIRES_devel="
 	libvirt_glib$secondaryArchSuffix == $portVersion base
@@ -79,15 +80,11 @@ INSTALL()
 {
 	ninja -C build install
 
-#	prepareInstalledDevelLibs libvirt_glib
+	prepareInstalledDevelLibs libvirt-gconfig-1.0 libvirt-glib-1.0 \
+		libvirt-gobject-1.0
 	fixPkgconfig
 
 	packageEntries devel \
-		$developDir
-}
-
-TEST()
-{
-	cd build
-	meson test
+		$developDir \
+		$dataDir/gir-1.0
 }

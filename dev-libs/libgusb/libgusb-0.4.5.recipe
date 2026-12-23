@@ -77,7 +77,9 @@ INSTALL()
 	fixPkgconfig
 
 	packageEntries devel \
-		$developDir
+		$developDir \
+		$dataDir/gir-1.0 \
+		$dataDir/vala
 }
 
 TEST()
