@@ -56,7 +56,7 @@ TEST()
 {
 	# a wheel is a zip file python can import from
 	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
-		PYTHONPATH="$PWD/" \
+		PYTHONPATH="$PWD/configobj-5.0.9-py2.py3-none-any.whl" \
 			python$pythonVersion -c "from configobj import ConfigObj; c = ConfigObj(['[a]', 'b = 1']); assert c['a']['b'] == '1'"
 	done
 }
