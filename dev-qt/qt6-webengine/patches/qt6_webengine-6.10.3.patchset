@@ -10,7 +10,6 @@ webengine_precompiled_headers). The PartitionAlloc kPoolMaxSize hunk was
 re-applied by hand.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  cmake/Functions.cmake                         |  16 +-
  cmake/QtConfigureHelpers.cmake                |   4 +-
@@ -30583,7 +30582,6 @@ GCC is accepted, Vulkan and D-Bus are off, and the host toolchain template
 loses the FreeBSD ports flag placeholders.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  cmake/Functions.cmake          |  2 +-
  cmake/QtToolchainHelpers.cmake |  8 +++++---
@@ -30824,7 +30822,6 @@ Haiku, links nasm with libbsd, and fixes the devtools terser worker count
 (node os.cpus() is empty on Haiku).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/build/build_config.h    | 15 ++++++++++++--
  .../chromium/build/config/BUILDCONFIG.gn      | 15 +++++++++++---
@@ -31215,7 +31212,6 @@ stub file watchers (no EVFILT_VNODE), clock, fd and stat fixes, and
 __declspec export-style tests skipped (Haiku GCC predefines __declspec).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/base/BUILD.gn           |  37 ++++-
  .../src/partition_alloc/build_config.h        |  14 +-
@@ -32301,7 +32297,6 @@ register extraction from struct vregs, no WebAssembly trap handler, and
 export-style tests skipped.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/v8/BUILD.gn             | 13 +++--
  src/3rdparty/chromium/v8/include/v8config.h   |  5 ++
@@ -32482,7 +32477,6 @@ scheduling, and Haiku platform detection in Skia, ANGLE (EGL path), Dawn and
 the Vulkan loader.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../third_party/angle/src/common/platform.h   |    7 +-
  .../chromium/third_party/dav1d/BUILD.gn       |    3 +-
@@ -40540,7 +40534,6 @@ libsync or USB service; Haiku memory metrics from area_info; misc platform
 guards.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../metrics/drive_metrics_provider_linux.cc   |  3 ++
  .../update_client/update_query_params.cc      |  2 +
@@ -41191,7 +41184,6 @@ Subject: [PATCH 08/17] Haiku: run without the Chromium sandbox
 Haiku has no seccomp, namespaces or setuid sandbox helper.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/core/web_engine_context.cpp | 4 ++++
  1 file changed, 4 insertions(+)
@@ -41226,7 +41218,6 @@ compositing on Haiku. Rasterization, canvas and WebGL still run on the
 GPU (ANGLE on the system EGL).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/core/web_engine_context.cpp | 9 +++++++++
  1 file changed, 9 insertions(+)
@@ -41269,7 +41260,6 @@ glEGLImageTargetTexture2DOES. Software compositing stays for Qt on OSMesa
 and for another --use-gl.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../compositor/native_skia_output_device.cpp  | 49 +++++++++++++++++++
  .../compositor/native_skia_output_device.h    |  9 ++++
@@ -41479,7 +41469,6 @@ platform display is a separate one, with its own screen. Use the default
 display, which Qt uses.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/core/ozone/gl_ozone_qt.cpp | 4 ++++
  1 file changed, 4 insertions(+)
@@ -41515,7 +41504,6 @@ references with initial-exec TLS, so Chromium's executables link with
 -pie like on the other platforms.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/build/config/gcc/BUILD.gn | 9 +--------
  1 file changed, 1 insertion(+), 8 deletions(-)
@@ -41553,7 +41541,6 @@ node's os.cpus() reports the CPUs on Haiku now (libuv), so the terser
 plugin's worker pool no longer needs a fallback.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../src/node_modules/@rollup/plugin-terser/dist/cjs/index.js    | 2 +-
  .../src/node_modules/@rollup/plugin-terser/dist/es/index.js     | 2 +-
@@ -41613,7 +41600,6 @@ Based on the Qt 5.15 Haiku port by Gerasim Troeglazov, rewritten for
 Chromium 134's media/audio interfaces.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/media/audio/BUILD.gn    |  19 +-
  .../audio/haiku/audio_input_stream_haiku.cc   | 432 ++++++++++++++++++
@@ -42823,7 +42809,6 @@ form <add-on>:<flavor>. New capture API value HAIKU_MEDIA_KIT (mojom
 MinVersion 2).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/3rdparty/chromium/media/capture/BUILD.gn  |  34 ++
  .../capture/mojom/video_capture_types.mojom   |   1 +
@@ -43897,7 +43882,6 @@ Needs FEATURE_webengine_printing_and_pdf, FEATURE_webengine_extensions
 (the PDF viewer is an extension) and FEATURE_qtpdf_build.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../third_party/pdfium/core/fxcrt/fx_memory_wrappers.h        | 4 ++--
  src/pdf/CMakeLists.txt                                        | 4 ++++
@@ -43955,7 +43939,6 @@ mallinfo and lseek64; marl page allocation via mmap; no memfd_create;
 vulkan.hpp's dynamic loader treats Haiku like other dlopen platforms.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  .../swiftshader/src/System/Linux/MemFd.cpp     |  2 +-
  src/core/CMakeLists.txt                        | 15 +++++++++++++--
