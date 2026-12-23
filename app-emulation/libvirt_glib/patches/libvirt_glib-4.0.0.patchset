@@ -1,0 +1,43 @@
+From 5f9d7a18514272f2f4fe261990eb87fc3d25b956 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 01:54:32 +0000
+Subject: libvirt-gconfig: take libxml2 errors as const xmlError *
+
+Since libxml2 2.12 xmlStructuredErrorFunc takes a const xmlError * and
+xmlGetLastError() returns one. With GCC 14 and later the old xmlErrorPtr
+handler is an incompatible pointer type and the build stops in
+gvir_config_object_validate().
+---
+ libvirt-gconfig/libvirt-gconfig-helpers.c | 2 +-
+ libvirt-gconfig/libvirt-gconfig-object.c  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/libvirt-gconfig/libvirt-gconfig-helpers.c b/libvirt-gconfig/libvirt-gconfig-helpers.c
+index e8f9664..37075e3 100644
+--- a/libvirt-gconfig/libvirt-gconfig-helpers.c
++++ b/libvirt-gconfig/libvirt-gconfig-helpers.c
+@@ -41,7 +41,7 @@ static GError *gvir_config_error_new_literal(GQuark domain,
+                                              gint code,
+                                              const gchar *message)
+ {
+-    xmlErrorPtr xerr = xmlGetLastError();
++    const xmlError *xerr = xmlGetLastError();
+ 
+     if (!xerr)
+         return NULL;
+diff --git a/libvirt-gconfig/libvirt-gconfig-object.c b/libvirt-gconfig/libvirt-gconfig-object.c
+index eb8763e..48bdc8d 100644
+--- a/libvirt-gconfig/libvirt-gconfig-object.c
++++ b/libvirt-gconfig/libvirt-gconfig-object.c
+@@ -59,7 +59,7 @@ static void gvir_xml_generic_error_nop(void *userData G_GNUC_UNUSED,
+ }
+ 
+ static void gvir_xml_structured_error_nop(void *userData G_GNUC_UNUSED,
+-                                          xmlErrorPtr error G_GNUC_UNUSED)
++                                          const xmlError *error G_GNUC_UNUSED)
+ {
+ }
+ 
+-- 
+2.56.0
+
