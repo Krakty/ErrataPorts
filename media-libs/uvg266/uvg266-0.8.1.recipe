@@ -75,12 +75,11 @@ INSTALL()
 
 TEST()
 {
-	# upstream unit tests (SAD, DCT, intra, MTS, ...). The other ctest
-	# entries are shell scripts that generate their input with ffmpeg and
-	# check the output with DecoderAppStatic, the VTM reference decoder,
-	# which has no port: they cannot run here.
-	cd build
-	ctest --output-on-failure -R '^Test_uvg266$'
+	# Nothing of the upstream test suite can run here. The unit tests need
+	# the "greatest" header, a git submodule that the release tarball does
+	# not contain, so they are not built. The script tests generate their
+	# input with ffmpeg and check the output with DecoderAppStatic, the VTM
+	# reference decoder, which has no port.
 	# encode a generated clip with the freshly built encoder
 	cd $sourceDir
 	LIBRARY_PATH="$sourceDir/build:$LIBRARY_PATH" \
