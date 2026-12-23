@@ -134,7 +134,6 @@ one.  It uses the public API only, so it links against shared libraries
 too.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 Signed-off-by: Thomas Lindell <tlindell@gmail.com>
 ---
  libswscale/swscale_internal.h     |   2 +
