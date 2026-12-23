@@ -161,3 +161,52 @@ index e0430cb..8366d25 100644
 -- 
 2.47.3
 
+
+From f9657a0cdbee8bd75652719ae8d11aca108399f5 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 00:59:48 -0600
+Subject: [PATCH] HGL: tell the EGL driver which view is swapping
+
+BGLView::Renderer::SwapBuffers() records its view in a thread-local
+for the duration of eglSwapBuffers(), and renkuSwappingView() returns
+it. Mesa's Haiku EGL driver on RenkuOS uses it to hand the back buffer
+of that view to app_server as a shared GPU surface instead of copying
+it into a bitmap. A driver that does not look for the symbol is not
+affected.
+
+This is build/scripts/gpu-compositor/libglvnd-1.7.0-5.patch of the
+RenkuOS source tree, unchanged.
+
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/HGL/GLView.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/HGL/GLView.cpp b/src/HGL/GLView.cpp
+index 8366d25..85b6132 100644
+--- a/src/HGL/GLView.cpp
++++ b/src/HGL/GLView.cpp
+@@ -281,9 +281,19 @@ BGLView::Renderer::~Renderer()
+     }
+ }
+ 
++static thread_local BView* sSwappingView;
++
++extern "C" __attribute__((visibility("default"))) BView*
++renkuSwappingView()
++{
++    return sSwappingView;
++}
++
+ void BGLView::Renderer::SwapBuffers()
+ {
++    sSwappingView = view;
+     display->eglSwapBuffers(display->eglDpy, eglSurf);
++    sSwappingView = NULL;
+ }
+ 
+ // #pragma mark -
+-- 
+2.56.1
+
