@@ -34,6 +34,7 @@ SOURCE_URI_3="http://ftp.gnome.org/pub/GNOME/sources/gobject-introspection/${PAC
 CHECKSUM_SHA256_3="920d1a3fcedeadc32acff95c2e203b319039dd4b4a08dd1a2dfd283d19c0b9ae"
 SOURCE_DIR_3="gobject-introspection-$PACKAGE_VERSION_gi"
 PATCHES_3="glib2-$portVersion-source3.patchset"
+ADDITIONAL_FILES="haiku-tests"
 
 ARCHITECTURES="all !x86_gcc2"
 SECONDARY_ARCHITECTURES="x86"
@@ -365,17 +366,27 @@ TEST()
 	# The whole suite is not run here (on Haiku it had about 31 failures and
 	# timeouts unrelated to these tests).  Run GLib's own tests for the Haiku
 	# file monitor and the system data/config dirs, then the standalone tests
-	# from additional-files and tests against the built libraries.
+	# from additional-files against the built libraries.
 	cd $sourceDir
 	export PATH="$prefix/bin:$PATH:$commandBinDir"
 	export LD_LIBRARY_PATH="$prefix/lib:$LD_LIBRARY_PATH"
-	meson configure build -D tests=true
+	# Not "meson configure": haikuporter's meson wrapper only passes setup,
+	# compile, install and test through.  The introspection tools are in the
+	# gobject_introspection packages by now and the tests do not need them.
+	meson setup --reconfigure --buildtype=debugoptimized \
+		-D tests=true -D introspection=disabled build
 	meson compile -C build \
 		gio/tests/testfilemonitor \
 		glib/tests/utils-unisolated \
 		glib/tests/utils-isolated
 	meson test --no-rebuild -C build --print-errorlogs \
-		testfilemonitor utils-unisolated utils-isolated
+		utils-unisolated utils-isolated
+	# /monitor/dir-not-existent is skipped: the backend waits for a missing
+	# directory with BPathMonitor, and BPathMonitor delivers no notifications
+	# inside haikuporter's chroot (seen with a test program that uses nothing
+	# but BPathMonitor).  Outside the chroot the test passes.
+	meson test --no-rebuild -C build --print-errorlogs \
+		--test-args='-s /monitor/dir-not-existent' testfilemonitor
 
 	local testDir=$sourceDir/build/haiku-tests
 	local builtLibs=$sourceDir/build/gio:$sourceDir/build/glib
@@ -393,7 +404,7 @@ TEST()
 	LIBRARY_PATH=$builtLibs $testDir/haiku-data-dirs --env
 
 	# HaikuPorts issue 2355: the user cache dir, by default and overridden.
-	gcc $portDir/tests/user-cache-dir-test.c -o $testDir/user-cache-dir-test \
+	gcc $portDir/additional-files/haiku-tests/user-cache-dir-test.c -o $testDir/user-cache-dir-test \
 		$(PKG_CONFIG_PATH=$sourceDir/build/meson-uninstalled \
 			pkg-config --cflags --libs glib-2.0) -lbe
 	LIBRARY_PATH=$builtLibs \
