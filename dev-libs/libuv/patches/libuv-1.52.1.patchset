@@ -331,7 +331,6 @@ Subject: [PATCH 1/3] Haiku: process title, IPv6-only sockets, error codes
   negative on Haiku, and UV__ERR() does not negate them.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  CMakeLists.txt   | 2 +-
  Makefile.am      | 2 +-
@@ -438,7 +437,6 @@ Subject: [PATCH 2/3] Haiku: tests for what Haiku and its file system do not
 * IPv6 sockets are IPv6-only, as on OpenBSD (udp_dual_stack).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  test/test-embed.c      |  6 ++++--
  test/test-fs.c         | 33 ++++++++++++++++++++++++++++++++-
@@ -613,7 +611,6 @@ On Haiku, report POLLHUP as UV_DISCONNECT when it was asked for. Haiku
 reports POLLHUP once the connection is closed in both directions.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/unix/poll.c | 7 +++++++
  1 file changed, 7 insertions(+)
