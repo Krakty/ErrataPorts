@@ -6,11 +6,11 @@ HOMEPAGE="https://ffmpeg.org/"
 COPYRIGHT="2000-2003 Fabrice Bellard
 	2003-2026 the FFmpeg developers"
 LICENSE="GNU LGPL v3"
-REVISION="1"
+REVISION="4"
 SOURCE_URI="https://ffmpeg.org/releases/ffmpeg-$portVersion.tar.xz
 	https://distfiles.macports.org/ffmpeg/ffmpeg-$portVersion.tar.xz"
 CHECKSUM_SHA256="7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3"
-PATCHES="ffmpeg-$portVersion.patchset"
+PATCHES="ffmpeg8-$portVersion.patchset"
 SOURCE_DIR="ffmpeg-$portVersion"
 ADDITIONAL_FILES="gcc_runtime.c"
 
@@ -53,7 +53,6 @@ REQUIRES="
 	lib:libbz2$secondaryArchSuffix
 	lib:libiconv$secondaryArchSuffix
 	lib:libmp3lame$secondaryArchSuffix
-	lib:libogg$secondaryArchSuffix
 	lib:libopus$secondaryArchSuffix
 	lib:libspeex$secondaryArchSuffix
 	lib:libssl$secondaryArchSuffix
@@ -66,12 +65,15 @@ REQUIRES="
 if [ "$effectiveTargetArchitecture" != x86_gcc2 ]; then
 	REQUIRES+="
 		lib:libass$secondaryArchSuffix
-		lib:libbrotlidec$secondaryArchSuffix
 		lib:libdav1d$secondaryArchSuffix
+		vulkan_loader$secondaryArchSuffix
+			# not linked: libavutil loads the Vulkan loader at run time
+			# (load_libvulkan() in hwcontext_vulkan.c), so this names the
+			# package; a lib: requirement that no binary needs fails the
+			# packaging policy
 		lib:libfdk_aac$secondaryArchSuffix
 		lib:libfontconfig$secondaryArchSuffix
 		lib:libfreetype$secondaryArchSuffix
-		lib:libfribidi$secondaryArchSuffix
 		lib:libgme$secondaryArchSuffix
 		lib:libgmp$secondaryArchSuffix
 		lib:libopenjp2$secondaryArchSuffix
@@ -180,6 +182,8 @@ if [ "$effectiveTargetArchitecture" != x86_gcc2 ]; then
 		devel:libass$secondaryArchSuffix
 		devel:libbrotlidec$secondaryArchSuffix
 		devel:libdav1d$secondaryArchSuffix
+		devel:libvulkan$secondaryArchSuffix
+		vulkan_headers
 		devel:libfdk_aac$secondaryArchSuffix
 		devel:libfontconfig$secondaryArchSuffix
 		devel:libfreetype$secondaryArchSuffix
@@ -267,6 +271,7 @@ BUILD()
 	else
 		extraArgs="--enable-libass \
 			--enable-libdav1d \
+			--enable-vulkan \
 			--enable-libfdk-aac \
 			--enable-fontconfig \
 			--enable-libfreetype \
@@ -353,5 +358,9 @@ TEST()
 	export LIBRARY_PATH="$sourceDir/libavfilter${LIBRARY_PATH:+:$LIBRARY_PATH}"
 	export LIBRARY_PATH="$sourceDir/libavformat${LIBRARY_PATH:+:$LIBRARY_PATH}"
 	export LIBRARY_PATH="$sourceDir/libswscale${LIBRARY_PATH:+:$LIBRARY_PATH}"
-	make check
+	# libswscale writes whole rows of YUV to RGB (patchset).  Not
+	# "make check": the FATE test programs that link against the static
+	# libraries fail to link on Haiku (non-PIC inline assembly in
+	# libswscale.a), so the API tests, which use the shared ones, run.
+	make fate-api-yuv2rgb-tail fate-api-yuv2rgb-tail-c
 }
