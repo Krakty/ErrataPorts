@@ -25,7 +25,6 @@ loop through the notify socket.
 Assisted-by: claude-opus-5-5
 Signed-off-by: Ian <idumych@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PoWUVNAjBS5LqoUC1otv9w
 ---
  src/drivers/driver_haiku_events.cpp         | 13 ++++++---
  wpa_supplicant/wpa_gui-haiku/main_haiku.cpp | 30 +++++++++++++++++++++
@@ -133,7 +132,6 @@ now counts as successful.
 Assisted-by: claude-opus-5-5
 Signed-off-by: Ian <idumych@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PoWUVNAjBS5LqoUC1otv9w
 ---
  wpa_supplicant/wpa_gui-haiku/main_haiku.cpp | 13 +++++++++++--
  1 file changed, 11 insertions(+), 2 deletions(-)
@@ -189,7 +187,6 @@ connected or busy connecting, no longer starts over: it only waits for
 Assisted-by: claude-opus-5-5
 Signed-off-by: Ian <idumych@gmail.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PoWUVNAjBS5LqoUC1otv9w
 ---
  wpa_supplicant/wpa_gui-haiku/main_haiku.cpp | 85 +++++++++++++++++++++
  1 file changed, 85 insertions(+)
