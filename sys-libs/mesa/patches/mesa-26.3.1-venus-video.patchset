@@ -20,7 +20,6 @@ renderer has them (needs the RenkuOS venus-protocol with video support).
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/virtio/vulkan/meson.build          |   1 +
  src/virtio/vulkan/vn_command_buffer.c  |  32 +++-
@@ -534,7 +533,6 @@ in the driver.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/virtio/vulkan/vn_video.c | 29 +++++++++++++++++++++++++++++
  1 file changed, 29 insertions(+)
@@ -623,7 +621,6 @@ conformance suite give the same results as before.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 Signed-off-by: Thomas Lindell <tlindell@gmail.com>
 ---
  src/virtio/vulkan/vn_sync.c | 50 +++++++++++++++++++++++++++++++++----

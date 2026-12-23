@@ -145,7 +145,6 @@ and AV1 decode extensions and VK_KHR_video_maintenance1.
 - Video session commands go to vn_protocol_*_video_session.h.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  meson.build                           |    2 +
  vkxml.py                              |   31 +-
@@ -2448,7 +2447,6 @@ Subject: [PATCH 5/8] split video session parameters into their own protocol
  header
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  meson.build    | 1 +
  vn_protocol.py | 7 ++++++-
@@ -2500,7 +2498,6 @@ generated defines headers, and fail generation when an id in 900-999
 falls outside the local block.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  templates/driver_defines.h            | 17 +++++++++++++++++
  templates/renderer_defines.h          | 17 +++++++++++++++++
@@ -2629,7 +2626,6 @@ the Mesa runtime zero-fills).  With the member required, venus turned
 that into a fatal decode error.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  xmls/video.xml | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)
@@ -2659,7 +2655,6 @@ Subject: [PATCH 8/8] video.xml: mark the AV1 color config change as a local
  deviation
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  xmls/video.xml | 9 ++++++++-
  1 file changed, 8 insertions(+), 1 deletion(-)
