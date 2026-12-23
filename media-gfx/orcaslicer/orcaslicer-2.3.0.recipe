@@ -233,6 +233,8 @@ BUILD()
 	cmake --build deps/build/release
 
 	# build OrcaSlicer
+	# -Wno-template-body: GCC 15 rejects names it cannot find in templates that are never
+	# instantiated (CGAL 5.4, the bundled Eigen)
 	cmake -S . -B _build \
 		-G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -241,7 +243,7 @@ BUILD()
 		-DSLIC3R_STATIC=0 \
 		-DSLIC3R_GTK=3 \
 		-DORCA_TOOLS=ON \
-		-DCMAKE_CXX_FLAGS="-fuse-ld=lld -Wl,--no-keep-memory -Wl,--undefined-version"
+		-DCMAKE_CXX_FLAGS="-Wno-template-body -fuse-ld=lld -Wl,--no-keep-memory -Wl,--undefined-version"
 
 	cmake --build _build $jobArgs
 	
@@ -276,7 +278,9 @@ BUILD()
 	cd $sourceDir3
 	mkdir -p build
 	export PKG_CONFIG_PATH=$sourceDir2/build/install/lib/pkgconfig:$PKG_CONFIG_PATH
-	meson build \
+	# meson pulls in python3.14 as python3; mesa needs the one with mako_python310
+	printf "[binaries]\npython = '/boot/system/bin/python3.10'\npython3 = '/boot/system/bin/python3.10'\n" > python310.ini
+	meson build --native-file python310.ini \
 		--buildtype=release \
 		--prefix=$sourceDir3/build/install \
 		-Dplatforms=wayland \

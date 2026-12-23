@@ -1404,3 +1404,32 @@ index 1161a1c..9bf2b5b 100644
 -- 
 2.48.1
 
+From b3c20d8ca5d89f5188d0a2108127288122d15bb9 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 16:27:42 -0600
+Subject: [PATCH] deps: GMP: compile the C code as C17
+
+The configure script of GMP 6.2.1 tests the compiler with a program that
+calls a function declared without a prototype. GCC 15 compiles C as C23,
+where that declaration takes no arguments, and configure stops with
+"could not find a working compiler".
+---
+ deps/GMP/GMP.cmake | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/deps/GMP/GMP.cmake b/deps/GMP/GMP.cmake
+index 4f79a65..59208fa 100644
+--- a/deps/GMP/GMP.cmake
++++ b/deps/GMP/GMP.cmake
+@@ -60,7 +60,7 @@ else ()
+         URL_HASH SHA256=eae9326beb4158c386e39a356818031bd28f3124cf915f8c5b1dc4c7a36b4d7c
+         DOWNLOAD_DIR ${DEP_DOWNLOAD_DIR}/GMP
+         BUILD_IN_SOURCE ON 
+-        CONFIGURE_COMMAND  env "CFLAGS=${_gmp_ccflags}" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --enable-shared=no --enable-cxx=yes --enable-static=yes "--prefix=${DESTDIR}" ${_gmp_build_tgt}
++        CONFIGURE_COMMAND  env "CFLAGS=${_gmp_ccflags} -std=gnu17" "CXXFLAGS=${_gmp_ccflags}" ./configure ${_cross_compile_arg} --enable-shared=no --enable-cxx=yes --enable-static=yes "--prefix=${DESTDIR}" ${_gmp_build_tgt}
+         BUILD_COMMAND     make -j
+         INSTALL_COMMAND   make install
+     )
+-- 
+2.56.1
+
