@@ -78,10 +78,8 @@ TEST()
 	# Build the CUnit test suite against BCUnit through a small shim: the
 	# CUnit headers map to BCUnit's, and -lcunit to -lbcunit.
 	mkdir -p cunit-shim/include/CUnit cunit-shim/lib
-	for header in CUnit Basic; do
-		echo "#include <BCUnit/$header.h>" \
-			> cunit-shim/include/CUnit/$header.h
-	done
+	echo "#include <BCUnit/BCUnit.h>" > cunit-shim/include/CUnit/CUnit.h
+	echo "#include <BCUnit/Basic.h>" > cunit-shim/include/CUnit/Basic.h
 	ln -sf "$(finddir B_SYSTEM_DEVELOP_DIRECTORY)/lib$secondaryArchSubDir/libbcunit.so" \
 		cunit-shim/lib/libcunit.so
 
