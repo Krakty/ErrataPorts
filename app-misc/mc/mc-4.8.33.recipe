@@ -54,14 +54,15 @@ REQUIRES="
 	lib:libssh2$secondaryArchSuffix
 	"
 
+# libssh2.pc names libcrypto and zlib in Requires.private: without the .pc
+# files of those two, pkg-config reports libssh2 itself as missing and mc is
+# built without sftp.
 BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
 	devel:libglib_2.0$secondaryArchSuffix >= 0.38
 	devel:libintl$secondaryArchSuffix
 	devel:libslang$secondaryArchSuffix
 	devel:libssh2$secondaryArchSuffix
-	# libssh2.pc has "Requires.private: libcrypto,zlib": without their .pc
-	# files pkg-config reports libssh2 as missing and sftp is left out.
 	devel:libcrypto$secondaryArchSuffix
 	devel:libz$secondaryArchSuffix
 	"
