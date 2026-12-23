@@ -1,0 +1,1197 @@
+From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:06:06 -0600
+Subject: [PATCH 1/7] venus: support Vulkan Video decode
+
+Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
+VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
+renderer has them (needs the RenkuOS venus-protocol with video support).
+
+- vn_video.c: video sessions and session parameters.  Creation, memory
+  requirements, binding and parameter updates are synchronous so host
+  errors reach the application.
+- Video capability and format queries go to the renderer.
+- Queue family video and result status properties are cached with the
+  other queue family properties.
+- vkCmdBegin/End/ControlVideoCodingKHR and vkCmdDecodeVideoKHR.
+- Result status queries skip query feedback: decode-only queues cannot
+  run the feedback copies, so results come from the renderer.
+- VN_DEBUG=no_video hides video decode, for fallback testing.
+
+Generated-by: LLM
+---
+ src/virtio/vulkan/meson.build          |   1 +
+ src/virtio/vulkan/vn_command_buffer.c  |  32 +++-
+ src/virtio/vulkan/vn_common.c          |   1 +
+ src/virtio/vulkan/vn_common.h          |   1 +
+ src/virtio/vulkan/vn_physical_device.c |  39 +++++
+ src/virtio/vulkan/vn_physical_device.h |   3 +
+ src/virtio/vulkan/vn_query_pool.c      |   7 +
+ src/virtio/vulkan/vn_query_pool.h      |   4 +
+ src/virtio/vulkan/vn_video.c           | 212 +++++++++++++++++++++++++
+ src/virtio/vulkan/vn_video.h           |  27 ++++
+ 10 files changed, 326 insertions(+), 1 deletion(-)
+ create mode 100644 src/virtio/vulkan/vn_video.c
+ create mode 100644 src/virtio/vulkan/vn_video.h
+
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index 64d6f08..c735ce3 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -68,6 +68,7 @@ devenv.append('VK_DRIVER_FILES', _dev_icd.full_path())
+ 
+ libvn_files = files(
+   'vn_acceleration_structure.c',
++  'vn_video.c',
+   'vn_buffer.c',
+   'vn_command_buffer.c',
+   'vn_common.c',
+diff --git a/src/virtio/vulkan/vn_command_buffer.c b/src/virtio/vulkan/vn_command_buffer.c
+index 0567b6d..36b1e93 100644
+--- a/src/virtio/vulkan/vn_command_buffer.c
++++ b/src/virtio/vulkan/vn_command_buffer.c
+@@ -1728,6 +1728,36 @@ vn_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+    VN_CMD_ENQUEUE(vkCmdPipelineBarrier2, commandBuffer, pDependencyInfo);
+ }
+ 
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdBeginVideoCodingKHR(VkCommandBuffer commandBuffer,
++                          const VkVideoBeginCodingInfoKHR *pBeginInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdBeginVideoCodingKHR, commandBuffer, pBeginInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdEndVideoCodingKHR(VkCommandBuffer commandBuffer,
++                        const VkVideoEndCodingInfoKHR *pEndCodingInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdEndVideoCodingKHR, commandBuffer, pEndCodingInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdControlVideoCodingKHR(
++   VkCommandBuffer commandBuffer,
++   const VkVideoCodingControlInfoKHR *pCodingControlInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdControlVideoCodingKHR, commandBuffer,
++                  pCodingControlInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_CmdDecodeVideoKHR(VkCommandBuffer commandBuffer,
++                     const VkVideoDecodeInfoKHR *pDecodeInfo)
++{
++   VN_CMD_ENQUEUE(vkCmdDecodeVideoKHR, commandBuffer, pDecodeInfo);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ vn_CmdBeginQuery(VkCommandBuffer commandBuffer,
+                  VkQueryPool queryPool,
+@@ -1764,7 +1794,7 @@ vn_cmd_record_query(VkCommandBuffer cmd_handle,
+    struct vn_device *dev = vn_device_from_vk(cmd->base.vk.pool->base.device);
+    struct vn_query_pool *query_pool = vn_query_pool_from_handle(pool_handle);
+ 
+-   if (unlikely(VN_PERF(NO_QUERY_FEEDBACK)))
++   if (unlikely(VN_PERF(NO_QUERY_FEEDBACK)) || query_pool->no_feedback)
+       return;
+ 
+    if (unlikely(!query_pool->fb_buf)) {
+diff --git a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
+index 1288dad..2cb4f7f 100644
+--- a/src/virtio/vulkan/vn_common.c
++++ b/src/virtio/vulkan/vn_common.c
+@@ -37,6 +37,7 @@ static const struct debug_control vn_debug_options[] = {
+    { "mem_budget", VN_DEBUG_MEM_BUDGET },
+    { "no_desc_heap", VN_DEBUG_NO_DESC_HEAP },
+    { "no_drm_syncobj", VN_DEBUG_NO_DRM_SYNCOBJ },
++   { "no_video", VN_DEBUG_NO_VIDEO },
+    { NULL, 0 },
+    /* clang-format on */
+ };
+diff --git a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
+index be712a6..10c8ddc 100644
+--- a/src/virtio/vulkan/vn_common.h
++++ b/src/virtio/vulkan/vn_common.h
+@@ -135,6 +135,7 @@ enum vn_debug {
+    VN_DEBUG_MEM_BUDGET = 1ull << 11,
+    VN_DEBUG_NO_DESC_HEAP = 1ull << 12,
+    VN_DEBUG_NO_DRM_SYNCOBJ = 1ull << 13,
++   VN_DEBUG_NO_VIDEO = 1ull << 14,
+ };
+ 
+ enum vn_perf {
+diff --git a/src/virtio/vulkan/vn_physical_device.c b/src/virtio/vulkan/vn_physical_device.c
+index 1eb8ff7..a6805fe 100644
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -200,6 +200,7 @@ vn_physical_device_init_features(struct vn_physical_device *physical_dev)
+          shader_subgroup_uniform_control_flow;
+       VkPhysicalDeviceShaderUntypedPointersFeaturesKHR shader_untyped_pointers;
+       VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified_image_layouts;
++      VkPhysicalDeviceVideoMaintenance1FeaturesKHR video_maintenance1;
+       VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR
+          workgroup_memory_explicit_layout;
+ 
+@@ -384,6 +385,7 @@ vn_physical_device_init_features(struct vn_physical_device *physical_dev)
+    VN_ADD_PNEXT_EXT(feats2, SHADER_QUAD_CONTROL_FEATURES_KHR, local_feats.shader_quad_control, exts->KHR_shader_quad_control);
+    VN_ADD_PNEXT_EXT(feats2, SHADER_UNTYPED_POINTERS_FEATURES_KHR, local_feats.shader_untyped_pointers, exts->KHR_shader_untyped_pointers);
+    VN_ADD_PNEXT_EXT(feats2, UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR, local_feats.unified_image_layouts, exts->KHR_unified_image_layouts);
++   VN_ADD_PNEXT_EXT(feats2, VIDEO_MAINTENANCE_1_FEATURES_KHR, local_feats.video_maintenance1, exts->KHR_video_maintenance1 && supported_exts->KHR_video_maintenance1);
+    VN_ADD_PNEXT_EXT(feats2, WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR, local_feats.workgroup_memory_explicit_layout, exts->KHR_workgroup_memory_explicit_layout);
+ 
+    /* EXT */
+@@ -948,6 +950,10 @@ vn_physical_device_init_queue_family_properties(
+    VkQueueFamilyGlobalPriorityProperties *qfgpp = NULL;
+    VkQueueFamilyOwnershipTransferPropertiesKHR *qfotp = NULL;
+    VkQueueFamilyOptimalImageTransferGranularityPropertiesKHR *qfoitgp = NULL;
++   VkQueueFamilyVideoPropertiesKHR *qfvp = NULL;
++   VkQueueFamilyQueryResultStatusPropertiesKHR *qfqrsp = NULL;
++   const bool video =
++      physical_dev->base.vk.supported_extensions.KHR_video_queue;
+ 
+    VK_MULTIALLOC(ma);
+    vk_multialloc_add(&ma, &qfp, __typeof__(*qfp), count);
+@@ -957,6 +963,10 @@ vn_physical_device_init_queue_family_properties(
+       vk_multialloc_add(&ma, &qfotp, __typeof__(*qfotp), count);
+    if (supported_feats->maintenance11)
+       vk_multialloc_add(&ma, &qfoitgp, __typeof__(*qfoitgp), count);
++   if (video) {
++      vk_multialloc_add(&ma, &qfvp, __typeof__(*qfvp), count);
++      vk_multialloc_add(&ma, &qfqrsp, __typeof__(*qfqrsp), count);
++   }
+ 
+    if (!vk_multialloc_zalloc(&ma, alloc, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE))
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+@@ -978,6 +988,13 @@ vn_physical_device_init_queue_family_properties(
+             VK_STRUCTURE_TYPE_QUEUE_FAMILY_OPTIMAL_IMAGE_TRANSFER_GRANULARITY_PROPERTIES_KHR;
+          __vk_append_struct(&qfp[i], &qfoitgp[i]);
+       }
++      if (video) {
++         qfvp[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR;
++         __vk_append_struct(&qfp[i], &qfvp[i]);
++         qfqrsp[i].sType =
++            VK_STRUCTURE_TYPE_QUEUE_FAMILY_QUERY_RESULT_STATUS_PROPERTIES_KHR;
++         __vk_append_struct(&qfp[i], &qfqrsp[i]);
++      }
+    }
+    vn_call_vkGetPhysicalDeviceQueueFamilyProperties2(
+       ring, vn_physical_device_to_handle(physical_dev), &count, qfp);
+@@ -1012,6 +1029,8 @@ vn_physical_device_init_queue_family_properties(
+    physical_dev->qfgpp = qfgpp;
+    physical_dev->qfotp = qfotp;
+    physical_dev->qfoitgp = qfoitgp;
++   physical_dev->qfvp = qfvp;
++   physical_dev->qfqrsp = qfqrsp;
+    physical_dev->queue_family_count = count;
+ 
+    return VK_SUCCESS;
+@@ -1357,6 +1376,14 @@ vn_physical_device_get_passthrough_extensions(
+       .KHR_shader_subgroup_uniform_control_flow = true,
+       .KHR_shader_untyped_pointers = true,
+       .KHR_unified_image_layouts = true,
++      /* Vulkan Video decode; VN_DEBUG=no_video hides it for fallback tests */
++      .KHR_video_decode_av1 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_h264 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_h265 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_queue = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_decode_vp9 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_maintenance1 = !VN_DEBUG(NO_VIDEO),
++      .KHR_video_queue = !VN_DEBUG(NO_VIDEO),
+       .KHR_workgroup_memory_explicit_layout = true,
+ 
+       /* EXT */
+@@ -2140,6 +2167,18 @@ vn_fill_queue_family_properties(struct vn_physical_device *physical_dev,
+          VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfoitgp[qfi],
+                              sizeof(*physical_dev->qfoitgp));
+          break;
++      case VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR:
++         if (physical_dev->qfvp) {
++            VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfvp[qfi],
++                                sizeof(*physical_dev->qfvp));
++         }
++         break;
++      case VK_STRUCTURE_TYPE_QUEUE_FAMILY_QUERY_RESULT_STATUS_PROPERTIES_KHR:
++         if (physical_dev->qfqrsp) {
++            VN_COPY_STRUCT_GUTS(pnext, &physical_dev->qfqrsp[qfi],
++                                sizeof(*physical_dev->qfqrsp));
++         }
++         break;
+       default:
+          break;
+       }
+diff --git a/src/virtio/vulkan/vn_physical_device.h b/src/virtio/vulkan/vn_physical_device.h
+index e7bdc61..b292186 100644
+--- a/src/virtio/vulkan/vn_physical_device.h
++++ b/src/virtio/vulkan/vn_physical_device.h
+@@ -105,6 +105,9 @@ struct vn_physical_device {
+    VkQueueFamilyGlobalPriorityProperties *qfgpp;
+    VkQueueFamilyOwnershipTransferPropertiesKHR *qfotp;
+    VkQueueFamilyOptimalImageTransferGranularityPropertiesKHR *qfoitgp;
++   /* NULL unless VK_KHR_video_queue is supported */
++   VkQueueFamilyVideoPropertiesKHR *qfvp;
++   VkQueueFamilyQueryResultStatusPropertiesKHR *qfqrsp;
+    uint32_t queue_family_count;
+    bool sparse_binding_disabled;
+    /* Track the queue family index to emulate a second queue. -1 means no
+diff --git a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.c
+index ad3ada5..bd40b89 100644
+--- a/src/virtio/vulkan/vn_query_pool.c
++++ b/src/virtio/vulkan/vn_query_pool.c
+@@ -114,6 +114,13 @@ vn_CreateQueryPool(VkDevice device,
+        */
+       pool->result_array_size = 1;
+       break;
++   case VK_QUERY_TYPE_RESULT_STATUS_ONLY_KHR:
++      /* A result status query writes only its status.  It is used on video
++       * queues, which cannot execute query feedback copies.
++       */
++      pool->result_array_size = 0;
++      pool->no_feedback = true;
++      break;
+    default:
+       UNREACHABLE("bad query type");
+       break;
+diff --git a/src/virtio/vulkan/vn_query_pool.h b/src/virtio/vulkan/vn_query_pool.h
+index 7a58944..1b86b26 100644
+--- a/src/virtio/vulkan/vn_query_pool.h
++++ b/src/virtio/vulkan/vn_query_pool.h
+@@ -27,6 +27,10 @@ struct vn_query_pool {
+    struct vn_feedback_buffer *fb_buf;
+    uint32_t result_array_size;
+    bool saturate_on_overflow;
++   /* results are read from the renderer, e.g. video result status queries
++    * used on decode-only queues where feedback cmds cannot run
++    */
++   bool no_feedback;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vn_query_pool,
+                                base.vk,
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+new file mode 100644
+index 0000000..d6a8c6b
+--- /dev/null
++++ b/src/virtio/vulkan/vn_video.c
+@@ -0,0 +1,212 @@
++/*
++ * Copyright 2026 RenkuOS contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * Vulkan Video decode over Venus.  Sessions and session parameters are
++ * plain host objects; every call that can fail is synchronous so the host
++ * driver's answer (unsupported profile, too many DPB slots, bad parameter
++ * sets) reaches the application.  Bitstream buffers, pictures, the DPB and
++ * session memory are ordinary venus buffers, images and memory.
++ */
++
++#include "vn_video.h"
++
++#include "vn_protocol_driver_device.h"
++#include "vn_protocol_driver_video_session.h"
++#include "vn_protocol_driver_video_session_parameters.h"
++
++#include "vn_device.h"
++#include "vn_instance.h"
++#include "vn_physical_device.h"
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetPhysicalDeviceVideoCapabilitiesKHR(
++   VkPhysicalDevice physicalDevice,
++   const VkVideoProfileInfoKHR *pVideoProfile,
++   VkVideoCapabilitiesKHR *pCapabilities)
++{
++   struct vn_physical_device *physical_dev =
++      vn_physical_device_from_handle(physicalDevice);
++   struct vn_ring *ring = physical_dev->instance->ring.ring;
++
++   VkResult result = vn_call_vkGetPhysicalDeviceVideoCapabilitiesKHR(
++      ring, physicalDevice, pVideoProfile, pCapabilities);
++
++   return vn_result(physical_dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
++   VkPhysicalDevice physicalDevice,
++   const VkPhysicalDeviceVideoFormatInfoKHR *pVideoFormatInfo,
++   uint32_t *pVideoFormatPropertyCount,
++   VkVideoFormatPropertiesKHR *pVideoFormatProperties)
++{
++   struct vn_physical_device *physical_dev =
++      vn_physical_device_from_handle(physicalDevice);
++   struct vn_ring *ring = physical_dev->instance->ring.ring;
++
++   VkResult result = vn_call_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
++      ring, physicalDevice, pVideoFormatInfo, pVideoFormatPropertyCount,
++      pVideoFormatProperties);
++
++   return vn_result(physical_dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateVideoSessionKHR(VkDevice device,
++                         const VkVideoSessionCreateInfoKHR *pCreateInfo,
++                         const VkAllocationCallbacks *pAllocator,
++                         VkVideoSessionKHR *pVideoSession)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   struct vn_video_session *session =
++      vk_zalloc(alloc, sizeof(*session), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!session)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&session->base, VK_OBJECT_TYPE_VIDEO_SESSION_KHR,
++                       &dev->base);
++
++   VkVideoSessionKHR session_handle = vn_video_session_to_handle(session);
++   VkResult result = vn_call_vkCreateVideoSessionKHR(
++      dev->primary_ring, device, pCreateInfo, NULL, &session_handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&session->base);
++      vk_free(alloc, session);
++      return vn_error(dev->instance, result);
++   }
++
++   *pVideoSession = session_handle;
++
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyVideoSessionKHR(VkDevice device,
++                          VkVideoSessionKHR videoSession,
++                          const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_video_session *session =
++      vn_video_session_from_handle(videoSession);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   if (!session)
++      return;
++
++   vn_async_vkDestroyVideoSessionKHR(dev->primary_ring, device, videoSession,
++                                     NULL);
++
++   vn_object_base_fini(&session->base);
++   vk_free(alloc, session);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_GetVideoSessionMemoryRequirementsKHR(
++   VkDevice device,
++   VkVideoSessionKHR videoSession,
++   uint32_t *pMemoryRequirementsCount,
++   VkVideoSessionMemoryRequirementsKHR *pMemoryRequirements)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkGetVideoSessionMemoryRequirementsKHR(
++      dev->primary_ring, device, videoSession, pMemoryRequirementsCount,
++      pMemoryRequirements);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_BindVideoSessionMemoryKHR(
++   VkDevice device,
++   VkVideoSessionKHR videoSession,
++   uint32_t bindSessionMemoryInfoCount,
++   const VkBindVideoSessionMemoryInfoKHR *pBindSessionMemoryInfos)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkBindVideoSessionMemoryKHR(
++      dev->primary_ring, device, videoSession, bindSessionMemoryInfoCount,
++      pBindSessionMemoryInfos);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_CreateVideoSessionParametersKHR(
++   VkDevice device,
++   const VkVideoSessionParametersCreateInfoKHR *pCreateInfo,
++   const VkAllocationCallbacks *pAllocator,
++   VkVideoSessionParametersKHR *pVideoSessionParameters)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   struct vn_video_session_parameters *params =
++      vk_zalloc(alloc, sizeof(*params), VN_DEFAULT_ALIGN,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!params)
++      return vn_error(dev->instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   vn_object_base_init(&params->base,
++                       VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR,
++                       &dev->base);
++
++   VkVideoSessionParametersKHR params_handle =
++      vn_video_session_parameters_to_handle(params);
++   VkResult result = vn_call_vkCreateVideoSessionParametersKHR(
++      dev->primary_ring, device, pCreateInfo, NULL, &params_handle);
++   if (result != VK_SUCCESS) {
++      vn_object_base_fini(&params->base);
++      vk_free(alloc, params);
++      return vn_error(dev->instance, result);
++   }
++
++   *pVideoSessionParameters = params_handle;
++
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++vn_UpdateVideoSessionParametersKHR(
++   VkDevice device,
++   VkVideoSessionParametersKHR videoSessionParameters,
++   const VkVideoSessionParametersUpdateInfoKHR *pUpdateInfo)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++
++   VkResult result = vn_call_vkUpdateVideoSessionParametersKHR(
++      dev->primary_ring, device, videoSessionParameters, pUpdateInfo);
++
++   return vn_result(dev->instance, result);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++vn_DestroyVideoSessionParametersKHR(
++   VkDevice device,
++   VkVideoSessionParametersKHR videoSessionParameters,
++   const VkAllocationCallbacks *pAllocator)
++{
++   struct vn_device *dev = vn_device_from_handle(device);
++   struct vn_video_session_parameters *params =
++      vn_video_session_parameters_from_handle(videoSessionParameters);
++   const VkAllocationCallbacks *alloc =
++      pAllocator ? pAllocator : &dev->base.vk.alloc;
++
++   if (!params)
++      return;
++
++   vn_async_vkDestroyVideoSessionParametersKHR(
++      dev->primary_ring, device, videoSessionParameters, NULL);
++
++   vn_object_base_fini(&params->base);
++   vk_free(alloc, params);
++}
+diff --git a/src/virtio/vulkan/vn_video.h b/src/virtio/vulkan/vn_video.h
+new file mode 100644
+index 0000000..25baee6
+--- /dev/null
++++ b/src/virtio/vulkan/vn_video.h
+@@ -0,0 +1,27 @@
++/*
++ * Copyright 2026 RenkuOS contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef VN_VIDEO_H
++#define VN_VIDEO_H
++
++#include "vn_common.h"
++
++struct vn_video_session {
++   struct vn_object_base base;
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_video_session,
++                               base.vk,
++                               VkVideoSessionKHR,
++                               VK_OBJECT_TYPE_VIDEO_SESSION_KHR)
++
++struct vn_video_session_parameters {
++   struct vn_object_base base;
++};
++VK_DEFINE_NONDISP_HANDLE_CASTS(vn_video_session_parameters,
++                               base.vk,
++                               VkVideoSessionParametersKHR,
++                               VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR)
++
++#endif /* VN_VIDEO_H */
+-- 
+2.56.1
+
+
+From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 11:20:40 -0600
+Subject: [PATCH 2/7] venus: reject video codec operations other than decode
+
+The protocol carries no encode structs, so encode profiles cannot be
+queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
+in the driver.
+
+Generated-by: LLM
+---
+ src/virtio/vulkan/vn_video.c | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+index d6a8c6b..2ab2c64 100644
+--- a/src/virtio/vulkan/vn_video.c
++++ b/src/virtio/vulkan/vn_video.c
+@@ -19,6 +19,24 @@
+ #include "vn_instance.h"
+ #include "vn_physical_device.h"
+ 
++/* Venus carries the decode operations only (no encode structs in the
++ * protocol), so other operations are rejected here rather than sent to the
++ * renderer.
++ */
++static bool
++vn_video_codec_operation_supported(VkVideoCodecOperationFlagBitsKHR op)
++{
++   switch (op) {
++   case VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR:
++   case VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+    VkPhysicalDevice physicalDevice,
+@@ -29,6 +47,9 @@ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   if (!vn_video_codec_operation_supported(pVideoProfile->videoCodecOperation))
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    VkResult result = vn_call_vkGetPhysicalDeviceVideoCapabilitiesKHR(
+       ring, physicalDevice, pVideoProfile, pCapabilities);
+ 
+@@ -46,6 +67,14 @@ vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   const VkVideoProfileListInfoKHR *list = vk_find_struct_const(
++      pVideoFormatInfo->pNext, VIDEO_PROFILE_LIST_INFO_KHR);
++   for (uint32_t i = 0; list && i < list->profileCount; i++) {
++      if (!vn_video_codec_operation_supported(
++             list->pProfiles[i].videoCodecOperation))
++         return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++   }
++
+    VkResult result = vn_call_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
+       ring, physicalDevice, pVideoFormatInfo, pVideoFormatPropertyCount,
+       pVideoFormatProperties);
+-- 
+2.56.1
+
+
+From e8bb29f45d6b56e123d9cb8e8c5e17b79a85c0f7 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:03:16 -0600
+Subject: [PATCH 3/7] venus: answer semaphore waits from the feedback slot when
+ it can
+
+A semaphore last signaled on a queue that cannot run the feedback
+commands, such as a video decode queue, has its feedback suspended, and
+every query of its counter is a synchronous call to the renderer.  FFmpeg
+waits for the decode semaphores of frames it reads back and of frames
+leaving its reference list, so a stream decoded through Venus made one
+such round trip per wait, from the decoding thread.
+
+The feedback slot is still written by later submissions on queues that
+can (the transfer queue reading the frame back signals the same timeline
+value or a later one).  When a wait asks for a value the slot already
+shows, answer it locally and, as for a pollable feedback, send an
+asynchronous wait so the renderer agrees before any later command; other
+waits query the renderer as before.
+
+The effect on decode speed has not been measured.  vktri, vkcube
+(offscreen and windowed, FIFO and IMMEDIATE), fencetest and the media
+conformance suite give the same results as before.
+
+Generated-by: LLM
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/vn_sync.c | 50 +++++++++++++++++++++++++++++++++----
+ 1 file changed, 45 insertions(+), 5 deletions(-)
+
+diff --git a/src/virtio/vulkan/vn_sync.c b/src/virtio/vulkan/vn_sync.c
+index b5f71bb..e910c57 100644
+--- a/src/virtio/vulkan/vn_sync.c
++++ b/src/virtio/vulkan/vn_sync.c
+@@ -497,10 +497,46 @@ vn_DestroySemaphore(VkDevice device,
+    vk_free(alloc, sem);
+ }
+ 
++/* While the feedback of a semaphore is suspended (it was last signaled on a
++ * queue that cannot write feedback, such as a video decode queue), its
++ * counter must be queried from the renderer.  A wait can still be answered
++ * locally when the feedback slot shows the wanted value: the slot is written
++ * by submissions on queues that can, so the value was reached.  As for a
++ * pollable feedback, an asynchronous wait makes the renderer agree before any
++ * later command.
++ */
++static bool
++vn_semaphore_feedback_reached(struct vn_device *dev,
++                              struct vn_semaphore *sem,
++                              uint64_t wait_value,
++                              uint64_t *out_value)
++{
++   if (!wait_value || !vn_sync_feedback_enabled(&sem->feedback))
++      return false;
++
++   const uint64_t counter = vn_feedback_get_counter(sem->feedback.slot);
++   if (counter < wait_value)
++      return false;
++
++   VkSemaphore sem_handle = vn_semaphore_to_handle(sem);
++   const VkSemaphoreWaitInfo wait_info = {
++      .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
++      .semaphoreCount = 1,
++      .pSemaphores = &sem_handle,
++      .pValues = &wait_value,
++   };
++   vn_async_vkWaitSemaphores(dev->primary_ring, vn_device_to_handle(dev),
++                             &wait_info, UINT64_MAX);
++
++   *out_value = counter;
++   return true;
++}
++
+ static VkResult
+ vn_get_semaphore_counter_value(VkDevice dev_handle,
+                                VkSemaphore sem_handle,
+                                struct vn_relax_state *relax_state,
++                               uint64_t wait_value,
+                                uint64_t *out_value)
+ {
+    struct vn_device *dev = vn_device_from_handle(dev_handle);
+@@ -556,6 +592,9 @@ vn_get_semaphore_counter_value(VkDevice dev_handle,
+          vn_sync_feedback_cmd_recycle(dev, &sem->feedback);
+       }
+    } else {
++      if (vn_semaphore_feedback_reached(dev, sem, wait_value, out_value))
++         return VK_SUCCESS;
++
+       VkResult result = vn_call_vkGetSemaphoreCounterValue(
+          dev->primary_ring, dev_handle, sem_handle, out_value);
+       if (result != VK_SUCCESS)
+@@ -578,7 +617,8 @@ vn_GetSemaphoreCounterValue(VkDevice device,
+    struct vn_sync_payload *payload = sem->payload;
+ 
+    if (payload->type != VN_SYNC_TYPE_TIMELINE_SYNC)
+-      return vn_get_semaphore_counter_value(device, semaphore, NULL, pValue);
++      return vn_get_semaphore_counter_value(device, semaphore, NULL, 0,
++                                            pValue);
+ 
+    const uint32_t sync_count = dev->queue_count + 1;
+    uint64_t counter = 0;
+@@ -631,8 +671,8 @@ vn_find_first_signaled_semaphore(VkDevice device,
+ {
+    for (uint32_t i = 0; i < count; i++) {
+       uint64_t val = 0;
+-      VkResult result = vn_get_semaphore_counter_value(device, semaphores[i],
+-                                                       relax_state, &val);
++      VkResult result = vn_get_semaphore_counter_value(
++         device, semaphores[i], relax_state, values[i], &val);
+       if (result != VK_SUCCESS || val >= values[i])
+          return result;
+    }
+@@ -649,8 +689,8 @@ vn_remove_signaled_semaphores(VkDevice device,
+    uint32_t cur = 0;
+    for (uint32_t i = 0; i < *count; i++) {
+       uint64_t val = 0;
+-      VkResult result = vn_get_semaphore_counter_value(device, semaphores[i],
+-                                                       relax_state, &val);
++      VkResult result = vn_get_semaphore_counter_value(
++         device, semaphores[i], relax_state, values[i], &val);
+       if (result != VK_SUCCESS)
+          return result;
+       if (val < values[i]) {
+-- 
+2.56.1
+
+
+From c9600cdc13d9620fa82cfd371920ce8fe879757c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Tue, 22 Dec 2026 21:00:25 -0600
+Subject: [PATCH 4/7] venus: wake an idle ring that a caller still waits for
+
+The renderer's ring thread goes to sleep when the ring has been empty
+for the idle timeout, and sets the idle status first.  A submission that
+finds the idle status notifies the renderer, but not when a notification
+was sent less than VN_RING_IDLE_TIMEOUT_NS before: the renderer is then
+taken to be awake still.
+
+That does not always hold.  The time of a notification is taken after
+the status was read, and the submitting thread can lose the CPU in
+between; and the renderer sets the idle status before it looks at the
+tail a last time, so a notification can go to a renderer that was awake
+and did not sleep at all.  Either way the renderer can be asleep again
+inside the interval.  A submission made then is not announced, and
+vn_ring_wait_seqno() polls the head for ever: the ring monitor keeps
+the alive status set, so the watchdog does not fire, and with no other
+thread submitting nothing wakes the ring.
+
+Seen on a RenkuOS guest decoding 4K VP9 through FFmpeg's Vulkan hwaccel
+with frames read back on two more threads, on a heavily loaded host: the
+decoding thread stayed in vn_ring_wait_seqno() under
+vkGetSemaphoreCounterValue with the ring's head behind its tail and the
+status at IDLE|ALIVE, and the renderer's ring thread in its idle wait.
+
+Let a waiter that has started to sleep notify a ring that is idle, at
+the same rate limit, in vn_ring_wait_seqno() and when waiting for ring
+space.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/vn_ring.c | 46 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 46 insertions(+)
+
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+index 8b4b9f0..cf7c305 100644
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -186,6 +186,39 @@ vn_ring_get_seqno_status(struct vn_ring *ring, uint32_t seqno)
+    return vn_ring_ge_seqno(ring, vn_ring_load_head(ring), seqno);
+ }
+ 
++/* Wake the renderer's ring thread when it sleeps (idle status) although the
++ * caller still waits for it.
++ *
++ * vn_ring_submit_internal does not notify an idle ring when it has sent a
++ * notification less than VN_RING_IDLE_TIMEOUT_NS before, on the assumption
++ * that the renderer cannot have gone back to sleep that soon.  The time of a
++ * notification is taken after the status was read, though, and the thread
++ * can be preempted in between; the renderer may also have been awake then
++ * (it sets the idle status before it looks at the tail a last time).  The
++ * renderer can so be asleep again within the interval, and a submission in
++ * it is never announced.  Nothing else would wake the ring for a caller
++ * that waits for that submission.
++ */
++static void
++vn_ring_wake_idle_locked(struct vn_ring *ring)
++{
++   if (!(vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA))
++      return;
++
++   const int64_t now = os_time_get_nano();
++   if (!os_time_timeout(ring->last_notify, ring->next_notify, now))
++      return;
++   ring->last_notify = now;
++   ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++
++   uint32_t notify_ring_data[8];
++   struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
++      notify_ring_data, sizeof(notify_ring_data));
++   vn_encode_vkNotifyRingMESA(&local_enc, 0, ring->id, ring->cur, 0);
++   vn_renderer_submit_simple(ring->instance->renderer, notify_ring_data,
++                             vn_cs_encoder_get_len(&local_enc));
++}
++
+ void
+ vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
+ {
+@@ -201,6 +234,17 @@ vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
+          vn_relax_fini(&relax_state);
+          return;
+       }
++
++      /* once the wait sleeps: the commands are pending, so an idle ring
++       * has missed its notification
++       */
++      if (relax_state.iter >= (1u << relax_state.profile.busy_wait_order) &&
++          (vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA)) {
++         mtx_lock(&ring->mutex);
++         vn_ring_wake_idle_locked(ring);
++         mtx_unlock(&ring->mutex);
++      }
++
+       vn_relax(&relax_state);
+    } while (true);
+ }
+@@ -244,6 +288,8 @@ vn_ring_wait_space(struct vn_ring *ring, uint32_t size)
+       struct vn_relax_state relax_state =
+          vn_relax_init(ring->instance, VN_RELAX_REASON_RING_SPACE);
+       do {
++         /* the ring is full: an idle renderer has missed a notification */
++         vn_ring_wake_idle_locked(ring);
+          vn_relax(&relax_state);
+          if (vn_ring_has_space(ring, size, &head)) {
+             vn_relax_fini(&relax_state);
+-- 
+2.56.1
+
+
+From ae9fcc103765c32b525b03bb53ffdb1ab221963e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 09:54:17 -0600
+Subject: [PATCH 5/7] venus: link the Haiku driver without libstdc++.so
+
+The driver is C except for the RenkuOS window system code, which makes
+the linker driver g++ and libstdc++.so a needed library.  The driver
+uses three things from it: operator new and delete (nothrow) and
+__gxx_personality_v0 (version GLIBCXX_3.4 and CXXABI_1.3).
+
+On Haiku a package requires each library it needs at the version of the
+machine that built it.  A mesa_venus package built on a current system
+therefore required libstdc++ 6.0.34 and could not be installed on an
+image that ships gcc_syslibs 13.3.0 (libstdc++ 6.0.32), although the
+driver needs nothing that new.  libsupc++.so is no way out: on Haiku it
+is a link to libstdc++.so, and there is no static libstdc++.
+
+Link the static libsupc++ instead, which adds only the objects those
+symbols come from, and keep its symbols out of the driver's dynamic
+symbol table.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/meson.build | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index c735ce3..d13bd7b 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -163,6 +163,17 @@ if with_platform_android
+   vn_deps += [dep_android, idep_u_gralloc]
+ endif
+ 
++if host_machine.system() == 'haiku'
++  # The window system code is C++, so the driver is linked as C++ and would
++  # need libstdc++.so.  All it uses of it is operator new and delete and the
++  # personality routine.  A Haiku package requires libstdc++ at the version
++  # of the machine it was built on, which a system image may not have yet,
++  # so take those few objects from the static libsupc++ (libsupc++.so is
++  # libstdc++.so there) and keep them private to the driver.
++  vn_link_args += ['-nostdlib++', '-l:libsupc++.a',
++                   '-Wl,--exclude-libs,libsupc++.a']
++endif
++
+ libvulkan_virtio = shared_library(
+   'vulkan_virtio',
+   [libvn_files, vn_entrypoints, vn_drirc, sha1_h],
+-- 
+2.56.1
+
+
+From a15b5a5badac6f793bc1c5b21fe629bb5b21991a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 02:14:23 -0600
+Subject: [PATCH 6/7] venus: count the notify interval from before the status
+ read
+
+A submission that finds the ring idle notifies the renderer unless it
+did so less than VN_RING_IDLE_TIMEOUT_NS ago, in which case the
+renderer is taken to be awake still.  The interval started at a time
+read after the idle status had been read.
+
+That is too late.  The renderer sets the idle status, looks at the tail
+once more and only then sleeps, so the status can be seen idle while
+the renderer is awake.  It then runs the new commands at once and its
+idle timeout starts there.  If the submitting thread is preempted
+between reading the status and reading the clock, the renderer's
+timeout starts before the guest's interval does, and for as long as
+the thread was preempted the renderer can be asleep again while the
+guest still leaves notifications out.  A command submitted in that
+time is not announced; nothing else wakes the ring, and a caller that
+waits for the command polls the head for ever.  The ring monitor keeps
+the alive status set, so the watchdog does not fire.
+
+Start the interval at a time read before the status: whatever the
+renderer does after that read, it cannot sleep sooner than its idle
+timeout after that time.  Compare with a time read after the status,
+as before, so that a thread preempted between the two cannot mistake
+an old notification for a recent one.  Make the interval half the
+renderer's timeout to allow for the two clocks' rates.  The same for
+the notification a waiter sends.
+
+This is not known to fix anything that was seen.  It only makes the
+guest notify somewhat more often, at most about twice as often while the
+ring is idle.  The hang when decoding 4K VP9 (see "wake an idle ring that
+a caller still waits for") could not be reproduced any more, with or
+without either patch, and its cause is unconfirmed.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/vn_ring.c | 41 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+index cf7c305..08fb66e 100644
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -17,6 +17,13 @@
+ 
+ #define VN_RING_IDLE_TIMEOUT_NS (1ull * 1000 * 1000)
+ 
++/* How long after a notification the renderer is taken to be awake still, so
++ * that an idle status needs no second one.  The renderer sleeps only once
++ * the ring has been empty for VN_RING_IDLE_TIMEOUT_NS; half of that leaves
++ * room for the two clocks not running at the same rate.
++ */
++#define VN_RING_NOTIFY_INTERVAL_NS (VN_RING_IDLE_TIMEOUT_NS / 2)
++
+ /* for better recycle of the vn_ring_submit batch */
+ #define VN_MIN_SHMEM_COUNT (2)
+ 
+@@ -202,14 +209,16 @@ vn_ring_get_seqno_status(struct vn_ring *ring, uint32_t seqno)
+ static void
+ vn_ring_wake_idle_locked(struct vn_ring *ring)
+ {
++   /* see vn_ring_submit_internal for the two times */
++   const int64_t before = os_time_get_nano();
+    if (!(vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA))
+       return;
+ 
+    const int64_t now = os_time_get_nano();
+    if (!os_time_timeout(ring->last_notify, ring->next_notify, now))
+       return;
+-   ring->last_notify = now;
+-   ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++   ring->last_notify = before;
++   ring->next_notify = before + VN_RING_NOTIFY_INTERVAL_NS;
+ 
+    uint32_t notify_ring_data[8];
+    struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
+@@ -508,6 +517,7 @@ vn_ring_submit_internal(struct vn_ring *ring,
+    }
+ 
+    vn_ring_store_tail(ring);
++   const int64_t before_status = os_time_get_nano();
+    const VkRingStatusFlagsMESA status = vn_ring_load_status(ring);
+    if (status & VK_RING_STATUS_FATAL_BIT_MESA) {
+       vn_log(NULL, "vn_ring_submit abort on fatal");
+@@ -521,15 +531,32 @@ vn_ring_submit_internal(struct vn_ring *ring,
+ 
+    *seqno = submit->seqno;
+ 
+-   /* Notify renderer to wake up idle ring if at least VN_RING_IDLE_TIMEOUT_NS
+-    * has passed since the last sent notification to avoid excessive wake up
+-    * calls (non-trivial since submitted via virtio-gpu kernel).
++   /* Notify renderer to wake up idle ring, but not again shortly after a
++    * notification, to avoid excessive wake up calls (non-trivial since
++    * submitted via virtio-gpu kernel).
++    *
++    * Leaving a notification out is safe only while the renderer cannot have
++    * gone back to sleep since the last one.  It sleeps when the ring has
++    * been empty for VN_RING_IDLE_TIMEOUT_NS, counted from the last command
++    * it ran or from its wake-up.  Both come after the idle status that made
++    * us notify was read, so the interval is counted from a time taken
++    * before that read: before_status.  Counting from a time taken after it
++    * is not safe.  The renderer sets the idle status before it looks at the
++    * tail a last time, so it may have been awake and may have run our
++    * commands before this thread, preempted after the read, got to the
++    * clock.  It could then be asleep again while we still believed the
++    * notification to be recent, and a command submitted in that time was
++    * never announced.
++    *
++    * The time compared with the interval is taken after the read, so that a
++    * thread preempted between the two cannot take an old notification for a
++    * recent one either.
+     */
+    if (status & VK_RING_STATUS_IDLE_BIT_MESA) {
+       const int64_t now = os_time_get_nano();
+       if (os_time_timeout(ring->last_notify, ring->next_notify, now)) {
+-         ring->last_notify = now;
+-         ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++         ring->last_notify = before_status;
++         ring->next_notify = before_status + VN_RING_NOTIFY_INTERVAL_NS;
+          return true;
+       }
+    }
+-- 
+2.56.1
+
+
+From afbb33cfd3192cb576f5b77906297b8064cd509d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 14:08:09 -0600
+Subject: [PATCH 7/7] venus: decode video only on a renderer with the same command
+ ids
+
+The Vulkan Video commands have no ids upstream; this driver sends them
+under local ones, 900 to 912. It did so whenever the renderer listed
+VK_KHR_video_queue, which says nothing about the ids. A renderer with
+video support under other ids would take command 900 for a protocol
+error and mark the ring fatal, and vn_ring aborts the process on that:
+no fallback to software for the application.
+
+Ask for a private capset field first, errata_video_commands, which only
+the renderer with those ids sets. Without it the driver lists none of
+the video extensions and vkGetPhysicalDeviceVideoCapabilitiesKHR and
+vkGetPhysicalDeviceVideoFormatPropertiesKHR, which an application can
+call without enabling an extension, return
+VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR without sending
+anything. The other video commands need a device with the extension.
+
+A renderer without the field has a shorter capset; both back ends read
+the rest as zero.
+
+Generated-by: LLM
+Assisted-by: Claude Opus 5.6
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/virtio-gpu/venus_hw.h        | 18 ++++++++++++++++++
+ src/virtio/vulkan/vn_physical_device.c  | 24 ++++++++++++++++--------
+ src/virtio/vulkan/vn_renderer.h         |  2 ++
+ src/virtio/vulkan/vn_renderer_virtgpu.c |  3 +++
+ src/virtio/vulkan/vn_renderer_vtest.c   |  3 +++
+ src/virtio/vulkan/vn_video.c            |  8 ++++++++
+ 6 files changed, 50 insertions(+), 8 deletions(-)
+
+diff --git a/src/virtio/virtio-gpu/venus_hw.h b/src/virtio/virtio-gpu/venus_hw.h
+index 3ef774b..2e0a445 100644
+--- a/src/virtio/virtio-gpu/venus_hw.h
++++ b/src/virtio/virtio-gpu/venus_hw.h
+@@ -69,6 +69,24 @@ struct virgl_renderer_capset_venus {
+     * dedicated heap (Host visible memory).
+     */
+    uint32_t use_guest_vram;
++
++   /* Errata (RenkuOS) local, not in upstream virglrenderer or Mesa.
++    *
++    * VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1 when the renderer dispatches
++    * the Vulkan Video commands under the local command type ids 900 to 912
++    * of Errata's venus-protocol. Upstream has assigned no ids to the video
++    * commands and will not assign these, so a driver must not enable a video
++    * extension, and must not send any of those commands, to a renderer that
++    * reports another value here; listing the video extensions in the
++    * extension mask does not say which ids the renderer expects.
++    *
++    * This is a magic number and not a flag so that a field upstream may add
++    * at this offset later is not taken for it. A renderer without the field
++    * has a shorter capset; the driver reads the missing bytes as zero.
++    */
++   uint32_t errata_video_commands;
+ };
+ 
++#define VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1 0x45564431u /* "EVD1" */
++
+ #endif /* VENUS_HW_H */
+diff --git a/src/virtio/vulkan/vn_physical_device.c b/src/virtio/vulkan/vn_physical_device.c
+index a6805fe..8d25ade 100644
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -1254,6 +1254,14 @@ vn_physical_device_get_passthrough_extensions(
+ {
+    struct vn_renderer *renderer = physical_dev->instance->renderer;
+ 
++   /* The video commands have ids of Errata's own (900 to 912). A renderer
++    * that lists the video extensions without the private capability expects
++    * other ids; it would take ours for a protocol error and the ring would
++    * be fatal, so it gets no video at all. VN_DEBUG=no_video hides the
++    * extensions for fallback tests.
++    */
++   const bool video = renderer->info.has_errata_video && !VN_DEBUG(NO_VIDEO);
++
+    *exts = (struct vk_device_extension_table){
+       /* promoted to VK_VERSION_1_1 */
+       .KHR_16bit_storage = true,
+@@ -1376,14 +1384,14 @@ vn_physical_device_get_passthrough_extensions(
+       .KHR_shader_subgroup_uniform_control_flow = true,
+       .KHR_shader_untyped_pointers = true,
+       .KHR_unified_image_layouts = true,
+-      /* Vulkan Video decode; VN_DEBUG=no_video hides it for fallback tests */
+-      .KHR_video_decode_av1 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_h264 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_h265 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_queue = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_vp9 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_maintenance1 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_queue = !VN_DEBUG(NO_VIDEO),
++      /* Vulkan Video decode */
++      .KHR_video_decode_av1 = video,
++      .KHR_video_decode_h264 = video,
++      .KHR_video_decode_h265 = video,
++      .KHR_video_decode_queue = video,
++      .KHR_video_decode_vp9 = video,
++      .KHR_video_maintenance1 = video,
++      .KHR_video_queue = video,
+       .KHR_workgroup_memory_explicit_layout = true,
+ 
+       /* EXT */
+diff --git a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
+index 8733502..cbca107 100644
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -69,6 +69,8 @@ struct vn_renderer_info {
+    bool has_timeline_sync;
+    bool has_implicit_fencing;
+    bool has_guest_vram;
++   /* the renderer takes the video commands under Errata's local ids */
++   bool has_errata_video;
+ 
+    uint32_t max_timeline_count;
+ 
+diff --git a/src/virtio/vulkan/vn_renderer_virtgpu.c b/src/virtio/vulkan/vn_renderer_virtgpu.c
+index 6d594cd..f57bb23 100644
+--- a/src/virtio/vulkan/vn_renderer_virtgpu.c
++++ b/src/virtio/vulkan/vn_renderer_virtgpu.c
+@@ -958,6 +958,9 @@ virtgpu_init_renderer_info(struct virtgpu *gpu)
+    memcpy(info->vk_extension_mask, capset->vk_extension_mask1,
+           sizeof(capset->vk_extension_mask1));
+ 
++   info->has_errata_video = capset->errata_video_commands ==
++                            VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1;
++
+    assert(capset->allow_vk_wait_syncs);
+ 
+    assert(capset->supports_multiple_timelines);
+diff --git a/src/virtio/vulkan/vn_renderer_vtest.c b/src/virtio/vulkan/vn_renderer_vtest.c
+index 298ebd6..14ba2f5 100644
+--- a/src/virtio/vulkan/vn_renderer_vtest.c
++++ b/src/virtio/vulkan/vn_renderer_vtest.c
+@@ -906,6 +906,9 @@ vtest_init_renderer_info(struct vtest *vtest)
+    memcpy(info->vk_extension_mask, capset->vk_extension_mask1,
+           sizeof(capset->vk_extension_mask1));
+ 
++   info->has_errata_video = capset->errata_video_commands ==
++                            VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1;
++
+    assert(capset->allow_vk_wait_syncs);
+ 
+    assert(capset->supports_multiple_timelines);
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+index 2ab2c64..e6ca9fe 100644
+--- a/src/virtio/vulkan/vn_video.c
++++ b/src/virtio/vulkan/vn_video.c
+@@ -47,6 +47,10 @@ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   /* physical device commands can be called without enabling anything */
++   if (!physical_dev->base.vk.supported_extensions.KHR_video_queue)
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    if (!vn_video_codec_operation_supported(pVideoProfile->videoCodecOperation))
+       return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
+ 
+@@ -67,6 +71,10 @@ vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   /* physical device commands can be called without enabling anything */
++   if (!physical_dev->base.vk.supported_extensions.KHR_video_queue)
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    const VkVideoProfileListInfoKHR *list = vk_find_struct_const(
+       pVideoFormatInfo->pNext, VIDEO_PROFILE_LIST_INFO_KHR);
+    for (uint32_t i = 0; list && i < list->profileCount; i++) {
+-- 
+2.56.1
+

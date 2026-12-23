@@ -6,7 +6,7 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="16"
+REVISION="20"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 SOURCE_URI_2="git+https://gitlab.freedesktop.org/virgl/venus-protocol.git#commit=ca19b6358d7cc491bc3e4de76f04c6700876a8fa"
@@ -14,7 +14,14 @@ SOURCE_DIR_2="venus-protocol-1.1.3"
 CHECKSUM_SHA256_2="04c974767429b93fc79050d177b81a309b9e3c7b0fc67651ca6c9d780aa47d9e"
 PATCHES="mesa-$portVersion.patchset
 	mesa-$portVersion-amdgpu-nctx.patchset
-	mesa-$portVersion-compositor.patchset"
+	mesa-$portVersion-compositor.patchset
+	mesa-$portVersion-venus-video.patchset"
+# Vulkan Video decode for Venus: the video commands (RenkuOS local command
+# ids 900-912) and the decode codec structs. The host's virglrenderer must
+# carry the same protocol and say so in the venus capset (renkuos
+# virglrenderer vkr-video-decode from "vkr: say in the capset that the video
+# commands have Errata's ids" on); with any other the driver has no video.
+PATCHES_2="venus-protocol-1.1.3-venus-video.patchset"
 
 ADDITIONAL_FILES="50_mesa.json"
 
@@ -106,6 +113,8 @@ REQUIRES_venus="
 # libglvnd.so and mesa 22.x provides our devel:libGL
 BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
+	gcc_syslibs${secondaryArchSuffix}_devel
+		# libsupc++.a for the Venus driver, see the venus-video patchset
 	libglvnd${secondaryArchSuffix}_devel
 	devel:libz$secondaryArchSuffix
 	devel:libLLVM$secondaryArchSuffix >= $llvmMajor
@@ -129,6 +138,9 @@ BUILD_PREREQUIRES="
 	cmd:ld$secondaryArchSuffix
 	cmd:pkg_config$secondaryArchSuffix
 	cmd:which
+	"
+TEST_REQUIRES="
+	cmd:vulkaninfo
 	"
 
 defineDebugInfoPackage mesa$secondaryArchSuffix \
@@ -269,5 +281,14 @@ INSTALL()
 
 TEST()
 {
-	make check
+	# The build has no Makefile ("make check" could never run), and Mesa's
+	# unit tests are not built (-Dbuild-tests=true needs gtest), so there
+	# is nothing for "meson test" to run. Check that the lavapipe driver
+	# of this build loads through the Vulkan loader and offers a device;
+	# that needs no GPU.
+	export VK_DRIVER_FILES="$(echo \
+		$sourceDir/build/src/gallium/targets/lavapipe/lvp_devenv_icd.*.json)"
+	vulkaninfo --summary > vulkaninfo-test.txt
+	cat vulkaninfo-test.txt
+	grep -q "deviceName .*llvmpipe" vulkaninfo-test.txt
 }
