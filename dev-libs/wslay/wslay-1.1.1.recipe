@@ -87,6 +87,7 @@ TEST()
 
 	runConfigure ./configure --disable-static \
 		CPPFLAGS="-I$PWD/cunit-shim/include" LDFLAGS="-L$PWD/cunit-shim/lib"
-	grep -q "^HAVE_CUNIT_TRUE = $" tests/Makefile
+	# configure must have found it, or make check would run nothing
+	grep -q "^check_PROGRAMS = main" tests/Makefile
 	make $jobArgs check
 }
