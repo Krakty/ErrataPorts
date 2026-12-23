@@ -66,9 +66,13 @@ INSTALL()
 
 TEST()
 {
-	# a wheel is a zip file python can import from; no server is needed
-	# for the version, the completer and the SQL helpers
-	export PYTHONPATH="$PWD/$portName-$portVersion-py3-none-any.whl"
+	# pgcli opens its data files (pgliterals.json) next to its modules, so
+	# it cannot be imported from the wheel itself: unpack the wheel. No
+	# server is needed for the version, the completer and the SQL helpers.
+	rm -rf test-unpacked
+	python$pythonVersion -m zipfile -e \
+		$portName-$portVersion-py3-none-any.whl test-unpacked
+	export PYTHONPATH="$PWD/test-unpacked"
 	python$pythonVersion -m pgcli.main --version
 	python$pythonVersion -c "
 from pgcli.pgcompleter import PGCompleter
