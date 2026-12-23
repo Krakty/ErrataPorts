@@ -49,8 +49,9 @@ BUILD_PREREQUIRES="
 	"
 
 TEST_REQUIRES="
-	lib:libgmock$secondaryArchSuffix
-"
+	devel:libgmock$secondaryArchSuffix
+	devel:libgtest$secondaryArchSuffix
+	"
 
 defineDebugInfoPackage protobuf$secondaryArchSuffix \
 	$libDir/libprotobuf.so.$libVersion \
@@ -67,10 +68,25 @@ BUILD()
 	sed -i "s/VERSION \${protobuf_VERSION}/VERSION $libVersion/" \
 		cmake/libprotobuf.cmake cmake/libprotobuf-lite.cmake \
 		cmake/libprotoc.cmake
+	# Likewise keep bin/protoc a plain file: with a VERSION property CMake
+	# installs protoc-$portVersion.0 and makes protoc a link to it.
+	sed -i '/^set_target_properties(protoc PROPERTIES/,/VERSION \${protobuf_VERSION})/d' \
+		cmake/protoc.cmake
+
+	# Keep the ABI of the libtool build as well. The CMake build defines
+	# PROTOBUF_USE_DLLS for the libraries and, through the exported targets,
+	# for their users; arena_impl.h then hides the thread-local
+	# ThreadSafeArena::thread_cache_ behind an out-of-line function and the
+	# libraries stop exporting that variable. Programs built against
+	# 3.20.1-1, and anything built with the pkg-config flags, refer to the
+	# variable.
+	sed -i '/PUBLIC  PROTOBUF_USE_DLLS/d' \
+		cmake/libprotobuf.cmake cmake/libprotobuf-lite.cmake \
+		cmake/libprotoc.cmake
 
 	# Relative install dirs: the exported targets then locate the libraries,
 	# headers and protoc relative to the package, wherever it is mounted.
-	cmake -Bbuild -Scmake -DCMAKE_BUILD_TYPE=Release \
+	cmake -Bbuild -Scmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DCMAKE_INSTALL_PREFIX=$prefix \
 		-DCMAKE_INSTALL_BINDIR=${binDir#$prefix/} \
 		-DCMAKE_INSTALL_LIBDIR=${libDir#$prefix/} \
@@ -94,8 +110,23 @@ INSTALL()
 
 TEST()
 {
-	cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -Dprotobuf_BUILD_TESTS=ON \
-		-Dprotobuf_USE_EXTERNAL_GTEST=ON
-	make -C build $jobArgs tests
-	(cd build && ./tests)
+	# The tests use the googletest package, whose headers need C++17; the
+	# libraries stay as BUILD() configured them. One test includes no header
+	# for struct timeval, and it needs libnetwork for socketpair().
+	if ! grep -q 'CXX_STANDARD 17' cmake/tests.cmake; then
+		echo 'set_target_properties(tests test_plugin PROPERTIES' \
+			'CXX_STANDARD 17)' >> cmake/tests.cmake
+		sed -i '0,/^#include </s//#include <sys\/time.h>\n#include </' \
+			src/google/protobuf/io/zero_copy_stream_unittest.cc
+	fi
+	cmake -Bbuild -Scmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-Dprotobuf_BUILD_TESTS=ON -Dprotobuf_USE_EXTERNAL_GTEST=ON \
+		-DCMAKE_EXE_LINKER_FLAGS=-lnetwork
+	make -C build $jobArgs tests test_plugin
+
+	# The tests read their data relative to the source directory.
+	# IoTest.BlockingFileIoWithTimeout is left out: it sets SO_RCVTIMEO on
+	# a socketpair and expects read() to fail with EAGAIN; Haiku returns
+	# ETIMEDOUT, and in the test program the read did not return at all.
+	build/tests --gtest_filter=-IoTest.BlockingFileIoWithTimeout
 }
