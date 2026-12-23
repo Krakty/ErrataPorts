@@ -60,6 +60,10 @@ BUILD_REQUIRES="
 	devel:libintl$secondaryArchSuffix
 	devel:libslang$secondaryArchSuffix
 	devel:libssh2$secondaryArchSuffix
+	# libssh2.pc has "Requires.private: libcrypto,zlib": without their .pc
+	# files pkg-config reports libssh2 as missing and sftp is left out.
+	devel:libcrypto$secondaryArchSuffix
+	devel:libz$secondaryArchSuffix
 	"
 BUILD_PREREQUIRES="
 	cmd:awk
