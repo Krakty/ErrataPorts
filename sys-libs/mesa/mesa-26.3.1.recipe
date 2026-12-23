@@ -6,7 +6,7 @@ Vulkan rendering to RenkuOS applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="19"
+REVISION="20"
 SOURCE_URI="https://archive.mesa3d.org/mesa-${portVersion}.tar.xz"
 CHECKSUM_SHA256="4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
 SOURCE_URI_2="git+https://gitlab.freedesktop.org/virgl/venus-protocol.git#commit=ca19b6358d7cc491bc3e4de76f04c6700876a8fa"
@@ -18,7 +18,9 @@ PATCHES="mesa-$portVersion.patchset
 	mesa-$portVersion-venus-video.patchset"
 # Vulkan Video decode for Venus: the video commands (RenkuOS local command
 # ids 900-912) and the decode codec structs. The host's virglrenderer must
-# carry the same protocol (renkuos virglrenderer vkr-video-decode).
+# carry the same protocol and say so in the venus capset (renkuos
+# virglrenderer vkr-video-decode from "vkr: say in the capset that the video
+# commands have Errata's ids" on); with any other the driver has no video.
 PATCHES_2="venus-protocol-1.1.3-venus-video.patchset"
 
 ADDITIONAL_FILES="50_mesa.json"

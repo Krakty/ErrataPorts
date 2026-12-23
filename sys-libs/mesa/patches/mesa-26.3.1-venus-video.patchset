@@ -1,7 +1,7 @@
 From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:06:06 -0600
-Subject: [PATCH 1/6] venus: support Vulkan Video decode
+Subject: [PATCH 1/7] venus: support Vulkan Video decode
 
 Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
 VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
@@ -524,7 +524,7 @@ index 0000000..25baee6
 From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:20:40 -0600
-Subject: [PATCH 2/6] venus: reject video codec operations other than decode
+Subject: [PATCH 2/7] venus: reject video codec operations other than decode
 
 The protocol carries no encode structs, so encode profiles cannot be
 queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
@@ -596,7 +596,7 @@ index d6a8c6b..2ab2c64 100644
 From e8bb29f45d6b56e123d9cb8e8c5e17b79a85c0f7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 15:03:16 -0600
-Subject: [PATCH 3/6] venus: answer semaphore waits from the feedback slot when
+Subject: [PATCH 3/7] venus: answer semaphore waits from the feedback slot when
  it can
 
 A semaphore last signaled on a queue that cannot run the feedback
@@ -723,7 +723,7 @@ index b5f71bb..e910c57 100644
 From c9600cdc13d9620fa82cfd371920ce8fe879757c Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 22 Dec 2026 21:00:25 -0600
-Subject: [PATCH 4/6] venus: wake an idle ring that a caller still waits for
+Subject: [PATCH 4/7] venus: wake an idle ring that a caller still waits for
 
 The renderer's ring thread goes to sleep when the ring has been empty
 for the idle timeout, and sets the idle status first.  A submission that
@@ -836,7 +836,7 @@ index 8b4b9f0..cf7c305 100644
 From ae9fcc103765c32b525b03bb53ffdb1ab221963e Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 09:54:17 -0600
-Subject: [PATCH 5/6] venus: link the Haiku driver without libstdc++.so
+Subject: [PATCH 5/7] venus: link the Haiku driver without libstdc++.so
 
 The driver is C except for the RenkuOS window system code, which makes
 the linker driver g++ and libstdc++.so a needed library.  The driver
@@ -890,7 +890,7 @@ index c735ce3..d13bd7b 100644
 From a15b5a5badac6f793bc1c5b21fe629bb5b21991a Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 02:14:23 -0600
-Subject: [PATCH 6/6] venus: count the notify interval from before the status
+Subject: [PATCH 6/7] venus: count the notify interval from before the status
  read
 
 A submission that finds the ring idle notifies the renderer unless it
@@ -917,6 +917,12 @@ as before, so that a thread preempted between the two cannot mistake
 an old notification for a recent one.  Make the interval half the
 renderer's timeout to allow for the two clocks' rates.  The same for
 the notification a waiter sends.
+
+This is not known to fix anything that was seen.  It only makes the
+guest notify somewhat more often, at most about twice as often while the
+ring is idle.  The hang when decoding 4K VP9 (see "wake an idle ring that
+a caller still waits for") could not be reproduced any more, with or
+without either patch, and its cause is unconfirmed.
 
 Generated-by: LLM
 Assisted-by: Claude Fable 5.2
@@ -1008,6 +1014,184 @@ index cf7c305..08fb66e 100644
           return true;
        }
     }
+-- 
+2.56.1
+
+
+From afbb33cfd3192cb576f5b77906297b8064cd509d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 14:08:09 -0600
+Subject: [PATCH 7/7] venus: decode video only on a renderer with the same command
+ ids
+
+The Vulkan Video commands have no ids upstream; this driver sends them
+under local ones, 900 to 912. It did so whenever the renderer listed
+VK_KHR_video_queue, which says nothing about the ids. A renderer with
+video support under other ids would take command 900 for a protocol
+error and mark the ring fatal, and vn_ring aborts the process on that:
+no fallback to software for the application.
+
+Ask for a private capset field first, errata_video_commands, which only
+the renderer with those ids sets. Without it the driver lists none of
+the video extensions and vkGetPhysicalDeviceVideoCapabilitiesKHR and
+vkGetPhysicalDeviceVideoFormatPropertiesKHR, which an application can
+call without enabling an extension, return
+VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR without sending
+anything. The other video commands need a device with the extension.
+
+A renderer without the field has a shorter capset; both back ends read
+the rest as zero.
+
+Generated-by: LLM
+Assisted-by: Claude Opus 5.6
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/virtio-gpu/venus_hw.h        | 18 ++++++++++++++++++
+ src/virtio/vulkan/vn_physical_device.c  | 24 ++++++++++++++++--------
+ src/virtio/vulkan/vn_renderer.h         |  2 ++
+ src/virtio/vulkan/vn_renderer_virtgpu.c |  3 +++
+ src/virtio/vulkan/vn_renderer_vtest.c   |  3 +++
+ src/virtio/vulkan/vn_video.c            |  8 ++++++++
+ 6 files changed, 50 insertions(+), 8 deletions(-)
+
+diff --git a/src/virtio/virtio-gpu/venus_hw.h b/src/virtio/virtio-gpu/venus_hw.h
+index 3ef774b..2e0a445 100644
+--- a/src/virtio/virtio-gpu/venus_hw.h
++++ b/src/virtio/virtio-gpu/venus_hw.h
+@@ -69,6 +69,24 @@ struct virgl_renderer_capset_venus {
+     * dedicated heap (Host visible memory).
+     */
+    uint32_t use_guest_vram;
++
++   /* Errata (RenkuOS) local, not in upstream virglrenderer or Mesa.
++    *
++    * VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1 when the renderer dispatches
++    * the Vulkan Video commands under the local command type ids 900 to 912
++    * of Errata's venus-protocol. Upstream has assigned no ids to the video
++    * commands and will not assign these, so a driver must not enable a video
++    * extension, and must not send any of those commands, to a renderer that
++    * reports another value here; listing the video extensions in the
++    * extension mask does not say which ids the renderer expects.
++    *
++    * This is a magic number and not a flag so that a field upstream may add
++    * at this offset later is not taken for it. A renderer without the field
++    * has a shorter capset; the driver reads the missing bytes as zero.
++    */
++   uint32_t errata_video_commands;
+ };
+ 
++#define VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1 0x45564431u /* "EVD1" */
++
+ #endif /* VENUS_HW_H */
+diff --git a/src/virtio/vulkan/vn_physical_device.c b/src/virtio/vulkan/vn_physical_device.c
+index a6805fe..8d25ade 100644
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -1254,6 +1254,14 @@ vn_physical_device_get_passthrough_extensions(
+ {
+    struct vn_renderer *renderer = physical_dev->instance->renderer;
+ 
++   /* The video commands have ids of Errata's own (900 to 912). A renderer
++    * that lists the video extensions without the private capability expects
++    * other ids; it would take ours for a protocol error and the ring would
++    * be fatal, so it gets no video at all. VN_DEBUG=no_video hides the
++    * extensions for fallback tests.
++    */
++   const bool video = renderer->info.has_errata_video && !VN_DEBUG(NO_VIDEO);
++
+    *exts = (struct vk_device_extension_table){
+       /* promoted to VK_VERSION_1_1 */
+       .KHR_16bit_storage = true,
+@@ -1376,14 +1384,14 @@ vn_physical_device_get_passthrough_extensions(
+       .KHR_shader_subgroup_uniform_control_flow = true,
+       .KHR_shader_untyped_pointers = true,
+       .KHR_unified_image_layouts = true,
+-      /* Vulkan Video decode; VN_DEBUG=no_video hides it for fallback tests */
+-      .KHR_video_decode_av1 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_h264 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_h265 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_queue = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_decode_vp9 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_maintenance1 = !VN_DEBUG(NO_VIDEO),
+-      .KHR_video_queue = !VN_DEBUG(NO_VIDEO),
++      /* Vulkan Video decode */
++      .KHR_video_decode_av1 = video,
++      .KHR_video_decode_h264 = video,
++      .KHR_video_decode_h265 = video,
++      .KHR_video_decode_queue = video,
++      .KHR_video_decode_vp9 = video,
++      .KHR_video_maintenance1 = video,
++      .KHR_video_queue = video,
+       .KHR_workgroup_memory_explicit_layout = true,
+ 
+       /* EXT */
+diff --git a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
+index 8733502..cbca107 100644
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -69,6 +69,8 @@ struct vn_renderer_info {
+    bool has_timeline_sync;
+    bool has_implicit_fencing;
+    bool has_guest_vram;
++   /* the renderer takes the video commands under Errata's local ids */
++   bool has_errata_video;
+ 
+    uint32_t max_timeline_count;
+ 
+diff --git a/src/virtio/vulkan/vn_renderer_virtgpu.c b/src/virtio/vulkan/vn_renderer_virtgpu.c
+index 6d594cd..f57bb23 100644
+--- a/src/virtio/vulkan/vn_renderer_virtgpu.c
++++ b/src/virtio/vulkan/vn_renderer_virtgpu.c
+@@ -958,6 +958,9 @@ virtgpu_init_renderer_info(struct virtgpu *gpu)
+    memcpy(info->vk_extension_mask, capset->vk_extension_mask1,
+           sizeof(capset->vk_extension_mask1));
+ 
++   info->has_errata_video = capset->errata_video_commands ==
++                            VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1;
++
+    assert(capset->allow_vk_wait_syncs);
+ 
+    assert(capset->supports_multiple_timelines);
+diff --git a/src/virtio/vulkan/vn_renderer_vtest.c b/src/virtio/vulkan/vn_renderer_vtest.c
+index 298ebd6..14ba2f5 100644
+--- a/src/virtio/vulkan/vn_renderer_vtest.c
++++ b/src/virtio/vulkan/vn_renderer_vtest.c
+@@ -906,6 +906,9 @@ vtest_init_renderer_info(struct vtest *vtest)
+    memcpy(info->vk_extension_mask, capset->vk_extension_mask1,
+           sizeof(capset->vk_extension_mask1));
+ 
++   info->has_errata_video = capset->errata_video_commands ==
++                            VIRGL_RENDERER_CAPSET_VENUS_ERRATA_VIDEO_1;
++
+    assert(capset->allow_vk_wait_syncs);
+ 
+    assert(capset->supports_multiple_timelines);
+diff --git a/src/virtio/vulkan/vn_video.c b/src/virtio/vulkan/vn_video.c
+index 2ab2c64..e6ca9fe 100644
+--- a/src/virtio/vulkan/vn_video.c
++++ b/src/virtio/vulkan/vn_video.c
+@@ -47,6 +47,10 @@ vn_GetPhysicalDeviceVideoCapabilitiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   /* physical device commands can be called without enabling anything */
++   if (!physical_dev->base.vk.supported_extensions.KHR_video_queue)
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    if (!vn_video_codec_operation_supported(pVideoProfile->videoCodecOperation))
+       return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
+ 
+@@ -67,6 +71,10 @@ vn_GetPhysicalDeviceVideoFormatPropertiesKHR(
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   /* physical device commands can be called without enabling anything */
++   if (!physical_dev->base.vk.supported_extensions.KHR_video_queue)
++      return VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR;
++
+    const VkVideoProfileListInfoKHR *list = vk_find_struct_const(
+       pVideoFormatInfo->pNext, VIDEO_PROFILE_LIST_INFO_KHR);
+    for (uint32_t i = 0; list && i < list->profileCount; i++) {
 -- 
 2.56.1
 
