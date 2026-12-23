@@ -25,7 +25,6 @@ REQUIRES="
 	lib:libcairo$secondaryArchSuffix
 	lib:libenchant_2$secondaryArchSuffix
 	lib:libgdk_pixbuf_2.0$secondaryArchSuffix
-	lib:libgirepository_1.0$secondaryArchSuffix
 	lib:libglib_2.0$secondaryArchSuffix
 	lib:libgtk_3$secondaryArchSuffix
 	lib:libharfbuzz$secondaryArchSuffix
@@ -59,9 +58,12 @@ BUILD_PREREQUIRES="
 	cmd:gcc$secondaryArchSuffix
 	cmd:intltool_update
 	cmd:make
+	cmd:msgfmt
+	cmd:msgmerge
 	cmd:pkg_config$secondaryArchSuffix
 	cmd:valac
 	cmd:vapigen
+	cmd:xgettext
 	"
 
 defineDebugInfoPackage gtkspell3$secondaryArchSuffix \

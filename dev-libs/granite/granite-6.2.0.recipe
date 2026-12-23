@@ -22,7 +22,6 @@ REQUIRES="
 	lib:libcairo_gobject$secondaryArchSuffix
 	lib:libgee_0.8$secondaryArchSuffix
 	lib:libgdk_pixbuf_2.0$secondaryArchSuffix
-	lib:libgirepository_1.0$secondaryArchSuffix
 	lib:libglib_2.0$secondaryArchSuffix
 	lib:libgtk_3$secondaryArchSuffix
 	lib:libpango_1.0$secondaryArchSuffix
@@ -54,6 +53,7 @@ BUILD_PREREQUIRES="
 	cmd:gperf
 	cmd:make
 	cmd:meson
+	cmd:msgfmt
 	cmd:ninja
 	cmd:perl
 	cmd:pkg_config$secondaryArchSuffix
