@@ -1,5 +1,3 @@
- src/SDL12_compat.c | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
 From e417139252f5f2019297061039cae57c7a1e04f0 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 03:19:10 +0000
