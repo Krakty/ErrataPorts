@@ -47,6 +47,9 @@ BUILD()
 
 	export GOPATH=$BUILD_GOPATH
 	export GOROOT=$BUILD_GOROOT
+	# the chroot sets neither HOME nor XDG_CACHE_HOME, so go has no default
+	# for its build cache
+	export GOCACHE=$BUILD/gocache
 	export PATH=$PATH:$GOPATH/bin
 
 	# copy source
