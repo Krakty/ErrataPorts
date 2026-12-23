@@ -11,7 +11,6 @@ Subject: [PATCH 1/4] Haiku support
 * libfio.c: the OS name table was missing "QNX", add it and "Haiku".
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  Makefile      |   4 ++
  configure     |   3 ++
@@ -216,7 +215,6 @@ ERR_PTR(-EBUSY) was taken for an io_u and dereferenced. A flow job
 On Haiku, map -errno into the top 64 KiB of the address space and back.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  err.h | 32 ++++++++++++++++++++++++++++++++
  1 file changed, 32 insertions(+)
@@ -302,7 +300,6 @@ Subject: [PATCH 3/4] Haiku: direct I/O, CPU affinity, fadvise and error
   Haiku's negative EILSEQ did not match in t/verify.py.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  Makefile      |  2 +-
  ioengines.c   |  7 ++++++-
@@ -443,7 +440,6 @@ without extra Python packages, could not run it, so t/jsonplus2csv_test.py
 failed.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  tools/fio_jsonplus_clat2csv | 5 ++---
  1 file changed, 2 insertions(+), 3 deletions(-)
