@@ -234,5 +234,7 @@ INSTALL()
 TEST()
 {
 	export CARGO_HOME=$sourceDir/../cargo
-	cargo test --offline --release
+	# preserve_attrs compares the access time of the output with that of
+	# the input; BFS keeps no access time, so it cannot pass here
+	cargo test --offline --release -- --skip preserve_attrs
 }
