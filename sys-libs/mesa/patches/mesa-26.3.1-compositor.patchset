@@ -1,7 +1,7 @@
 From cefe01cb00f5ccd1d8e5a08fb79dbca4db8d5b78 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 00:59:02 -0600
-Subject: [PATCH] haiku: GPU scanout, shared surfaces and direct swaps for
+Subject: [PATCH 1/2] haiku: GPU scanout, shared surfaces and direct swaps for
  app_server
 
 What the RenkuOS app_server GPU compositor and its clients need from
@@ -698,6 +698,63 @@ index fe8e961..2c577f7 100644
  
     BRect bounds = view->Bounds();
     if ((uint32_t)bounds.IntegerWidth() + 1 != chain->extent.width ||
+-- 
+2.56.1
+
+
+From 40c551c0e2fd14f0f3f24f6c95bd5b99a645e0de Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 01:28:15 -0600
+Subject: [PATCH 2/2] egl/haiku: draw what the frontend holds before a direct
+ swap
+
+A direct swap copies the back buffer into the shared surface before
+the state tracker is flushed, and then skips that flush. Vertices of
+glBegin()/glEnd() that the frontend still held were therefore not in
+the copy; the next glClear() flushed them and then cleared them away.
+A program that ends its frame with immediate-mode drawing and no
+glFlush() showed only its clear colour on virgl and radeonsi, while
+the bitmap copy path (llvmpipe) showed the scene.
+
+Flush the bitmap cache and the stored vertices before the copy.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/egl/drivers/haiku/egl_haiku.cpp | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index ccbf0d0..72a0956 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -64,6 +64,8 @@
+ 
+ extern "C" {
+ #include "target-helpers/inline_sw_helper.h"
++#include "main/context.h"
++#include "state_tracker/st_cb_bitmap.h"
+ 
+ #include "util/os_misc.h"
+ #include "util/os_time.h"
+@@ -819,8 +821,14 @@ haiku_swap_buffers(_EGLDisplay *disp, _EGLSurface *surf)
+     * buffer back synchronously instead of through the staging textures. */
+    static const bool forceCopy = os_get_option("RENKU_PRESENT_COPY") != NULL;
+    const bool copy = backBuffer != NULL && (screen->flush_frontbuffer == NULL || forceCopy);
+-   const bool direct = copy && !forceCopy && buffer->winsysContext &&
+-                       renku_present(hgl_surf, st->pipe, backBuffer);
++   bool direct = false;
++   if (copy && !forceCopy && buffer->winsysContext) {
++      /* The direct swap copies the back buffer here, before the frontend
++       * is flushed below: what it still holds has to be drawn first. */
++      st_flush_bitmap_cache(st);
++      FLUSH_VERTICES(st->ctx, 0, 0);
++      direct = renku_present(hgl_surf, st->pipe, backBuffer);
++   }
+    const bool pipelined = copy && !direct && !haiku_present_sync() && buffer->winsysContext != NULL;
+    struct haiku_present_issue_args issue = { hgl_surf, st->pipe, backBuffer };
+ 
 -- 
 2.56.1
 
