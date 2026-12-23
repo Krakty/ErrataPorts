@@ -96,18 +96,21 @@ INSTALL()
 
 TEST()
 {
-	# The RUNPATH must reach libperl.so through the system hierarchy, not
-	# through a /packages/perl-*/ directory of one perl package.
+	# The run path must reach libperl.so through the system hierarchy, not
+	# through a /packages/perl-*/ directory of one perl package. The linker
+	# writes it as DT_RPATH here; accept DT_RUNPATH as well.
 	local runpath dir found=
-	runpath=$(readelf -d src/openmortal | sed -n 's/.*(RUNPATH).*\[\(.*\)\]/\1/p')
-	echo "RUNPATH: $runpath"
+	runpath=$(readelf -d src/openmortal \
+		| sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p')
+	echo "run path: $runpath"
+	[ -n "$runpath" ] || return 1
 	case "$runpath" in
 		*/packages/*) return 1 ;;
 	esac
 	for dir in ${runpath//:/ }; do
 		[ -e "$dir/libperl.so" ] && found=$dir/libperl.so
 	done
-	echo "libperl.so via RUNPATH: ${found:-not found}"
+	echo "libperl.so via run path: ${found:-not found}"
 	[ -n "$found" ] || return 1
 
 	# haikuports#15207: the game aborted in perl_parse() at start-up
