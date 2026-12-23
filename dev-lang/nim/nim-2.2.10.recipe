@@ -85,7 +85,12 @@ BUILD()
 	bin/nim c koch
 	./koch boot -d:release
 	(cd lib && ../bin/nim c --app:lib -d:createNimRtl -d:release nimrtl.nim)
-	./koch tools
+	# Not "./koch tools": besides the tools below it builds atlas, whose
+	# source it clones from GitHub. A build chroot has no name resolution
+	# ("Could not resolve host: github.com"), and atlas is not installed
+	# anyway. nimble is built from the copy bundled in dist/.
+	./koch toolsNoExternal
+	./koch nimble
 
 	# Docs
 	./koch docs
