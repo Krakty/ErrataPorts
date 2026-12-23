@@ -1,0 +1,63 @@
+SUMMARY="PostgreSQL database adapter for Python"
+DESCRIPTION="Psycopg 3 is a PostgreSQL database adapter for Python. This is the pure \
+Python implementation, which uses the libpq client library through ctypes."
+HOMEPAGE="https://www.psycopg.org/psycopg3/"
+COPYRIGHT="2020-2025 The Psycopg Team"
+LICENSE="GNU LGPL v3"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py3/${portName:0:1}/psycopg/psycopg-3.3.10-py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		lib:libpq
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		lib:libpq
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix psycopg-3.3.10-py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/psycopg-3.3.10-py3-none-any.whl" \
+			python$pythonVersion -c "import psycopg; print(psycopg.__version__, psycopg.pq.__impl__, psycopg.pq.version())"
+	done
+}

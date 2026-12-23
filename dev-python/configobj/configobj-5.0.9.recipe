@@ -1,0 +1,62 @@
+SUMMARY="Config file reading, writing and validation"
+DESCRIPTION="ConfigObj is a simple but powerful config file reader and writer: an ini \
+file round tripper. It also supports validation of the values against a \
+specification."
+HOMEPAGE="https://github.com/DiffSK/configobj"
+COPYRIGHT="2003-2024 Michael Foord, Nicola Larosa, Rob Dennis, Eli Courtwright"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://files.pythonhosted.org/packages/py2.py3/${portName:0:1}/configobj/configobj-5.0.9-py2.py3-none-any.whl#noarchive"
+CHECKSUM_SHA256="1ba10c5b6ee16229c79a05047aeda2b55eb4e80d7c7d8ecf17ec1ca600c79882"
+
+ARCHITECTURES="any"
+
+BUILD_REQUIRES="
+	haiku_devel
+	"
+
+PYTHON_VERSIONS=(3.14)
+
+for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+	pythonPackage=python${pythonVersion//.}
+
+	eval "PACKAGE_NAME_$pythonPackage=${portName}_python$pythonVersion"
+	eval "PROVIDES_$pythonPackage=\"
+		${portName}_python$pythonVersion = $portVersion
+		${portName}_$pythonPackage = $portVersion
+		\""
+	eval "REQUIRES_$pythonPackage=\"
+		haiku
+		cmd:python$pythonVersion
+		\""
+
+	BUILD_REQUIRES+="
+		installer_$pythonPackage
+		"
+	BUILD_PREREQUIRES+="
+		cmd:python$pythonVersion
+		"
+	TEST_REQUIRES+="
+		"
+done
+
+INSTALL()
+{
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		pythonPackage=python${pythonVersion//.}
+
+		python$pythonVersion -m installer -p $prefix configobj-5.0.9-py2.py3-none-any.whl
+
+		packageEntries $pythonPackage \
+			$prefix/lib/python*
+	done
+}
+
+TEST()
+{
+	# a wheel is a zip file python can import from
+	for pythonVersion in ${PYTHON_VERSIONS[@]}; do
+		PYTHONPATH="$PWD/configobj-5.0.9-py2.py3-none-any.whl" \
+			python$pythonVersion -c "from configobj import ConfigObj; c = ConfigObj(['[a]', 'b = 1']); assert c['a']['b'] == '1'"
+	done
+}
