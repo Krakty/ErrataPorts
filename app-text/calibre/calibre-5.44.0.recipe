@@ -7,7 +7,7 @@ convenient reading. It is cross platform, running on Linux, Windows and macOS."
 HOMEPAGE="https://calibre-ebook.com/"
 COPYRIGHT="2008-2019 Kovid Goyal"
 LICENSE="GNU GPL v3"
-REVISION="3"
+REVISION="4"
 SOURCE_URI="https://download.calibre-ebook.com/$portVersion/calibre-$portVersion.tar.xz"
 CHECKSUM_SHA256="6ffaa3eafd36a24355e5957f0f838db6db6d3456cfa17cb4d139fd94ebaf88ec"
 PATCHES="calibre-$portVersion.patchset"
@@ -48,8 +48,12 @@ PROVIDES="
 	cmd:markdown_calibre$commandSuffix
 	cmd:web2disk$commandSuffix
 	"
+# Only libraries that calibre's own binaries link are listed as lib:
+# requirements (strict policy rejects the others). fontconfig is required as
+# a package: calibre loads libfontconfig with ctypes when it scans fonts.
 REQUIRES="
 	dbus$secondaryArchSuffix
+	fontconfig$secondaryArchSuffix
 	haiku$secondaryArchSuffix
 	cmd:python3.10
 	apsw_python310
@@ -78,37 +82,19 @@ REQUIRES="
 #	lib:libdbus_1$secondaryArchSuffix
 #	lib:libdbus_glib_1$secondaryArchSuffix
 #	lib:libeasylzma$secondaryArchSuffix
-	lib:libexpat$secondaryArchSuffix
-	lib:libffi$secondaryArchSuffix
-	lib:libfontconfig$secondaryArchSuffix
+	lib:libcrypto$secondaryArchSuffix
 	lib:libfreetype$secondaryArchSuffix
-	lib:libgcrypt$secondaryArchSuffix
-	lib:libglib_2.0$secondaryArchSuffix
-	lib:libgpg_error$secondaryArchSuffix
+	lib:libGL$secondaryArchSuffix
 	lib:libhunspell_1.7$secondaryArchSuffix
 	lib:libhyphen$secondaryArchSuffix
-	lib:libiconv$secondaryArchSuffix
 	lib:libicui18n$secondaryArchSuffix
-	lib:libjpeg$secondaryArchSuffix
 #	lib:libjxrlib$secondaryArchSuffix
 #	lib:libmozjpeg$secondaryArchSuffix
 	lib:libmtp$secondaryArchSuffix
-	lib:libncursesw$secondaryArchSuffix
-	lib:libpng16$secondaryArchSuffix
 	lib:libpodofo$secondaryArchSuffix
-	lib:libpoppler$secondaryArchSuffix
-	lib:libpoppler_qt5$secondaryArchSuffix
 	lib:libQt5Core$secondaryArchSuffix
-	lib:libQt5WebEngine$secondaryArchSuffix
-	lib:libreadline$secondaryArchSuffix
 	lib:libstemmer$secondaryArchSuffix
-	lib:libsqlite3$secondaryArchSuffix
-	lib:libssl$secondaryArchSuffix
 	lib:libusb_1.0$secondaryArchSuffix
-	lib:libwebp$secondaryArchSuffix
-	lib:libxml2$secondaryArchSuffix
-	lib:libxslt$secondaryArchSuffix
-	lib:libz$secondaryArchSuffix
 	"
 
 BUILD_REQUIRES="
