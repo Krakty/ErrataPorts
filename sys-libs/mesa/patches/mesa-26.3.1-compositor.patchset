@@ -1,4 +1,4 @@
-From cefe01cb00f5ccd1d8e5a08fb79dbca4db8d5b78 Mon Sep 17 00:00:00 2001
+From 0754c968c58ee077aa7554353f17adb8dfd225eb Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 00:59:02 -0600
 Subject: [PATCH 1/2] haiku: GPU scanout, shared surfaces and direct swaps for
@@ -54,10 +54,10 @@ Signed-off-by: Thomas Lindell <tlindell@gmail.com>
  12 files changed, 349 insertions(+), 21 deletions(-)
 
 diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
-index 01e39c9..336dd88 100644
+index 3268e5d..22a8662 100644
 --- a/include/haiku-libdrm/virtgpu_render.h
 +++ b/include/haiku-libdrm/virtgpu_render.h
-@@ -30,8 +30,8 @@
+@@ -61,8 +61,8 @@
   *   queues its commands; Linux queues them once they have signalled.
   * - Syncobj timeouts are absolute, in nanoseconds of system_time() (which
   *   is what CLOCK_MONOTONIC counts), as Linux's are of CLOCK_MONOTONIC.
@@ -68,7 +68,7 @@ index 01e39c9..336dd88 100644
   */
  #ifndef _VIRTGPU_RENDER_H
  #define _VIRTGPU_RENDER_H
-@@ -67,6 +67,10 @@ enum {
+@@ -98,6 +98,10 @@ enum {
  	VIRTGPU_RENDER_SYNCOBJ_SIGNAL,
  	VIRTGPU_RENDER_SYNCOBJ_TRANSFER,
  	VIRTGPU_RENDER_SYNCOBJ_QUERY,
@@ -79,7 +79,7 @@ index 01e39c9..336dd88 100644
  };
  
  
-@@ -231,6 +235,27 @@ struct virtgpu_render_context_init {
+@@ -262,6 +266,27 @@ struct virtgpu_render_context_init {
  	uint64	ctx_set_params;	// user pointer to virtgpu_render_context_set_param[]
  };
  
