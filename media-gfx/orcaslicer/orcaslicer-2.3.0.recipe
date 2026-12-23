@@ -11,7 +11,7 @@ Main features:
 HOMEPAGE="https://github.com/SoftFever/OrcaSlicer"
 COPYRIGHT="SoftFever"
 LICENSE="GNU AGPL v3"
-REVISION="5"
+REVISION="6"
 SOURCE_URI="https://github.com/SoftFever/OrcaSlicer/archive/refs/tags/v$portVersion.tar.gz"
 CHECKSUM_SHA256="1b3480a372f6514a792f6486f3e9a27eeda67389044d53c0c51b0a84ef1454f8"
 SOURCE_DIR="OrcaSlicer-$portVersion"
@@ -26,6 +26,27 @@ SOURCE_URI_3="https://gitlab.freedesktop.org/mesa/mesa/-/archive/$srcGitRev3/mes
 CHECKSUM_SHA256_3="84e6d3c9c1eb4ff1325aebf2ea831722075621b5a65650b651e8429d26cf8938"
 SOURCE_DIR_3="mesa-$srcGitRev3"
 PATCHES_3="orcaslicer-$portVersion-mesa.patchset"
+
+# The archives deps/ builds on Haiku, with the checksums of deps/*/*.cmake. BUILD puts
+# them into the download cache of deps/, there is no network in the build chroot.
+SOURCE_URI_4="https://github.com/SoftFever/OrcaSlicer_deps/releases/download/gmp-6.2.1/gmp-6.2.1.tar.bz2#noarchive"
+CHECKSUM_SHA256_4="eae9326beb4158c386e39a356818031bd28f3124cf915f8c5b1dc4c7a36b4d7c"
+SOURCE_URI_5="https://www.mpfr.org/mpfr-4.2.1/mpfr-4.2.1.tar.bz2#noarchive"
+CHECKSUM_SHA256_5="b9df93635b20e4089c29623b19420c4ac848a1b29df1cfd59f26cab0d2666aa0"
+SOURCE_URI_6="https://github.com/CGAL/cgal/archive/refs/tags/v5.4.zip#noarchive"
+CHECKSUM_SHA256_6="d7605e0a5a5ca17da7547592f6f6e4a59430a0bc861948974254d0de43eab4c0"
+SOURCE_URI_7="https://download.savannah.gnu.org/releases/freetype/freetype-2.12.1.tar.gz#noarchive"
+CHECKSUM_SHA256_7="efe71fd4b8246f1b0b1b9bfca13cfff1c9ad85930340c27df469733bbb620938"
+SOURCE_URI_8="https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V7_6_0.zip#noarchive"
+CHECKSUM_SHA256_8="28334f0e98f1b1629799783e9b4d21e05349d89e695809d7e6dfa45ea43e1dbc"
+SOURCE_URI_9="https://github.com/opencv/opencv/archive/refs/tags/4.6.0.tar.gz#noarchive"
+CHECKSUM_SHA256_9="1ec1cba65f9f20fe5a41fda1586e01c70ea0c9a6d7b67c9e13edf0cfe2239277"
+SOURCE_URI_10="https://github.com/floriankirsch/OpenCSG/archive/refs/tags/opencsg-1-4-2-release.zip#noarchive"
+CHECKSUM_SHA256_10="51afe0db79af8386e2027d56d685177135581e0ee82ade9d7f2caff8deab5ec5"
+SOURCE_URI_11="https://github.com/SoftFever/Orca-deps-libnoise/archive/refs/tags/1.0.zip#noarchive"
+CHECKSUM_SHA256_11="96ffd6cc47898dd8147aab53d7d1b1911b507d9dbaecd5613ca2649468afd8b6"
+SOURCE_URI_12="https://github.com/qhull/qhull/archive/v8.0.1.zip#noarchive"
+CHECKSUM_SHA256_12="5287f5edd6a0372588f5d6640799086a4033d89d19711023ef8229dd9301d69b"
 
 ADDITIONAL_FILES="
 	orcaslicer.rdef.in
@@ -181,8 +202,26 @@ BUILD_PREREQUIRES="
 	cmd:xgettext
 	"
 
+# addDepArchive <name in deps/> <directory with the archive>
+addDepArchive()
+{
+	mkdir -p deps/DL_CACHE/$1
+	cp $2/* deps/DL_CACHE/$1/
+}
+
 BUILD()
 {
+	# deps/ finds its archives in the cache and downloads nothing
+	addDepArchive GMP $sourceDir4
+	addDepArchive MPFR $sourceDir5
+	addDepArchive CGAL $sourceDir6
+	addDepArchive FREETYPE $sourceDir7
+	addDepArchive OCCT $sourceDir8
+	addDepArchive OpenCV $sourceDir9
+	addDepArchive OpenCSG $sourceDir10
+	addDepArchive libnoise $sourceDir11
+	addDepArchive Qhull $sourceDir12
+
 	# build deps
 	cmake -S deps -B deps/build/release \
 		-G Ninja \
