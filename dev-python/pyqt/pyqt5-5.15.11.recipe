@@ -29,8 +29,26 @@ qtVersion="${portVersion%.*}"
 PROVIDES="
 	pyqt5$secondaryArchSuffix = $portVersionCompat
 	"
+# The base package holds only the sip API description (data/sip): the Qt
+# libraries are used by the modules in the python310 package, and strict
+# policy rejects library requirements that a package does not use.
 REQUIRES="
 	haiku$secondaryArchSuffix
+	"
+REPLACES="
+	pyqt$secondaryArchSuffix
+	"
+PROVIDES_python310="
+	pyqt5${secondaryArchSuffix}_python310 = $portVersionCompat
+	cmd:pylupdate5$commandSuffix
+	cmd:pyrcc5$commandSuffix
+	cmd:pyuic5$commandSuffix
+	"
+REQUIRES_python310="
+	haiku$secondaryArchSuffix
+	pyqt5$secondaryArchSuffix == $portVersion base
+	pyqt5_sip_python310
+	cmd:python$PYTHON3_VERSION
 	lib:libQt5Bluetooth$secondaryArchSuffix
 	lib:libQt5Core$secondaryArchSuffix
 	lib:libQt5Designer$secondaryArchSuffix
@@ -61,22 +79,6 @@ REQUIRES="
 	lib:libQt5Xml$secondaryArchSuffix
 	lib:libQt5XmlPatterns$secondaryArchSuffix
 	lib:libGL${secondaryArchSuffix}
-	"
-REPLACES="
-	pyqt$secondaryArchSuffix
-	"
-PROVIDES_python310="
-	pyqt5${secondaryArchSuffix}_python310 = $portVersionCompat
-	cmd:pylupdate5$commandSuffix
-	cmd:pyrcc5$commandSuffix
-	cmd:pyuic5$commandSuffix
-	"
-REQUIRES_python310="
-	haiku$secondaryArchSuffix
-	pyqt5$secondaryArchSuffix == $portVersion base
-	pyqt5_sip_python310
-	cmd:python$PYTHON3_VERSION
-	$REQUIRES
 	"
 REPLACES_python310="
 	pyqt${secondaryArchSuffix}_python39
