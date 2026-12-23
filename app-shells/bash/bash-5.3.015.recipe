@@ -5,7 +5,7 @@ incorporates useful features from the Korn and C shells (ksh and csh)."
 HOMEPAGE="https://www.gnu.org/software/bash/"
 COPYRIGHT="1987-2026 Free Software Foundation, Inc."
 LICENSE="GNU GPL v3"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz
 	https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz"
 for i in {001..015}; do
@@ -49,7 +49,6 @@ REQUIRES="
 	lib:libreadline
 	lib:libncursesw
 	lib:libintl
-	lib:libiconv
 	"
 
 BUILD_REQUIRES="
@@ -88,6 +87,10 @@ PATCH()
 
 BUILD()
 {
+	# getaddrinfo() and friends are in libnetwork: without it configure
+	# finds no networking, so /dev/tcp and /dev/udp are unsupported and
+	# lib/sh/netopen.c no longer compiles with GCC 15.
+	export LIBS="-lnetwork"
 	runConfigure ./configure \
 		--without-bash-malloc --with-installed-readline
 	make $jobArgs
