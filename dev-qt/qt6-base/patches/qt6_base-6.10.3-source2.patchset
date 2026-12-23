@@ -266,7 +266,6 @@ unlock the previous context's view when another one is made current,
 and make OSMesaMakeCurrent(NULL) release the current context.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/platform/osmesa_bgl.h | 40 ++++++++++++++++++++++++++++++++++++++-
  1 file changed, 39 insertions(+), 1 deletion(-)
@@ -366,7 +365,6 @@ Create offscreen surfaces with a buffer of at least 1x1 pixels and
 make them current at that size.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/platform/qhaikuglcontext.cpp        |  6 ++++--
  src/platform/qhaikuintegration.cpp      | 15 +++++++++++++++
@@ -484,7 +482,6 @@ QT_HAIKU_GL=osmesa. The integration gives out the EGL display as
 "egldisplay".
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/platform/platform.pro              |   5 +-
  src/platform/qhaikueglcontext.cpp      | 147 +++++++++++++++++++++++++
