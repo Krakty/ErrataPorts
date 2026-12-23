@@ -8309,7 +8309,6 @@ reports OpenGL ES in EGL_CLIENT_APIS.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/egl/drivers/haiku/egl_haiku.cpp | 4 +++-
  1 file changed, 3 insertions(+), 1 deletion(-)
@@ -8347,7 +8346,6 @@ in, so plain memory is enough.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/gallium/winsys/sw/hgl/hgl_sw_winsys.cpp | 9 ++++++++-
  1 file changed, 8 insertions(+), 1 deletion(-)
@@ -8401,7 +8399,6 @@ toolkit compositing a web engine's frames, for one.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  src/egl/drivers/haiku/egl_haiku.cpp     | 107 ++++++++++++++++++++++++
  src/gallium/frontends/hgl/hgl.c         |  69 ++++++++++++++-
