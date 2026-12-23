@@ -12,6 +12,7 @@ REVISION="3"
 SOURCE_URI="https://registry.npmjs.org/npm/-/npm-$portVersion.tgz"
 SOURCE_DIR="package"
 CHECKSUM_SHA256="5cd1e5ab971ea6333f910bc2d50700167c5ef4e66da279b2a3efc874c6b116e4"
+ADDITIONAL_FILES="global-install.sh"
 
 ARCHITECTURES="x86_64 !x86_gcc2"
 
@@ -53,7 +54,7 @@ TEST()
 {
 	# The upstream suite needs ~1000 development packages from the registry
 	# and is not in the release tarball. Offline smoke test instead: the
-	# version, and tests/global-install.sh (haikuports#13741) against a
+	# version, and additional-files/global-install.sh (haikuports#13741) against a
 	# throw-away prefix.
 	test "$(node . --version)" = "$portVersion"
 	tmp="$(pwd)/../npm-test"
@@ -62,5 +63,5 @@ TEST()
 	ln -s "$(pwd)/bin/npm-cli.js" "$tmp/bin/npm"
 	HOME="$tmp/home" PATH="$tmp/bin:$PATH" npm_config_offline=true \
 		npm_config_cache="$tmp/cache" npm_config_prefix="$tmp/prefix" \
-		sh "$portDir/tests/global-install.sh"
+		sh "$portDir/additional-files/global-install.sh"
 }
