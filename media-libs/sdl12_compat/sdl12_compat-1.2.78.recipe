@@ -32,9 +32,11 @@ PROVIDES="
 	sdl12_compat$secondaryArchSuffix = $portVersion
 	lib:libSDL_1.2$secondaryArchSuffix = $libVersionCompat
 	"
+# SDL2 is loaded with dlopen(), so there is no NEEDED entry for the policy
+# check of a lib: requirement to find; require the package.
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libSDL2_2.0$secondaryArchSuffix
+	libsdl2$secondaryArchSuffix
 	"
 CONFLICTS="
 	libsdl$secondaryArchSuffix
