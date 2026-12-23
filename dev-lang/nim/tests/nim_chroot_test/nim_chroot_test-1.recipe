@@ -12,6 +12,10 @@ HOMEPAGE="https://nim-lang.org/"
 COPYRIGHT="2026 RenkuOS"
 LICENSE="MIT"
 REVISION="1"
+# haikuporter refuses a recipe without SOURCE_URI: source/hello.tar.gz holds
+# nim_chroot_test-1/hello.nim, the one-line program BUILD() compiles.
+SOURCE_URI="file://source/hello.tar.gz"
+CHECKSUM_SHA256="637f82bbdfc270fec098665e1221280f05a5b8a039ea04a9bb35e53f0ced42b2"
 
 ARCHITECTURES="x86_64"
 DISABLE_SOURCE_PACKAGE="yes"
@@ -34,7 +38,6 @@ BUILD_PREREQUIRES="
 BUILD()
 {
 	export XDG_CACHE_HOME="$PWD/cache"
-	echo 'echo "hello from nim"' > hello.nim
 	nim --verbosity:2 c -o:hello hello.nim > nim.log 2>&1
 	status=$?
 	grep -E "used config file|Error" nim.log || true
