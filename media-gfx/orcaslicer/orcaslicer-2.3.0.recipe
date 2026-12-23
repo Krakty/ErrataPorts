@@ -69,7 +69,6 @@ REQUIRES="
 	lib:libboost_date_time$secondaryArchSuffix
 	lib:libboost_system$secondaryArchSuffix
 	lib:libboost_thread$secondaryArchSuffix
-	lib:libbrotlidec$secondaryArchSuffix
 	lib:libcairo$secondaryArchSuffix
 	lib:libcrypto$secondaryArchSuffix
 	lib:libcurl$secondaryArchSuffix
@@ -85,13 +84,8 @@ REQUIRES="
 	lib:libhalf_2_4$secondaryArchSuffix
 	lib:libharfbuzz$secondaryArchSuffix
 	lib:libglib_2.0$secondaryArchSuffix
-	lib:libgstapp_1.0$secondaryArchSuffix
-	lib:libgstaudio_1.0$secondaryArchSuffix
 	lib:libgstbase_1.0$secondaryArchSuffix
-	lib:libgstpbutils_1.0$secondaryArchSuffix
 	lib:libgstreamer_1.0$secondaryArchSuffix
-	lib:libgsttag_1.0$secondaryArchSuffix
-	lib:libgstvideo_1.0$secondaryArchSuffix
 	lib:libgmodule_2.0$secondaryArchSuffix
 	lib:libgobject_2.0$secondaryArchSuffix
 	lib:libgtk_3$secondaryArchSuffix
