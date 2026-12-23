@@ -25,3 +25,39 @@ index 7942ff4..9c06a0a 100644
 -- 
 2.54.0
 
+From a7ee4996394d6c068c493d7ac3f74536585fd7db Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 04:42:29 +0000
+Subject: [PATCH] Haiku: do not dlclose() SDL2
+
+The test programs aborted at exit with libglvnd's assertion
+"clientRefcount > 0" in __glDispatchFini(). The library destructor
+dlclose()s SDL2 at that point; without the dlclose() they exit normally
+(presumably unloading SDL2 unloads libGL out of order). Leave SDL2
+loaded on Haiku.
+---
+ src/SDL12_compat.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/SDL12_compat.c b/src/SDL12_compat.c
+index 9c06a0a..4b624d1 100644
+--- a/src/SDL12_compat.c
++++ b/src/SDL12_compat.c
+@@ -1346,7 +1346,14 @@ static char loaderror[256];
+     static void *Loaded_SDL20 = NULL;
+     #define LoadSDL20Library() ((Loaded_SDL20 = dlopen(SDL20_LIBNAME, RTLD_LOCAL|RTLD_NOW)) != NULL)
+     #define LookupSDL20Sym(sym) dlsym(Loaded_SDL20, sym)
++    #ifdef __HAIKU__
++    /* Do not unload SDL2 on Haiku: when this runs from the library destructor
++       at exit, libglvnd aborts in __glDispatchFini() ("clientRefcount > 0"),
++       presumably because libGL goes with SDL2. The process ends anyway. */
++    #define CloseSDL20Library() { Loaded_SDL20 = NULL; }
++    #else
+     #define CloseSDL20Library() { if (Loaded_SDL20) { dlclose(Loaded_SDL20); Loaded_SDL20 = NULL; } }
++    #endif
+ #else
+     #error Please define your platform.
+ #endif
+-- 
+2.54.0
+
