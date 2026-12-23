@@ -1,7 +1,7 @@
 From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:06:06 -0600
-Subject: [PATCH 1/3] venus: support Vulkan Video decode
+Subject: [PATCH 1/4] venus: support Vulkan Video decode
 
 Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
 VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
@@ -524,7 +524,7 @@ index 0000000..25baee6
 From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:20:40 -0600
-Subject: [PATCH 2/3] venus: reject video codec operations other than decode
+Subject: [PATCH 2/4] venus: reject video codec operations other than decode
 
 The protocol carries no encode structs, so encode profiles cannot be
 queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
@@ -593,10 +593,10 @@ index d6a8c6b..2ab2c64 100644
 2.56.1
 
 
-From 7dfbc7a1bf5a185fee2b159fee07ef1de0a93ef9 Mon Sep 17 00:00:00 2001
+From e8bb29f45d6b56e123d9cb8e8c5e17b79a85c0f7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 15:03:16 -0600
-Subject: [PATCH 3/3] venus: answer semaphore waits from the feedback slot when
+Subject: [PATCH 3/4] venus: answer semaphore waits from the feedback slot when
  it can
 
 A semaphore last signaled on a queue that cannot run the feedback
@@ -716,6 +716,119 @@ index b5f71bb..e910c57 100644
        if (result != VK_SUCCESS)
           return result;
        if (val < values[i]) {
+-- 
+2.56.1
+
+
+From c9600cdc13d9620fa82cfd371920ce8fe879757c Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Tue, 22 Dec 2026 21:00:25 -0600
+Subject: [PATCH 4/4] venus: wake an idle ring that a caller still waits for
+
+The renderer's ring thread goes to sleep when the ring has been empty
+for the idle timeout, and sets the idle status first.  A submission that
+finds the idle status notifies the renderer, but not when a notification
+was sent less than VN_RING_IDLE_TIMEOUT_NS before: the renderer is then
+taken to be awake still.
+
+That does not always hold.  The time of a notification is taken after
+the status was read, and the submitting thread can lose the CPU in
+between; and the renderer sets the idle status before it looks at the
+tail a last time, so a notification can go to a renderer that was awake
+and did not sleep at all.  Either way the renderer can be asleep again
+inside the interval.  A submission made then is not announced, and
+vn_ring_wait_seqno() polls the head for ever: the ring monitor keeps
+the alive status set, so the watchdog does not fire, and with no other
+thread submitting nothing wakes the ring.
+
+Seen on a RenkuOS guest decoding 4K VP9 through FFmpeg's Vulkan hwaccel
+with frames read back on two more threads, on a heavily loaded host: the
+decoding thread stayed in vn_ring_wait_seqno() under
+vkGetSemaphoreCounterValue with the ring's head behind its tail and the
+status at IDLE|ALIVE, and the renderer's ring thread in its idle wait.
+
+Let a waiter that has started to sleep notify a ring that is idle, at
+the same rate limit, in vn_ring_wait_seqno() and when waiting for ring
+space.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/vn_ring.c | 46 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 46 insertions(+)
+
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+index 8b4b9f0..cf7c305 100644
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -186,6 +186,39 @@ vn_ring_get_seqno_status(struct vn_ring *ring, uint32_t seqno)
+    return vn_ring_ge_seqno(ring, vn_ring_load_head(ring), seqno);
+ }
+ 
++/* Wake the renderer's ring thread when it sleeps (idle status) although the
++ * caller still waits for it.
++ *
++ * vn_ring_submit_internal does not notify an idle ring when it has sent a
++ * notification less than VN_RING_IDLE_TIMEOUT_NS before, on the assumption
++ * that the renderer cannot have gone back to sleep that soon.  The time of a
++ * notification is taken after the status was read, though, and the thread
++ * can be preempted in between; the renderer may also have been awake then
++ * (it sets the idle status before it looks at the tail a last time).  The
++ * renderer can so be asleep again within the interval, and a submission in
++ * it is never announced.  Nothing else would wake the ring for a caller
++ * that waits for that submission.
++ */
++static void
++vn_ring_wake_idle_locked(struct vn_ring *ring)
++{
++   if (!(vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA))
++      return;
++
++   const int64_t now = os_time_get_nano();
++   if (!os_time_timeout(ring->last_notify, ring->next_notify, now))
++      return;
++   ring->last_notify = now;
++   ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++
++   uint32_t notify_ring_data[8];
++   struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
++      notify_ring_data, sizeof(notify_ring_data));
++   vn_encode_vkNotifyRingMESA(&local_enc, 0, ring->id, ring->cur, 0);
++   vn_renderer_submit_simple(ring->instance->renderer, notify_ring_data,
++                             vn_cs_encoder_get_len(&local_enc));
++}
++
+ void
+ vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
+ {
+@@ -201,6 +234,17 @@ vn_ring_wait_seqno(struct vn_ring *ring, uint32_t seqno)
+          vn_relax_fini(&relax_state);
+          return;
+       }
++
++      /* once the wait sleeps: the commands are pending, so an idle ring
++       * has missed its notification
++       */
++      if (relax_state.iter >= (1u << relax_state.profile.busy_wait_order) &&
++          (vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA)) {
++         mtx_lock(&ring->mutex);
++         vn_ring_wake_idle_locked(ring);
++         mtx_unlock(&ring->mutex);
++      }
++
+       vn_relax(&relax_state);
+    } while (true);
+ }
+@@ -244,6 +288,8 @@ vn_ring_wait_space(struct vn_ring *ring, uint32_t size)
+       struct vn_relax_state relax_state =
+          vn_relax_init(ring->instance, VN_RELAX_REASON_RING_SPACE);
+       do {
++         /* the ring is full: an idle renderer has missed a notification */
++         vn_ring_wake_idle_locked(ring);
+          vn_relax(&relax_state);
+          if (vn_ring_has_space(ring, size, &head)) {
+             vn_relax_fini(&relax_state);
 -- 
 2.56.1
 
