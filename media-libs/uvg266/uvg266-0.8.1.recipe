@@ -1,0 +1,87 @@
+SUMMARY="An open-source VVC (H.266) encoder"
+DESCRIPTION="uvg266 is an academic open-source VVC encoder based on \
+Kvazaar. It is written in C and comes as a library (libuvg266) and a \
+command line encoder (uvg266) that reads raw YUV video and writes a VVC \
+bitstream."
+HOMEPAGE="https://github.com/ultravideo/uvg266"
+COPYRIGHT="2021-2024 Tampere University, ITU/ISO/IEC, project contributors"
+LICENSE="BSD (3-clause)"
+REVISION="1"
+SOURCE_URI="https://github.com/ultravideo/uvg266/archive/refs/tags/v$portVersion.tar.gz"
+CHECKSUM_SHA256="9a2c68f94a1105058d1e654191036423d0a0fcf33b7e790dd63801997540b6ec"
+SOURCE_FILENAME="uvg266-$portVersion.tar.gz"
+ADDITIONAL_FILES="uvg266-smoke-test.sh"
+
+ARCHITECTURES="?all x86_64"
+SECONDARY_ARCHITECTURES="?x86"
+
+commandBinDir=$binDir
+commandSuffix=$secondaryArchSuffix
+if [ "$targetArchitecture" = x86_gcc2 ]; then
+	commandSuffix=
+	commandBinDir=$prefix/bin
+fi
+
+PROVIDES="
+	uvg266$secondaryArchSuffix = $portVersion
+	cmd:uvg266$commandSuffix = $portVersion
+	lib:libuvg266$secondaryArchSuffix = $portVersion
+	"
+REQUIRES="
+	haiku$secondaryArchSuffix
+	"
+
+PROVIDES_devel="
+	uvg266${secondaryArchSuffix}_devel = $portVersion
+	devel:libuvg266$secondaryArchSuffix = $portVersion
+	"
+REQUIRES_devel="
+	uvg266$secondaryArchSuffix == $portVersion base
+	"
+
+BUILD_REQUIRES="
+	haiku${secondaryArchSuffix}_devel
+	"
+BUILD_PREREQUIRES="
+	cmd:cmake
+	cmd:gcc$secondaryArchSuffix
+	cmd:make
+	"
+TEST_REQUIRES="
+	cmd:python3
+	"
+
+BUILD()
+{
+	# The release tarball has no .git: the version comes from project().
+	cmake -B build -S . -DCMAKE_BUILD_TYPE=Release \
+		$cmakeDirArgs \
+		-DCMAKE_INSTALL_BINDIR="$commandBinDir" \
+		-DBUILD_SHARED_LIBS=ON \
+		-DBUILD_TESTS=ON
+	make -C build $jobArgs
+}
+
+INSTALL()
+{
+	make -C build install
+
+	prepareInstalledDevelLib libuvg266
+	fixPkgconfig
+
+	packageEntries devel \
+		$developDir
+}
+
+TEST()
+{
+	# Nothing of the upstream test suite can run here. The unit tests need
+	# the "greatest" header, a git submodule that the release tarball does
+	# not contain, so they are not built. The script tests generate their
+	# input with ffmpeg and check the output with DecoderAppStatic, the VTM
+	# reference decoder, which has no port.
+	# encode a generated clip with the freshly built encoder
+	cd $sourceDir
+	LIBRARY_PATH="$sourceDir/build:$LIBRARY_PATH" \
+		sh $portDir/additional-files/uvg266-smoke-test.sh build/uvg266
+}
