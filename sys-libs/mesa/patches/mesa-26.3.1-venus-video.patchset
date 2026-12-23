@@ -617,11 +617,9 @@ shows, answer it locally and, as for a pollable feedback, send an
 asynchronous wait so the renderer agrees before any later command; other
 waits query the renderer as before.
 
-On a RenkuOS VM, 1080p and 4K H.264 and HEVC decode through the Media Kit
-gets 10-20% faster; vkGetSemaphoreCounterValue round trips went from
-12-14% of the decoding thread's samples to none.  vktri, vkcube (offscreen
-and windowed, FIFO and IMMEDIATE), fencetest and the media conformance
-suite give the same results as before.
+The effect on decode speed has not been measured.  vktri, vkcube
+(offscreen and windowed, FIFO and IMMEDIATE), fencetest and the media
+conformance suite give the same results as before.
 
 Generated-by: LLM
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
