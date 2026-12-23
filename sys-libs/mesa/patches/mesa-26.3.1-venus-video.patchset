@@ -1,7 +1,7 @@
 From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:06:06 -0600
-Subject: [PATCH 1/4] venus: support Vulkan Video decode
+Subject: [PATCH 1/5] venus: support Vulkan Video decode
 
 Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
 VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
@@ -524,7 +524,7 @@ index 0000000..25baee6
 From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:20:40 -0600
-Subject: [PATCH 2/4] venus: reject video codec operations other than decode
+Subject: [PATCH 2/5] venus: reject video codec operations other than decode
 
 The protocol carries no encode structs, so encode profiles cannot be
 queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
@@ -596,7 +596,7 @@ index d6a8c6b..2ab2c64 100644
 From e8bb29f45d6b56e123d9cb8e8c5e17b79a85c0f7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 15:03:16 -0600
-Subject: [PATCH 3/4] venus: answer semaphore waits from the feedback slot when
+Subject: [PATCH 3/5] venus: answer semaphore waits from the feedback slot when
  it can
 
 A semaphore last signaled on a queue that cannot run the feedback
@@ -723,7 +723,7 @@ index b5f71bb..e910c57 100644
 From c9600cdc13d9620fa82cfd371920ce8fe879757c Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 22 Dec 2026 21:00:25 -0600
-Subject: [PATCH 4/4] venus: wake an idle ring that a caller still waits for
+Subject: [PATCH 4/5] venus: wake an idle ring that a caller still waits for
 
 The renderer's ring thread goes to sleep when the ring has been empty
 for the idle timeout, and sets the idle status first.  A submission that
@@ -829,6 +829,60 @@ index 8b4b9f0..cf7c305 100644
           vn_relax(&relax_state);
           if (vn_ring_has_space(ring, size, &head)) {
              vn_relax_fini(&relax_state);
+-- 
+2.56.1
+
+
+From ae9fcc103765c32b525b03bb53ffdb1ab221963e Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 09:54:17 -0600
+Subject: [PATCH 5/5] venus: link the Haiku driver without libstdc++.so
+
+The driver is C except for the RenkuOS window system code, which makes
+the linker driver g++ and libstdc++.so a needed library.  The driver
+uses three things from it: operator new and delete (nothrow) and
+__gxx_personality_v0 (version GLIBCXX_3.4 and CXXABI_1.3).
+
+On Haiku a package requires each library it needs at the version of the
+machine that built it.  A mesa_venus package built on a current system
+therefore required libstdc++ 6.0.34 and could not be installed on an
+image that ships gcc_syslibs 13.3.0 (libstdc++ 6.0.32), although the
+driver needs nothing that new.  libsupc++.so is no way out: on Haiku it
+is a link to libstdc++.so, and there is no static libstdc++.
+
+Link the static libsupc++ instead, which adds only the objects those
+symbols come from, and keep its symbols out of the driver's dynamic
+symbol table.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/meson.build | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/virtio/vulkan/meson.build b/src/virtio/vulkan/meson.build
+index c735ce3..d13bd7b 100644
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -163,6 +163,17 @@ if with_platform_android
+   vn_deps += [dep_android, idep_u_gralloc]
+ endif
+ 
++if host_machine.system() == 'haiku'
++  # The window system code is C++, so the driver is linked as C++ and would
++  # need libstdc++.so.  All it uses of it is operator new and delete and the
++  # personality routine.  A Haiku package requires libstdc++ at the version
++  # of the machine it was built on, which a system image may not have yet,
++  # so take those few objects from the static libsupc++ (libsupc++.so is
++  # libstdc++.so there) and keep them private to the driver.
++  vn_link_args += ['-nostdlib++', '-l:libsupc++.a',
++                   '-Wl,--exclude-libs,libsupc++.a']
++endif
++
+ libvulkan_virtio = shared_library(
+   'vulkan_virtio',
+   [libvn_files, vn_entrypoints, vn_drirc, sha1_h],
 -- 
 2.56.1
 

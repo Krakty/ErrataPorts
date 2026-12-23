@@ -111,6 +111,8 @@ REQUIRES_venus="
 # libglvnd.so and mesa 22.x provides our devel:libGL
 BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
+	gcc_syslibs${secondaryArchSuffix}_devel
+		# libsupc++.a for the Venus driver, see the venus-video patchset
 	libglvnd${secondaryArchSuffix}_devel
 	devel:libz$secondaryArchSuffix
 	devel:libLLVM$secondaryArchSuffix >= $llvmMajor
