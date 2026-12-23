@@ -8,7 +8,7 @@ languages – Java, C++, or Python."
 HOMEPAGE="https://github.com/google/protobuf"
 COPYRIGHT="2008-2022 Google"
 LICENSE="Apache v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="$HOMEPAGE/archive/v$portVersion.tar.gz"
 CHECKSUM_SHA256="8b28fdd45bab62d15db232ec404248901842e5340299a57765e48abe8a80d930"
 
@@ -43,15 +43,15 @@ BUILD_REQUIRES="
 	haiku${secondaryArchSuffix}_devel
 	"
 BUILD_PREREQUIRES="
-	cmd:autoreconf
+	cmd:cmake
 	cmd:gcc$secondaryArchSuffix
-	cmd:libtoolize$secondaryArchSuffix
 	cmd:make
 	"
 
 TEST_REQUIRES="
-	lib:libgmock$secondaryArchSuffix
-"
+	devel:libgmock$secondaryArchSuffix
+	devel:libgtest$secondaryArchSuffix
+	"
 
 defineDebugInfoPackage protobuf$secondaryArchSuffix \
 	$libDir/libprotobuf.so.$libVersion \
@@ -60,24 +60,77 @@ defineDebugInfoPackage protobuf$secondaryArchSuffix \
 
 BUILD()
 {
-	./autogen.sh
-	runConfigure ./configure
-	
-	make $jobArgs
+	# Built with CMake (not autotools) so that protobuf_devel ships the
+	# protobuf-config.cmake package files that find_package(Protobuf CONFIG)
+	# users such as kicad need (haikuports#11718).
+	# Keep the library file names of the old libtool build (soname 31 is the
+	# same in both, the CMake build would name the files .so.$portVersion.0).
+	sed -i "s/VERSION \${protobuf_VERSION}/VERSION $libVersion/" \
+		cmake/libprotobuf.cmake cmake/libprotobuf-lite.cmake \
+		cmake/libprotoc.cmake
+	# Likewise keep bin/protoc a plain file: with a VERSION property CMake
+	# installs protoc-$portVersion.0 and makes protoc a link to it.
+	sed -i '/^set_target_properties(protoc PROPERTIES/,/VERSION \${protobuf_VERSION})/d' \
+		cmake/protoc.cmake
+
+	# Keep the ABI of the libtool build as well. The CMake build defines
+	# PROTOBUF_USE_DLLS for the libraries and, through the exported targets,
+	# for their users; arena_impl.h then hides the thread-local
+	# ThreadSafeArena::thread_cache_ behind an out-of-line function and the
+	# libraries stop exporting that variable. Programs built against
+	# 3.20.1-1, and anything built with the pkg-config flags, refer to the
+	# variable.
+	sed -i '/PUBLIC  PROTOBUF_USE_DLLS/d' \
+		cmake/libprotobuf.cmake cmake/libprotobuf-lite.cmake \
+		cmake/libprotoc.cmake
+
+	# Relative install dirs: the exported targets then locate the libraries,
+	# headers and protoc relative to the package, wherever it is mounted.
+	cmake -Bbuild -Scmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=$prefix \
+		-DCMAKE_INSTALL_BINDIR=${binDir#$prefix/} \
+		-DCMAKE_INSTALL_LIBDIR=${libDir#$prefix/} \
+		-DCMAKE_INSTALL_INCLUDEDIR=${includeDir#$prefix/} \
+		-DCMAKE_INSTALL_CMAKEDIR=${developLibDir#$prefix/}/cmake/protobuf \
+		-DCMAKE_INSTALL_DATADIR=${dataDir#$prefix/} \
+		-DBUILD_SHARED_LIBS=ON \
+		-Dprotobuf_BUILD_TESTS=OFF \
+		-Dprotobuf_WITH_ZLIB=OFF
+	make -C build $jobArgs
 }
 
 INSTALL()
 {
-	make install
-
-	rm $libDir/lib*.la $libDir/lib*.a
+	make -C build install
 
 	prepareInstalledDevelLibs libprotobuf-lite libprotobuf libprotoc
 	fixPkgconfig
+	# The CMake build writes its four part version (3.20.1.0) there.
+	sed -i "s/^Version: .*/Version: $portVersion/" \
+		$developLibDir/pkgconfig/protobuf.pc \
+		$developLibDir/pkgconfig/protobuf-lite.pc
 	packageEntries devel $developDir
 }
 
 TEST()
 {
-	make check
+	# The tests use the googletest package, whose headers need C++17; the
+	# libraries stay as BUILD() configured them. One test includes no header
+	# for struct timeval, and it needs libnetwork for socketpair().
+	if ! grep -q 'CXX_STANDARD 17' cmake/tests.cmake; then
+		echo 'set_target_properties(tests test_plugin PROPERTIES' \
+			'CXX_STANDARD 17)' >> cmake/tests.cmake
+		sed -i '0,/^#include </s//#include <sys\/time.h>\n#include </' \
+			src/google/protobuf/io/zero_copy_stream_unittest.cc
+	fi
+	cmake -Bbuild -Scmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-Dprotobuf_BUILD_TESTS=ON -Dprotobuf_USE_EXTERNAL_GTEST=ON \
+		-DCMAKE_EXE_LINKER_FLAGS=-lnetwork
+	make -C build $jobArgs tests test_plugin
+
+	# The tests read their data relative to the source directory.
+	# IoTest.BlockingFileIoWithTimeout is left out: it sets SO_RCVTIMEO on
+	# a socketpair and expects read() to fail with EAGAIN; Haiku returns
+	# ETIMEDOUT, and in the test program the read did not return at all.
+	build/tests --gtest_filter=-IoTest.BlockingFileIoWithTimeout
 }
