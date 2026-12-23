@@ -135,6 +135,9 @@ BUILD_PREREQUIRES="
 	cmd:pkg_config$secondaryArchSuffix
 	cmd:which
 	"
+TEST_REQUIRES="
+	cmd:vulkaninfo
+	"
 
 defineDebugInfoPackage mesa$secondaryArchSuffix \
 	"${addOnsDir/mesa$secondaryArchSuffix/mesa${secondaryArchSuffix}_eglvnd}/opengl/egl_vendor.d/libEGL_mesa.so.0" \
@@ -274,5 +277,14 @@ INSTALL()
 
 TEST()
 {
-	make check
+	# The build has no Makefile ("make check" could never run), and Mesa's
+	# unit tests are not built (-Dbuild-tests=true needs gtest), so there
+	# is nothing for "meson test" to run. Check that the lavapipe driver
+	# of this build loads through the Vulkan loader and offers a device;
+	# that needs no GPU.
+	export VK_DRIVER_FILES="$(echo \
+		$sourceDir/build/src/gallium/targets/lavapipe/lvp_devenv_icd.*.json)"
+	vulkaninfo --summary > vulkaninfo-test.txt
+	cat vulkaninfo-test.txt
+	grep -q "deviceName .*llvmpipe" vulkaninfo-test.txt
 }
