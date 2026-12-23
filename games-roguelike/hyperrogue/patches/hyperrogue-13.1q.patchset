@@ -1,0 +1,37 @@
+From 4a7485df845df8e983bcb3f53b65b2e48469f330 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 03:07:54 +0000
+Subject: [PATCH] Haiku: find directories in the file dialog with stat()
+
+Haiku's struct dirent has no d_type member and no DT_DIR, so
+dialogs.cpp did not compile. Ask stat() whether an entry is a directory.
+---
+ dialogs.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/dialogs.cpp b/dialogs.cpp
+index 17050ee..612a726 100644
+--- a/dialogs.cpp
++++ b/dialogs.cpp
+@@ -1898,8 +1898,18 @@ EX namespace dialog {
+           }
+         else if(isize(s) > 4 && s.substr(isize(s)-4) == cfileext)
+           v.push_back(make_pair(s, CFILE));
++#ifdef __HAIKU__
++        else {
++          /* Haiku's struct dirent has no d_type */
++          struct stat st;
++          string path = where == "." ? s : where + s;
++          if(stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
++            v.push_back(make_pair(s+"/", CDIR));
++          }
++#else
+         else if(dir->d_type & DT_DIR)
+           v.push_back(make_pair(s+"/", CDIR));
++#endif
+         }
+       closedir(d);
+       }
+-- 
+2.54.0
+
