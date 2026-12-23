@@ -1,0 +1,703 @@
+From cefe01cb00f5ccd1d8e5a08fb79dbca4db8d5b78 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 00:59:02 -0600
+Subject: [PATCH] haiku: GPU scanout, shared surfaces and direct swaps for
+ app_server
+
+What the RenkuOS app_server GPU compositor and its clients need from
+Mesa on a virtio_gpu render node (virgl or amdgpu native context):
+
+- virtgpu_render.h gains the render node's SHARE, IMPORT, PRESENT and
+  SHARE_ASYNC requests, as in the RenkuOS driver header.
+- egl/haiku exports renkuBeginScanout(), renkuEndScanout(),
+  renkuImportSurface() and renkuReleaseSurface() from libEGL_mesa. The
+  compositor draws each frame into one of two linear scanout pages and
+  hands the page to the driver; it imports a client's shared surface
+  by render node handle and copies it into a GL texture.
+- eglSwapBuffers() of a BGLView hands the back buffer to app_server as
+  a shared GPU surface (renku_commit_gpu_view() in libbe, the view from
+  libglvnd's renkuSwappingView()) and falls back to the bitmap copy
+  when either is missing or app_server refuses.
+- The renku Vulkan WSI does the same for RADV on a native context
+  (radv_renku_buffer()).
+- virgl and the amdgpu winsys accept a render node handle
+  (WINSYS_HANDLE_TYPE_KMS) for a resource of the same device. The
+  amdgpu virtio submit passes its buffer list to the render node,
+  which records the submission's fence on each buffer.
+- On a virtio amdgpu device small slabs are at least 64 KiB and the
+  buffer cache keeps entries for 8 s.
+- __getProgramName() returns the application image's leaf name rather
+  than the first image's path.
+
+Without a render node, or with an app_server that does not export the
+commit entry point, every path falls back to what it did before.
+
+This is build/scripts/gpu-compositor/mesa-73977123969b.patch of the
+RenkuOS source tree, unchanged, on top of the Venus patch.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ include/haiku-libdrm/virtgpu_render.h         |  29 ++-
+ src/amd/common/virtio/amdgpu_virtio.c         |  20 +-
+ src/amd/common/virtio/amdgpu_virtio_bo.c      |  22 +-
+ src/amd/vulkan/radv_device_memory.c           |   6 +-
+ src/amd/vulkan/radv_wsi.c                     |  17 ++
+ src/egl/drivers/haiku/egl_haiku.cpp           | 196 +++++++++++++++++-
+ src/egl/egl-glvnd.sym                         |   4 +
+ src/gallium/winsys/amdgpu/drm/amdgpu_bo.c     |   9 +
+ src/gallium/winsys/amdgpu/drm/amdgpu_winsys.c |   7 +-
+ .../winsys/virgl/drm/virgl_drm_winsys.c       |   7 +-
+ src/util/u_process.c                          |  10 +-
+ src/vulkan/wsi/wsi_common_renku.cpp           |  43 +++-
+ 12 files changed, 349 insertions(+), 21 deletions(-)
+
+diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
+index 01e39c9..336dd88 100644
+--- a/include/haiku-libdrm/virtgpu_render.h
++++ b/include/haiku-libdrm/virtgpu_render.h
+@@ -30,8 +30,8 @@
+  *   queues its commands; Linux queues them once they have signalled.
+  * - Syncobj timeouts are absolute, in nanoseconds of system_time() (which
+  *   is what CLOCK_MONOTONIC counts), as Linux's are of CLOCK_MONOTONIC.
+- * - No buffer sharing between teams (no GEM names, no PRIME), and no sync
+- *   object export.
++ * - SHARE grants one other team a GPU-only attachment. No global GEM
++ *   names, PRIME file descriptors or sync object export.
+  */
+ #ifndef _VIRTGPU_RENDER_H
+ #define _VIRTGPU_RENDER_H
+@@ -67,6 +67,10 @@ enum {
+ 	VIRTGPU_RENDER_SYNCOBJ_SIGNAL,
+ 	VIRTGPU_RENDER_SYNCOBJ_TRANSFER,
+ 	VIRTGPU_RENDER_SYNCOBJ_QUERY,
++	VIRTGPU_RENDER_SHARE,
++	VIRTGPU_RENDER_IMPORT,
++	VIRTGPU_RENDER_PRESENT,
++	VIRTGPU_RENDER_SHARE_ASYNC,
+ };
+ 
+ 
+@@ -231,6 +235,27 @@ struct virtgpu_render_context_init {
+ 	uint64	ctx_set_params;	// user pointer to virtgpu_render_context_set_param[]
+ };
+ 
++// SHARE: allow one import by team after the producer has finished its
++// writes. Set team to -1 to withdraw an unused grant. IMPORT: team names
++// the producer. The imported handle is closed like any other handle.
++struct virtgpu_render_share {
++	uint32	handle;
++	int32	team;
++	uint32	acquire;	// optional producer syncobj
++	uint32	ready;		// IMPORT wakeup semaphore for an asynchronous grant
++};
++
++
++// The display owner presents a completed GPU surface, or passes handle 0
++// to return to the framebuffer. B_WOULD_BLOCK arms a one-shot wakeup.
++struct virtgpu_render_present {
++	uint32	handle;
++	uint32	stride;
++	uint32	width;
++	uint32	height;
++	int32	ready;
++};
++
+ // VIRTGPU_RENDER_CLOSE_HANDLE: drm_gem_close's layout.
+ struct virtgpu_render_close_handle {
+ 	uint32	handle;
+diff --git a/src/amd/common/virtio/amdgpu_virtio.c b/src/amd/common/virtio/amdgpu_virtio.c
+index 7a9ef3e..14c7de9 100644
+--- a/src/amd/common/virtio/amdgpu_virtio.c
++++ b/src/amd/common/virtio/amdgpu_virtio.c
+@@ -239,6 +239,8 @@ amdvgpu_cs_submit_raw2(amdvgpu_device_handle dev, uint32_t ctx_id,
+    struct desc descriptors[num_chunks];
+ 
+    unsigned virtio_ring_idx = 0xffffffff;
++   uint32_t *handles = NULL;
++   uint32_t handle_count = 0;
+ 
+    uint32_t syncobj_in_count = 0, syncobj_out_count = 0;
+    struct drm_virtgpu_execbuffer_syncobj *syncobj_in = NULL;
+@@ -262,6 +264,19 @@ amdvgpu_cs_submit_raw2(amdvgpu_device_handle dev, uint32_t ctx_id,
+          struct drm_amdgpu_bo_list_in *list_in = (void*) (uintptr_t)chunks[i].chunk_data;
+          extra[extra_idx].ptr = (void*) (uintptr_t)list_in->bo_info_ptr;
+          extra[extra_idx].size = list_in->bo_info_size * list_in->bo_number;
++#ifdef __HAIKU__
++         if (list_in->bo_info_size == sizeof(struct drm_amdgpu_bo_list_entry)) {
++            const struct drm_amdgpu_bo_list_entry *bos = (void *)(uintptr_t)list_in->bo_info_ptr;
++            handle_count = list_in->bo_number;
++            handles = calloc(handle_count, sizeof(*handles));
++            if (!handles) {
++               ret = -ENOMEM;
++               goto error;
++            }
++            for (unsigned j = 0; j < handle_count; j++)
++               handles[j] = bos[j].bo_handle;
++         }
++#endif
+       } else if (cid == AMDGPU_CHUNK_ID_DEPENDENCIES ||
+                  cid == AMDGPU_CHUNK_ID_FENCE ||
+                  cid == AMDGPU_CHUNK_ID_IB) {
+@@ -395,8 +410,8 @@ amdvgpu_cs_submit_raw2(amdvgpu_device_handle dev, uint32_t ctx_id,
+    struct vdrm_execbuf_params vdrm_execbuf_p = {
+       .ring_idx = virtio_ring_idx,
+       .req = &req->hdr,
+-      .handles = NULL,
+-      .num_handles = 0,
++      .handles = handles,
++      .num_handles = handle_count,
+       .in_syncobjs = syncobj_in,
+       .out_syncobjs = syncobj_out,
+       .has_in_fence_fd = 0,
+@@ -428,6 +443,7 @@ amdvgpu_cs_submit_raw2(amdvgpu_device_handle dev, uint32_t ctx_id,
+    }
+ 
+ error:
++   free(handles);
+    free(buf);
+    free(syncobj_in);
+    free(syncobj_out);
+diff --git a/src/amd/common/virtio/amdgpu_virtio_bo.c b/src/amd/common/virtio/amdgpu_virtio_bo.c
+index 2b2fdfe..00053d8 100644
+--- a/src/amd/common/virtio/amdgpu_virtio_bo.c
++++ b/src/amd/common/virtio/amdgpu_virtio_bo.c
+@@ -17,6 +17,7 @@
+ 
+ #ifdef __HAIKU__
+ #include "virtgpu_haiku.h"
++#include "virtgpu_render.h"
+ #undef os_munmap
+ #define os_munmap virtgpu_haiku_munmap
+ #endif
+@@ -238,13 +239,24 @@ int amdvgpu_bo_va_op_raw(amdvgpu_device_handle dev,
+ int amdvgpu_bo_import(amdvgpu_device_handle dev, enum amdgpu_bo_handle_type type,
+                       uint32_t handle, struct amdvgpu_bo_import_result *result)
+ {
+-   if (type != amdgpu_bo_handle_type_dma_buf_fd)
++   bool attached = false;
++   off_t size;
++#ifdef __HAIKU__
++   if (type == amdgpu_bo_handle_type_kms_noimport) {
++      struct virtgpu_render_resource_info info = { .bo_handle = handle };
++      if (ioctl(dev->fd, VIRTGPU_RENDER_RESOURCE_INFO, &info, sizeof(info)))
++         return -1;
++      size = info.size;
++      attached = true;
++   }
++#endif
++   if (!attached && type != amdgpu_bo_handle_type_dma_buf_fd)
+       return -1;
+ 
+    simple_mtx_lock(&dev->handle_to_vbo_mutex);
+ 
+    uint32_t kms_handle;
+-   kms_handle = vdrm_dmabuf_to_handle(dev->vdev, handle);
++   kms_handle = attached ? handle : vdrm_dmabuf_to_handle(dev->vdev, handle);
+    if (kms_handle == 0) {
+       simple_mtx_unlock(&dev->handle_to_vbo_mutex);
+       mesa_loge("drmPrimeFDToHandle failed for dmabuf fd: %u\n", handle);
+@@ -268,13 +280,15 @@ int amdvgpu_bo_import(amdvgpu_device_handle dev, enum amdgpu_bo_handle_type type
+       return -1;
+    }
+ 
+-   off_t size = lseek(handle, 0, SEEK_END);
++   if (!attached)
++      size = lseek(handle, 0, SEEK_END);
+    if (size == (off_t) -1) {
+       simple_mtx_unlock(&dev->handle_to_vbo_mutex);
+       mesa_loge("lseek failed (%s)\n", strerror(errno));
+       return -1;
+    }
+-   lseek(handle, 0, SEEK_CUR);
++   if (!attached)
++      lseek(handle, 0, SEEK_CUR);
+ 
+    bo = calloc(1, sizeof(struct amdvgpu_bo));
+    bo->dev = dev;
+diff --git a/src/amd/vulkan/radv_device_memory.c b/src/amd/vulkan/radv_device_memory.c
+index dcc1717..4c31b15 100644
+--- a/src/amd/vulkan/radv_device_memory.c
++++ b/src/amd/vulkan/radv_device_memory.c
+@@ -141,7 +141,11 @@ radv_alloc_memory(struct radv_device *device, const VkMemoryAllocateInfo *pAlloc
+       domain = pdev->memory_domains[pAllocateInfo->memoryTypeIndex];
+       flags |= pdev->memory_flags[pAllocateInfo->memoryTypeIndex];
+ 
+-      if (mem->vk.export_handle_types) {
++      bool shareable = mem->vk.export_handle_types != 0;
++#ifdef __HAIKU__
++      shareable |= wsi_info && mem->buffer && pdev->info.is_virtio;
++#endif
++      if (shareable) {
+          /* Setting RADEON_FLAG_GTT_WC in case the bo is spilled to GTT.  This is important when the
+           * foreign queue is the display engine of iGPU.  The carveout of iGPU can be tiny and the
+           * kernel driver refuses to spill without the flag.
+diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
+index d862dad..b93645d 100644
+--- a/src/amd/vulkan/radv_wsi.c
++++ b/src/amd/vulkan/radv_wsi.c
+@@ -21,6 +21,23 @@
+ #include "tools/radv_debug.h"
+ #include "wsi_common.h"
+ 
++#ifdef __HAIKU__
++#include "winsys/amdgpu/radv_amdgpu_bo.h"
++
++int radv_renku_buffer(VkDevice device, VkDeviceMemory memory, uint32_t *handle);
++
++int
++radv_renku_buffer(VkDevice _device, VkDeviceMemory _memory, uint32_t *handle)
++{
++   VK_FROM_HANDLE(radv_device, device, _device);
++   VK_FROM_HANDLE(radv_device_memory, memory, _memory);
++   if (!memory || !memory->bo || !radv_device_physical(device)->info.is_virtio)
++      return -1;
++   *handle = radv_amdgpu_winsys_bo(memory->bo)->bo_handle;
++   return device->ws->get_fd(device->ws);
++}
++#endif
++
+ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+ radv_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+ {
+diff --git a/src/egl/drivers/haiku/egl_haiku.cpp b/src/egl/drivers/haiku/egl_haiku.cpp
+index e92d3fc..ccbf0d0 100644
+--- a/src/egl/drivers/haiku/egl_haiku.cpp
++++ b/src/egl/drivers/haiku/egl_haiku.cpp
+@@ -56,6 +56,11 @@
+ #include "hgl_context.h"
+ 
+ #include <Bitmap.h>
++#include <View.h>
++#include <Region.h>
++#include <sys/ioctl.h>
++#include "frontend/winsys_handle.h"
++#include "../../../../include/haiku-libdrm/virtgpu_render.h"
+ 
+ extern "C" {
+ #include "target-helpers/inline_sw_helper.h"
+@@ -138,6 +143,10 @@ struct haiku_egl_surface {
+    bool stagingPendingShown; /* that frame was shown at once already */
+    int stagingIssued;  /* staging copied into this swap, or -1 */
+    uint64_t lastSwap;
++   struct pipe_resource *shared;
++   struct pipe_resource *output[2];
++   unsigned draw_page;
++   struct winsys_handle output_handles[2];
+ };
+ 
+ static bool
+@@ -573,6 +582,9 @@ haiku_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
+       struct pipe_screen *screen = hgl_dpy->disp->fscreen->screen;
+       screen->fence_reference(screen, &hgl_surf->throttle_fence, NULL);
+       haiku_staging_free(hgl_surf, screen);
++      pipe_resource_reference(&hgl_surf->shared, NULL);
++      pipe_resource_reference(&hgl_surf->output[0], NULL);
++      pipe_resource_reference(&hgl_surf->output[1], NULL);
+ 
+       // Unset bitmap to release ownership. Bitmap will be deleted later
+       // when destroying framebuffer.
+@@ -603,6 +615,177 @@ update_size(struct hgl_buffer *buffer)
+    }
+ }
+ 
++static struct pipe_resource
++renku_surface(unsigned w, unsigned h)
++{
++   struct pipe_resource t = {};
++   t.target = PIPE_TEXTURE_2D;
++   t.format = PIPE_FORMAT_B8G8R8A8_UNORM;
++   t.width0 = w;
++   t.height0 = h;
++   t.depth0 = t.array_size = 1;
++   t.bind = PIPE_BIND_LINEAR | PIPE_BIND_SHARED | PIPE_BIND_SAMPLER_VIEW;
++   return t;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++renkuBeginScanout(virtgpu_render_present *request, const clipping_rect *keep)
++{
++   _EGLContext *ctx = _eglGetCurrentContext();
++   if (!ctx || !ctx->DrawSurface)
++      return -1;
++   auto *surf = haiku_egl_surface(ctx->DrawSurface);
++   auto *st = haiku_egl_context(ctx)->ctx->st;
++   auto *pipe = st->pipe;
++   auto *screen = pipe->screen;
++   _mesa_glthread_finish(st->ctx);
++   auto *fb = surf->fb;
++   if (!screen->get_screen_fd || !screen->resource_get_handle || fb->winsysContext)
++      return -1;
++   auto *&page = surf->output[surf->draw_page];
++   auto &wh = surf->output_handles[surf->draw_page];
++   if (!page) {
++      struct pipe_resource templ = renku_surface(fb->newWidth, fb->newHeight);
++      templ.bind |= PIPE_BIND_SCANOUT | PIPE_BIND_RENDER_TARGET;
++      page = screen->resource_create(screen, &templ);
++      if (!page)
++         return -1;
++      wh.type = WINSYS_HANDLE_TYPE_KMS;
++      if (!screen->resource_get_handle(screen, pipe, page, &wh, PIPE_HANDLE_USAGE_EXPLICIT_FLUSH) ||
++          wh.offset || wh.stride < page->width0 * 4)
++         return -1;
++   }
++   auto *prev = surf->output[surf->draw_page ^ 1];
++   if (prev && keep && keep->right >= keep->left && keep->bottom >= keep->top) {
++      struct pipe_box box;
++      u_box_2d(keep->left, keep->top, keep->right - keep->left + 1,
++               keep->bottom - keep->top + 1, &box);
++      pipe->resource_copy_region(pipe, page, 0, box.x, box.y, 0, prev, 0, &box);
++   }
++   fb->width = fb->newWidth;
++   fb->height = fb->newHeight;
++   pipe_resource_reference(&fb->textures[ST_ATTACHMENT_BACK_LEFT], page);
++   p_atomic_inc(&fb->base.stamp);
++   st_context_invalidate_state(st, ST_INVALIDATE_FB_STATE);
++   request->width = page->width0;
++   request->height = page->height0;
++   request->handle = wh.handle;
++   request->stride = wh.stride;
++   surf->draw_page ^= 1;
++   return screen->get_screen_fd(screen);
++}
++
++extern "C" __attribute__((visibility("default"))) void
++renkuEndScanout()
++{
++   auto *st = haiku_egl_context(_eglGetCurrentContext())->ctx->st;
++   _mesa_glthread_finish(st->ctx);
++   st->pipe->flush(st->pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
++}
++
++extern "C" __attribute__((visibility("default"))) int32
++renkuImportSurface(unsigned name, int team, unsigned handle, unsigned stride,
++                   unsigned w, unsigned h, unsigned x, unsigned y, int32 ready, void **resource)
++{
++   _EGLContext *ctx = _eglGetCurrentContext();
++   if (!ctx)
++      return B_ERROR;
++   auto *context = haiku_egl_context(ctx)->ctx;
++   auto *pipe = context->st->pipe;
++   auto *screen = pipe->screen;
++   unsigned fmt;
++   auto *dest = hgl_texture_resource(context, name, 0, &fmt);
++   if (!dest || !screen->get_screen_fd || !screen->resource_from_handle ||
++       x + w > dest->width0 || y + h > dest->height0)
++      return B_ERROR;
++   int fd = screen->get_screen_fd(screen);
++   virtgpu_render_share grant = { handle, team, 0, (uint32)ready };
++   if (ioctl(fd, VIRTGPU_RENDER_IMPORT, &grant, sizeof(grant)))
++      return errno;
++   virtgpu_render_resource_info info = {};
++   info.bo_handle = handle;
++   struct pipe_resource templ = renku_surface(w, h);
++   struct winsys_handle wh = {};
++   wh.type = WINSYS_HANDLE_TYPE_KMS;
++   wh.handle = handle;
++   wh.stride = stride;
++   wh.modifier = 0;
++   wh.format = templ.format;
++   struct pipe_resource *src = NULL;
++   if (!ioctl(fd, VIRTGPU_RENDER_RESOURCE_INFO, &info, sizeof(info)) &&
++       stride >= 4 * w && (uint64_t)stride * h <= info.size)
++      src = screen->resource_from_handle(screen, &templ, &wh, PIPE_HANDLE_USAGE_EXPLICIT_FLUSH);
++   if (!src) {
++      virtgpu_render_close_handle drop = {handle, 0};
++      ioctl(fd, VIRTGPU_RENDER_CLOSE_HANDLE, &drop, sizeof(drop));
++      return B_ERROR;
++   }
++   struct pipe_box box;
++   u_box_2d(0, 0, w, h, &box);
++   pipe->resource_copy_region(pipe, dest, 0, x, y, 0, src, 0, &box);
++   *resource = src;
++   return B_OK;
++}
++
++extern "C" __attribute__((visibility("default"))) void
++renkuReleaseSurface(void *resource)
++{
++   auto *src = (struct pipe_resource *)resource;
++   pipe_resource_reference(&src, NULL);
++}
++
++static bool
++renku_present(struct haiku_egl_surface *surf, struct pipe_context *pipe, struct pipe_resource *back)
++{
++   typedef BView *(*view_func)();
++   typedef int32 (*commit_func)(BView *, int, uint32, uint32, uint32, uint32);
++   static auto view_for_swap = (view_func)dlsym(RTLD_DEFAULT, "renkuSwappingView");
++   static auto commit = (commit_func)dlsym(RTLD_DEFAULT, "renku_commit_gpu_view");
++   struct pipe_screen *screen = pipe->screen;
++   if (!view_for_swap || !commit || !screen->get_screen_fd || !screen->resource_get_handle ||
++       !haiku_present_format_ok(back->format))
++      return false;
++   BView *view = view_for_swap();
++   if (!view)
++      return false;
++   unsigned w = back->width0, h = back->height0;
++   if (surf->shared && (surf->shared->width0 != w || surf->shared->height0 != h))
++      pipe_resource_reference(&surf->shared, NULL);
++   if (!surf->shared) {
++      struct pipe_resource templ = renku_surface(w, h);
++      surf->shared = screen->resource_create(screen, &templ);
++      if (!surf->shared)
++         return false;
++   }
++   struct winsys_handle wh = {};
++   wh.type = WINSYS_HANDLE_TYPE_KMS;
++   if (!screen->resource_get_handle(screen, pipe, surf->shared, &wh, PIPE_HANDLE_USAGE_EXPLICIT_FLUSH) ||
++       wh.offset != 0 || wh.stride < w * 4)
++      return false;
++   struct pipe_box box;
++   u_box_2d(0, 0, w, h, &box);
++   pipe->resource_copy_region(pipe, surf->shared, 0, 0, 0, 0, back, 0, &box);
++   pipe->flush(pipe, NULL, 0);
++   int32 result = commit(view, screen->get_screen_fd(screen), wh.handle, wh.stride, w, h);
++   if (result == B_CANCELED) {
++      fprintf(stderr, "egl/haiku: surface unmapped before swap\n");
++      return true;
++   }
++   if (result != B_OK) {
++      fprintf(stderr, "egl/haiku: GPU swap rejected %s (%d) %ux%u\n", strerror(result), (int)result, w, h);
++      return false;
++   }
++   static thread_local unsigned accepted;
++   if (++accepted % 120 == 0)
++      fprintf(stderr, "egl/haiku: %u direct swaps\n", accepted);
++   static thread_local bool announced;
++   if (!announced) {
++      fprintf(stderr, "egl/haiku: shared GPU surface %ux%u\n", w, h);
++      announced = true;
++   }
++   return true;
++}
++
+ static EGLBoolean
+ haiku_swap_buffers(_EGLDisplay *disp, _EGLSurface *surf)
+ {
+@@ -636,12 +819,15 @@ haiku_swap_buffers(_EGLDisplay *disp, _EGLSurface *surf)
+     * buffer back synchronously instead of through the staging textures. */
+    static const bool forceCopy = os_get_option("RENKU_PRESENT_COPY") != NULL;
+    const bool copy = backBuffer != NULL && (screen->flush_frontbuffer == NULL || forceCopy);
+-   const bool pipelined = copy && !haiku_present_sync() && buffer->winsysContext != NULL;
++   const bool direct = copy && !forceCopy && buffer->winsysContext &&
++                       renku_present(hgl_surf, st->pipe, backBuffer);
++   const bool pipelined = copy && !direct && !haiku_present_sync() && buffer->winsysContext != NULL;
+    struct haiku_present_issue_args issue = { hgl_surf, st->pipe, backBuffer };
+ 
+    struct pipe_fence_handle *new_fence = NULL;
+-   st_context_flush(st, ST_FLUSH_FRONT, &new_fence, pipelined ? haiku_present_issue : NULL,
+-                    &issue);
++   if (!direct)
++      st_context_flush(st, ST_FLUSH_FRONT, &new_fence, pipelined ? haiku_present_issue : NULL,
++                       &issue);
+    if (hgl_surf->throttle_fence) {
+       screen->fence_finish(screen, NULL, hgl_surf->throttle_fence,
+                            OS_TIMEOUT_INFINITE);
+@@ -651,7 +837,9 @@ haiku_swap_buffers(_EGLDisplay *disp, _EGLSurface *surf)
+ 
+    // flush back buffer and swap buffers if double buffering is used
+    if (backBuffer != NULL) {
+-      if (pipelined)
++      if (direct)
++         haiku_staging_free(hgl_surf, screen);
++      else if (pipelined)
+          haiku_present_pipelined(hgl_surf, st->pipe, new_fence);
+       else if (copy)
+          haiku_present_by_copy(hgl_surf, st->pipe, backBuffer);
+diff --git a/src/egl/egl-glvnd.sym b/src/egl/egl-glvnd.sym
+index dea13b7..6845962 100644
+--- a/src/egl/egl-glvnd.sym
++++ b/src/egl/egl-glvnd.sym
+@@ -1,6 +1,10 @@
+ {
+ 	global:
+ 		__egl_Main;
++		renkuImportSurface;
++		renkuBeginScanout;
++		renkuEndScanout;
++		renkuReleaseSurface;
+ 		MesaGLInteropEGLQueryDeviceInfo;
+ 		MesaGLInteropEGLExportObject;
+ 		MesaGLInteropEGLFlushObjects;
+diff --git a/src/gallium/winsys/amdgpu/drm/amdgpu_bo.c b/src/gallium/winsys/amdgpu/drm/amdgpu_bo.c
+index 506b89a..3a8b620 100644
+--- a/src/gallium/winsys/amdgpu/drm/amdgpu_bo.c
++++ b/src/gallium/winsys/amdgpu/drm/amdgpu_bo.c
+@@ -838,6 +838,10 @@ struct pb_slab *amdgpu_bo_slab_alloc(void *priv, unsigned heap, unsigned entry_s
+     * size to get faster address translation.
+     */
+    slab_size = MAX2(slab_size, aws->info.pte_fragment_size);
++#ifdef __HAIKU__
++   if (aws->info.is_virtio && entry_size <= 65536)
++      slab_size = MAX2(65536u, util_next_power_of_two(entry_size * 16));
++#endif
+ 
+    flags |= RADEON_FLAG_NO_INTERPROCESS_SHARING |
+             RADEON_FLAG_NO_SUBALLOC |
+@@ -1592,6 +1596,11 @@ static struct pb_buffer_lean *amdgpu_bo_from_handle(struct radeon_winsys *rws,
+       assert(!aws->info.is_virtio); /* Legacy-path, not handled */
+       type = amdgpu_bo_handle_type_gem_flink_name;
+       break;
++#ifdef __HAIKU__
++   case WINSYS_HANDLE_TYPE_KMS:
++      type = amdgpu_bo_handle_type_kms_noimport;
++      break;
++#endif
+    case WINSYS_HANDLE_TYPE_FD:
+       type = amdgpu_bo_handle_type_dma_buf_fd;
+       break;
+diff --git a/src/gallium/winsys/amdgpu/drm/amdgpu_winsys.c b/src/gallium/winsys/amdgpu/drm/amdgpu_winsys.c
+index 75ffef6..f6815ef 100644
+--- a/src/gallium/winsys/amdgpu/drm/amdgpu_winsys.c
++++ b/src/gallium/winsys/amdgpu/drm/amdgpu_winsys.c
+@@ -508,8 +508,13 @@ amdgpu_winsys_create(int fd, const struct pipe_screen_config *config,
+          aws->info.vram_size_kb :
+          ((uint64_t)aws->info.vram_size_kb + aws->info.gart_size_kb);
+ 
++      unsigned cache_usecs = 500000;
++#ifdef __HAIKU__
++      if (aws->info.is_virtio)
++         cache_usecs = 8000000;
++#endif
+       pb_cache_init(&aws->bo_cache, RADEON_NUM_HEAPS,
+-                    500000, aws->check_vm ? 1.0f : 1.25f, 0,
++                    cache_usecs, aws->check_vm ? 1.0f : 1.25f, 0,
+                     cache_mem_kb * 1024 / 8,
+                     offsetof(struct amdgpu_bo_real_reusable, cache_entry), aws,
+                     /* Cast to void* because one of the function parameters
+diff --git a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+index f717c4e..771c91f 100644
+--- a/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
++++ b/src/gallium/winsys/virgl/drm/virgl_drm_winsys.c
+@@ -534,6 +534,10 @@ virgl_drm_winsys_resource_create_handle(struct virgl_winsys *qws,
+       if (r)
+          goto done;
+       res = util_hash_table_get(qdws->bo_handles, (void*)(uintptr_t)handle);
++#ifdef __HAIKU__
++   } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
++      res = util_hash_table_get(qdws->bo_handles, (void*)(uintptr_t)handle);
++#endif
+    } else {
+       /* Unknown handle type */
+       goto done;
+@@ -561,7 +565,8 @@ virgl_drm_winsys_resource_create_handle(struct virgl_winsys *qws,
+    if (!res)
+       goto done;
+ 
+-   if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
++   if (whandle->type == WINSYS_HANDLE_TYPE_FD ||
++       whandle->type == WINSYS_HANDLE_TYPE_KMS) {
+       res->bo_handle = handle;
+    } else {
+       memset(&open_arg, 0, sizeof(open_arg));
+diff --git a/src/util/u_process.c b/src/util/u_process.c
+index 6846acd..71b9b7c 100644
+--- a/src/util/u_process.c
++++ b/src/util/u_process.c
+@@ -160,8 +160,14 @@ static char *
+ __getProgramName()
+ {
+    image_info info;
+-   get_image_info(B_CURRENT_TEAM, &info);
+-   return strdup(info.name);
++   int32 cookie = 0;
++   while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK) {
++      if (info.type == B_APP_IMAGE) {
++         const char *slash = strrchr(info.name, '/');
++         return strdup(slash ? slash + 1 : info.name);
++      }
++   }
++   return strdup("");
+ }
+ #else
+ #define GET_PROGRAM_NAME_NOT_AVAILABLE
+diff --git a/src/vulkan/wsi/wsi_common_renku.cpp b/src/vulkan/wsi/wsi_common_renku.cpp
+index fe8e961..2c577f7 100644
+--- a/src/vulkan/wsi/wsi_common_renku.cpp
++++ b/src/vulkan/wsi/wsi_common_renku.cpp
+@@ -32,6 +32,7 @@
+ #include <new>
+ 
+ #include <assert.h>
++#include <dlfcn.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -476,6 +477,37 @@ wsi_renku_fill_bitmap(struct wsi_renku_swapchain *chain, struct wsi_renku_image
+    return bitmap;
+ }
+ 
++extern "C" __attribute__((weak)) int
++radv_renku_buffer(VkDevice, VkDeviceMemory, uint32_t *);
++
++static bool
++renku_present_gpu(struct wsi_renku_swapchain *chain, struct wsi_image *image)
++{
++   typedef int32 (*commit_func)(BView *, int, uint32, uint32, uint32, uint32);
++   static auto commit = (commit_func)dlsym(RTLD_DEFAULT, "renku_commit_gpu_view");
++   if (!commit || !radv_renku_buffer || !image->blit.memory)
++      return false;
++   uint32_t handle = 0;
++   int fd = radv_renku_buffer(chain->base.device, image->blit.memory, &handle);
++   if (fd < 0)
++      return false;
++   status_t status = commit(chain->view, fd, handle, image->row_pitches[0],
++                            chain->extent.width, chain->extent.height);
++   if (status == B_CANCELED)
++      return true;
++   static thread_local unsigned accepted;
++   if (status != B_OK)
++      fprintf(stderr, "renku wsi: swap rejected %s\n", strerror(status));
++   else if (++accepted % 120 == 0)
++      fprintf(stderr, "renku wsi: %u direct swaps\n", accepted);
++   static thread_local bool announced;
++   if (!announced && status == B_OK) {
++      fprintf(stderr, "renku wsi: shared GPU surface %ux%u\n", chain->extent.width, chain->extent.height);
++      announced = true;
++   }
++   return status == B_OK;
++}
++
+ static VkResult
+ wsi_renku_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+                                   uint32_t image_index,
+@@ -488,7 +520,8 @@ wsi_renku_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    assert(image_index < chain->base.image_count);
+ 
+-   if (!chain->base.wsi->sw) {
++   bool direct = renku_present_gpu(chain, &image->base);
++   if (!direct && !chain->base.wsi->sw) {
+       VkResult wait = chain->base.wsi->WaitForFences(chain->base.device, 1,
+                                                      &chain->base.fences[image_index],
+                                                      VK_TRUE, UINT64_MAX);
+@@ -498,7 +531,7 @@ wsi_renku_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+       }
+    }
+ 
+-   BBitmap *bitmap = wsi_renku_fill_bitmap(chain, image);
++   BBitmap *bitmap = direct ? NULL : wsi_renku_fill_bitmap(chain, image);
+ 
+    /* The image is copied out: the application may have it back. */
+    wsi_renku_release_image(chain, image_index);
+@@ -517,11 +550,13 @@ wsi_renku_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+       return VK_SUCCESS; /* the window is busy or gone: the frame is dropped */
+ 
+    BRect frame(0, 0, chain->extent.width - 1, chain->extent.height - 1);
+-   view->SetViewBitmap(bitmap, frame, frame, B_FOLLOW_TOP | B_FOLLOW_LEFT, 0);
++   if (!direct)
++      view->SetViewBitmap(bitmap, frame, frame, B_FOLLOW_TOP | B_FOLLOW_LEFT, 0);
+    /* app_server has taken the bitmap once this returns, so the other one
+     * can be written. A dropped frame leaves the one on screen as it is. */
+    view->Sync();
+-   chain->next_bitmap ^= 1;
++   if (!direct)
++      chain->next_bitmap ^= 1;
+ 
+    BRect bounds = view->Bounds();
+    if ((uint32_t)bounds.IntegerWidth() + 1 != chain->extent.width ||
+-- 
+2.56.1
+
