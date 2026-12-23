@@ -28,7 +28,6 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libao$secondaryArchSuffix
 	timidity_freepats
 	"
 
