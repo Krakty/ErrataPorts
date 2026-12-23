@@ -1,4 +1,4 @@
-SUMMARY="tzinfo object for the local timezone"
+SUMMARY="A tzinfo object for the local timezone"
 DESCRIPTION="tzlocal returns a tzinfo object (zoneinfo) with the local timezone \
 information."
 HOMEPAGE="https://github.com/regebro/tzlocal"
