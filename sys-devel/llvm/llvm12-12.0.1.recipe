@@ -332,8 +332,6 @@ PROVIDES_clang="
 	cmd:clang_doc = $portVersion
 	cmd:clang_extdef_mapping = $portVersion
 	cmd:clang_format = $portVersion
-	cmd:clang_func_mapping = $portVersion
-	cmd:clang_import_test = $portVersion
 	cmd:clang_include_fixer = $portVersion
 	cmd:clang_move = $portVersion
 	cmd:clang_offload_bundler = $portVersion
@@ -423,7 +421,6 @@ PROVIDES_clang="
 	devel:libclangtoolingastdiff$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingcore$secondaryArchSuffix = $portVersion
 	devel:libclangtoolinginclusions$secondaryArchSuffix = $portVersion
-	devel:libclangtoolingrefactor$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingrefactoring$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingsyntax$secondaryArchSuffix = $portVersion
 	devel:libclangtransformer$secondaryArchSuffix = $portVersion
@@ -433,7 +430,6 @@ REQUIRES_clang="
 	lib:libclang$secondaryArchSuffix
 	lib:libclang_cpp$secondaryArchSuffix
 	lib:libLLVM_12$secondaryArchSuffix
-	lib:libz$secondaryArchSuffix
 	"
 CONFLICTS_clang="
 	llvm${secondaryArchSuffix}_clang
