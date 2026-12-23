@@ -1,0 +1,29 @@
+ src/SDL12_compat.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+From e417139252f5f2019297061039cae57c7a1e04f0 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 03:19:10 +0000
+Subject: [PATCH] Load SDL2 with dlopen() on Haiku too
+
+Haiku does not define __unix__, so SDL12_compat.c stopped with
+"#error Please define your platform." Use the dlopen() branch.
+---
+ src/SDL12_compat.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/SDL12_compat.c b/src/SDL12_compat.c
+index 7942ff4..9c06a0a 100644
+--- a/src/SDL12_compat.c
++++ b/src/SDL12_compat.c
+@@ -1339,7 +1339,7 @@ static char loaderror[256];
+ 
+         return SDL_FALSE; /* didn't find it anywhere reasonable. :( */
+     }
+-#elif defined(__unix__)
++#elif defined(__unix__) || defined(__HAIKU__)
+     #include <dlfcn.h>
+     #define SDL20_LIBNAME "libSDL2-2.0.so.0"
+     #define SDL20_REQUIRED_VER SDL_VERSIONNUM(2,0,7)
+-- 
+2.54.0
+
