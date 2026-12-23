@@ -1,4 +1,4 @@
-From 0311b962ddfb3d965e3e006c5052ecc238b81da6 Mon Sep 17 00:00:00 2001
+From afa1cb5c1980e8c51d7a236950d2de6292f2b45f Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 16 Dec 2026 14:12:04 -0600
 Subject: [PATCH 01/13] virgl/haiku: fences from the render node's sync objects
@@ -23,10 +23,10 @@ Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
  4 files changed, 157 insertions(+), 14 deletions(-)
 
 diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
-index 0be6faf..01e39c9 100644
+index 415e7d1..3268e5d 100644
 --- a/include/haiku-libdrm/virtgpu_render.h
 +++ b/include/haiku-libdrm/virtgpu_render.h
-@@ -16,9 +16,22 @@
+@@ -47,9 +47,22 @@
   * - Buffer handles are the host resource IDs (bo_handle == res_handle).
   * - VIRTGPU_RENDER_MAP maps the buffer into the calling team itself and
   *   returns the area and its address; there is no mmap() on devices.
@@ -52,7 +52,7 @@ index 0be6faf..01e39c9 100644
   */
  #ifndef _VIRTGPU_RENDER_H
  #define _VIRTGPU_RENDER_H
-@@ -28,7 +41,8 @@
+@@ -59,7 +72,8 @@
  
  
  #define VIRTGPU_RENDER_DEVICE_DIRECTORY	"/dev/gpu/virtio_gpu"
@@ -62,7 +62,7 @@ index 0be6faf..01e39c9 100644
  
  
  enum {
-@@ -45,6 +59,14 @@ enum {
+@@ -76,6 +90,14 @@ enum {
  	VIRTGPU_RENDER_RESOURCE_CREATE_BLOB,
  	VIRTGPU_RENDER_CONTEXT_INIT,
  	VIRTGPU_RENDER_CLOSE_HANDLE,
@@ -77,7 +77,7 @@ index 0be6faf..01e39c9 100644
  };
  
  
-@@ -63,6 +85,13 @@ enum {
+@@ -94,6 +116,13 @@ enum {
  
  #define VIRTGPU_WAIT_NOWAIT	1
  
@@ -91,7 +91,7 @@ index 0be6faf..01e39c9 100644
  #define VIRTGPU_BLOB_MEM_GUEST			0x0001
  #define VIRTGPU_BLOB_MEM_HOST3D			0x0002
  #define VIRTGPU_BLOB_MEM_HOST3D_GUEST	0x0003
-@@ -77,10 +106,13 @@ enum {
+@@ -108,10 +137,13 @@ enum {
  #define VIRTGPU_CONTEXT_PARAM_DEBUG_NAME		0x0004
  
  
@@ -108,7 +108,7 @@ index 0be6faf..01e39c9 100644
  };
  
  // VIRTGPU_RENDER_MAP: drm_virtgpu_map's layout, but "offset" is the address
-@@ -107,6 +139,13 @@ struct virtgpu_render_execbuffer {
+@@ -138,6 +170,13 @@ struct virtgpu_render_execbuffer {
  	uint64	out_syncobjs;
  };
  
@@ -122,7 +122,7 @@ index 0be6faf..01e39c9 100644
  struct virtgpu_render_getparam {
  	uint64	param;
  	uint64	value;			// user pointer to an int (as in Linux)
-@@ -198,6 +237,51 @@ struct virtgpu_render_close_handle {
+@@ -229,6 +268,51 @@ struct virtgpu_render_close_handle {
  	uint32	pad;
  };
  
@@ -174,7 +174,7 @@ index 0be6faf..01e39c9 100644
  
  #ifdef __cplusplus
  // The Linux sizes, so that the structures stay interchangeable.
-@@ -217,6 +301,15 @@ static_assert(sizeof(virtgpu_render_resource_create_blob) == 56,
+@@ -248,6 +332,15 @@ static_assert(sizeof(virtgpu_render_resource_create_blob) == 56,
  	"drm_virtgpu_resource_create_blob");
  static_assert(sizeof(virtgpu_render_context_init) == 16,
  	"drm_virtgpu_context_init");

@@ -7582,14 +7582,14 @@ index f5d6a24..9aa2836 100644
 -- 
 2.56.1
 
-From 73f3a1abc18de901999da3b8600f2e4cdd4f622d Mon Sep 17 00:00:00 2001
+From d3392d3703e93f86189315b2049191092282b5b3 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 15 Dec 2026 21:18:36 -0600
 Subject: [PATCH] egl/haiku: virgl on the RenkuOS virtio_gpu render node
 
 Generated-by: LLM
 ---
- include/haiku-libdrm/virtgpu_render.h         | 223 ++++++++++++++++++
+ include/haiku-libdrm/virtgpu_render.h         | 254 ++++++++++++++++++
  meson.build                                   |   7 +
  meson.options                                 |   7 +
  src/egl/drivers/haiku/egl_haiku.cpp           |  38 ++-
@@ -7599,9 +7599,9 @@ Generated-by: LLM
  src/gallium/drivers/virgl/meson.build         |   7 +-
  src/gallium/winsys/virgl/drm/meson.build      |  11 +-
  .../winsys/virgl/drm/virgl_drm_winsys.c       |   4 +
- .../winsys/virgl/drm/virgl_haiku_drm.c        | 123 ++++++++++
- .../winsys/virgl/drm/virgl_haiku_drm.h        |  28 +++
- 12 files changed, 532 insertions(+), 6 deletions(-)
+ .../winsys/virgl/drm/virgl_haiku_drm.c        | 123 +++++++++
+ .../winsys/virgl/drm/virgl_haiku_drm.h        |  28 ++
+ 12 files changed, 563 insertions(+), 6 deletions(-)
  create mode 100644 include/haiku-libdrm/virtgpu_render.h
  create mode 100644 src/egl/drivers/haiku/haiku_virgl.c
  create mode 100644 src/egl/drivers/haiku/haiku_virgl.h
@@ -7610,13 +7610,44 @@ Generated-by: LLM
 
 diff --git a/include/haiku-libdrm/virtgpu_render.h b/include/haiku-libdrm/virtgpu_render.h
 new file mode 100644
-index 0000000..0be6faf
+index 0000000..415e7d1
 --- /dev/null
 +++ b/include/haiku-libdrm/virtgpu_render.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,254 @@
 +/*
 + * Copyright 2026, RenkuOS contributors.
 + * Distributed under the terms of the MIT License.
++ *
++ * Constants and structure layouts follow Linux's include/uapi/drm/virtgpu_drm.h:
++ *
++ * Copyright 2013 Red Hat
++ * All Rights Reserved.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice (including the next
++ * paragraph) shall be included in all copies or substantial portions of the
++ * Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++ * THE AUTHORS AND/OR ITS SUPPLIERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
++ * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
++ * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
++ * OTHER DEALINGS IN THE SOFTWARE.
++ *
++ * The close-handle and sync object layouts follow Linux's include/uapi/drm/drm.h
++ * (SPDX-License-Identifier: MIT):
++ *
++ * Copyright 1999 Precision Insight, Inc., Cedar Park, Texas.
++ * Copyright 2000 VA Linux Systems, Inc., Sunnyvale, California.
++ * All rights reserved.
 + *
 + * The virtio-gpu render node, /dev/gpu/virtio_gpu/<n>: 3D (virgl, venus)
 + * contexts for userland drivers such as Mesa's virgl.
