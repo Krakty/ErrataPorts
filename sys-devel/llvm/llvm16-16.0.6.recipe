@@ -694,10 +694,15 @@ INSTALL()
 		liblld* \
 		libRemarks
 
+	# LLVM 16 installs the runtimes into lib/<target triple>. The libunwind
+	# package provides lib:libunwind, so the library has to be in lib itself.
+	mv $prefix/lib/$effectiveTargetMachineTriple/libunwind* $prefix/lib/
+	rmdir $prefix/lib/$effectiveTargetMachineTriple
+
 	oldLibDir=$libDir
 	libDir=$prefix/lib
 	prepareInstalledDevelLibs \
-		$effectiveTargetMachineTriple/libunwind
+		libunwind
 	libDir=$oldLibDir
 
 	# adjust cmake library paths because prepareInstalledDevelLibs moved them
@@ -768,7 +773,7 @@ INSTALL()
 
 	# libunwind package
 	packageEntries libunwind \
-		$prefix/lib/$effectiveTargetMachineTriple/libunwind*
+		$prefix/lib/libunwind*
 
 	packageEntries libunwind_devel \
 		$developLibDir/libunwind* \
@@ -783,7 +788,6 @@ INSTALL()
 	rmdir $includeDir/mach-o
 	rmdir $manDir/man1
 	rmdir $manDir
-	rmdir $prefix/lib/$effectiveTargetMachineTriple
 }
 
 TEST()
