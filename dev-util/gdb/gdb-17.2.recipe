@@ -31,12 +31,15 @@ binutilsVersion="2.45"
 
 # source_highlight (and its boost dependency) is only available on x86_64
 sourceHighlight="--enable-source-highlight"
+# With source-highlight enabled the gdb binary itself links libboost_regex.
 sourceHighlightLib="lib:libsource_highlight"
 sourceHighlightDevel="devel:libsource_highlight"
+boostRegexLib="lib:libboost_regex"
 if [ "$targetArchitecture" = arm64 ]; then
 	sourceHighlight="--disable-source-highlight"
 	sourceHighlightLib=
 	sourceHighlightDevel=
+	boostRegexLib=
 fi
 
 PROVIDES="
@@ -49,10 +52,11 @@ PROVIDES="
 
 REQUIRES="
 	haiku
+	$boostRegexLib
 	lib:libexpat
 	lib:libgmp
 	lib:libiconv
-	lib:libisl
+	lib:libintl
 	lib:libmpfr
 	lib:libncurses
 	lib:libpython3.10
@@ -83,7 +87,6 @@ BUILD_REQUIRES="
 	devel:libgmp
 	devel:libiconv
 	devel:libintl
-	devel:libisl
 	devel:libmpfr
 	devel:libncurses
 	devel:libpython3.10
