@@ -1,7 +1,7 @@
 From 5e1067ec5c86ae69de0b3d3244e168cd84c5d02d Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:06:06 -0600
-Subject: [PATCH 1/5] venus: support Vulkan Video decode
+Subject: [PATCH 1/6] venus: support Vulkan Video decode
 
 Expose VK_KHR_video_queue, VK_KHR_video_decode_queue, the H.264, H.265,
 VP9 and AV1 decode extensions and VK_KHR_video_maintenance1 when the
@@ -524,7 +524,7 @@ index 0000000..25baee6
 From 562b9d582fc62d272625fc327d86e7fc2836178b Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 11:20:40 -0600
-Subject: [PATCH 2/5] venus: reject video codec operations other than decode
+Subject: [PATCH 2/6] venus: reject video codec operations other than decode
 
 The protocol carries no encode structs, so encode profiles cannot be
 queried correctly; answer VK_ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR
@@ -596,7 +596,7 @@ index d6a8c6b..2ab2c64 100644
 From e8bb29f45d6b56e123d9cb8e8c5e17b79a85c0f7 Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Thu, 17 Dec 2026 15:03:16 -0600
-Subject: [PATCH 3/5] venus: answer semaphore waits from the feedback slot when
+Subject: [PATCH 3/6] venus: answer semaphore waits from the feedback slot when
  it can
 
 A semaphore last signaled on a queue that cannot run the feedback
@@ -723,7 +723,7 @@ index b5f71bb..e910c57 100644
 From c9600cdc13d9620fa82cfd371920ce8fe879757c Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Tue, 22 Dec 2026 21:00:25 -0600
-Subject: [PATCH 4/5] venus: wake an idle ring that a caller still waits for
+Subject: [PATCH 4/6] venus: wake an idle ring that a caller still waits for
 
 The renderer's ring thread goes to sleep when the ring has been empty
 for the idle timeout, and sets the idle status first.  A submission that
@@ -836,7 +836,7 @@ index 8b4b9f0..cf7c305 100644
 From ae9fcc103765c32b525b03bb53ffdb1ab221963e Mon Sep 17 00:00:00 2001
 From: Thomas Lindell <tlindell@gmail.com>
 Date: Wed, 23 Dec 2026 09:54:17 -0600
-Subject: [PATCH 5/5] venus: link the Haiku driver without libstdc++.so
+Subject: [PATCH 5/6] venus: link the Haiku driver without libstdc++.so
 
 The driver is C except for the RenkuOS window system code, which makes
 the linker driver g++ and libstdc++.so a needed library.  The driver
@@ -883,6 +883,131 @@ index c735ce3..d13bd7b 100644
  libvulkan_virtio = shared_library(
    'vulkan_virtio',
    [libvn_files, vn_entrypoints, vn_drirc, sha1_h],
+-- 
+2.56.1
+
+
+From a15b5a5badac6f793bc1c5b21fe629bb5b21991a Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 02:14:23 -0600
+Subject: [PATCH 6/6] venus: count the notify interval from before the status
+ read
+
+A submission that finds the ring idle notifies the renderer unless it
+did so less than VN_RING_IDLE_TIMEOUT_NS ago, in which case the
+renderer is taken to be awake still.  The interval started at a time
+read after the idle status had been read.
+
+That is too late.  The renderer sets the idle status, looks at the tail
+once more and only then sleeps, so the status can be seen idle while
+the renderer is awake.  It then runs the new commands at once and its
+idle timeout starts there.  If the submitting thread is preempted
+between reading the status and reading the clock, the renderer's
+timeout starts before the guest's interval does, and for as long as
+the thread was preempted the renderer can be asleep again while the
+guest still leaves notifications out.  A command submitted in that
+time is not announced; nothing else wakes the ring, and a caller that
+waits for the command polls the head for ever.  The ring monitor keeps
+the alive status set, so the watchdog does not fire.
+
+Start the interval at a time read before the status: whatever the
+renderer does after that read, it cannot sleep sooner than its idle
+timeout after that time.  Compare with a time read after the status,
+as before, so that a thread preempted between the two cannot mistake
+an old notification for a recent one.  Make the interval half the
+renderer's timeout to allow for the two clocks' rates.  The same for
+the notification a waiter sends.
+
+Generated-by: LLM
+Assisted-by: Claude Fable 5.2
+Signed-off-by: Thomas Lindell <tlindell@gmail.com>
+---
+ src/virtio/vulkan/vn_ring.c | 41 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+index cf7c305..08fb66e 100644
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -17,6 +17,13 @@
+ 
+ #define VN_RING_IDLE_TIMEOUT_NS (1ull * 1000 * 1000)
+ 
++/* How long after a notification the renderer is taken to be awake still, so
++ * that an idle status needs no second one.  The renderer sleeps only once
++ * the ring has been empty for VN_RING_IDLE_TIMEOUT_NS; half of that leaves
++ * room for the two clocks not running at the same rate.
++ */
++#define VN_RING_NOTIFY_INTERVAL_NS (VN_RING_IDLE_TIMEOUT_NS / 2)
++
+ /* for better recycle of the vn_ring_submit batch */
+ #define VN_MIN_SHMEM_COUNT (2)
+ 
+@@ -202,14 +209,16 @@ vn_ring_get_seqno_status(struct vn_ring *ring, uint32_t seqno)
+ static void
+ vn_ring_wake_idle_locked(struct vn_ring *ring)
+ {
++   /* see vn_ring_submit_internal for the two times */
++   const int64_t before = os_time_get_nano();
+    if (!(vn_ring_load_status(ring) & VK_RING_STATUS_IDLE_BIT_MESA))
+       return;
+ 
+    const int64_t now = os_time_get_nano();
+    if (!os_time_timeout(ring->last_notify, ring->next_notify, now))
+       return;
+-   ring->last_notify = now;
+-   ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++   ring->last_notify = before;
++   ring->next_notify = before + VN_RING_NOTIFY_INTERVAL_NS;
+ 
+    uint32_t notify_ring_data[8];
+    struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
+@@ -508,6 +517,7 @@ vn_ring_submit_internal(struct vn_ring *ring,
+    }
+ 
+    vn_ring_store_tail(ring);
++   const int64_t before_status = os_time_get_nano();
+    const VkRingStatusFlagsMESA status = vn_ring_load_status(ring);
+    if (status & VK_RING_STATUS_FATAL_BIT_MESA) {
+       vn_log(NULL, "vn_ring_submit abort on fatal");
+@@ -521,15 +531,32 @@ vn_ring_submit_internal(struct vn_ring *ring,
+ 
+    *seqno = submit->seqno;
+ 
+-   /* Notify renderer to wake up idle ring if at least VN_RING_IDLE_TIMEOUT_NS
+-    * has passed since the last sent notification to avoid excessive wake up
+-    * calls (non-trivial since submitted via virtio-gpu kernel).
++   /* Notify renderer to wake up idle ring, but not again shortly after a
++    * notification, to avoid excessive wake up calls (non-trivial since
++    * submitted via virtio-gpu kernel).
++    *
++    * Leaving a notification out is safe only while the renderer cannot have
++    * gone back to sleep since the last one.  It sleeps when the ring has
++    * been empty for VN_RING_IDLE_TIMEOUT_NS, counted from the last command
++    * it ran or from its wake-up.  Both come after the idle status that made
++    * us notify was read, so the interval is counted from a time taken
++    * before that read: before_status.  Counting from a time taken after it
++    * is not safe.  The renderer sets the idle status before it looks at the
++    * tail a last time, so it may have been awake and may have run our
++    * commands before this thread, preempted after the read, got to the
++    * clock.  It could then be asleep again while we still believed the
++    * notification to be recent, and a command submitted in that time was
++    * never announced.
++    *
++    * The time compared with the interval is taken after the read, so that a
++    * thread preempted between the two cannot take an old notification for a
++    * recent one either.
+     */
+    if (status & VK_RING_STATUS_IDLE_BIT_MESA) {
+       const int64_t now = os_time_get_nano();
+       if (os_time_timeout(ring->last_notify, ring->next_notify, now)) {
+-         ring->last_notify = now;
+-         ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
++         ring->last_notify = before_status;
++         ring->next_notify = before_status + VN_RING_NOTIFY_INTERVAL_NS;
+          return true;
+       }
+    }
 -- 
 2.56.1
 
