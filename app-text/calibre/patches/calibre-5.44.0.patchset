@@ -110,3 +110,53 @@ index ccc3552..71a9b95 100644
 -- 
 2.56.1
 
+From 19a274e39812d73f1283d599b1568cbdc1089677 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Tue, 22 Dec 2026 21:36:25 -0600
+Subject: [PATCH] Haiku: build with GCC 15 (bool is a keyword in C23)
+
+GCC 15 compiles C as C23 by default, where bool, true and false are
+keywords: "bzzdecoder.c:24:17: error: two or more data types in
+declaration specifiers". Keep the private typedefs for older language
+levels only.
+---
+ src/calibre/ebooks/djvu/bzzdecoder.c | 3 +++
+ src/unicode_names/data-types.h       | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/calibre/ebooks/djvu/bzzdecoder.c b/src/calibre/ebooks/djvu/bzzdecoder.c
+index 5b4641e..fab9e3c 100644
+--- a/src/calibre/ebooks/djvu/bzzdecoder.c
++++ b/src/calibre/ebooks/djvu/bzzdecoder.c
+@@ -21,7 +21,10 @@
+ #define STRFY2(x) STRFY(x)
+ #define CORRUPT PyErr_SetString(PyExc_ValueError, "Corrupt bitstream at line: " STRFY2(__LINE__))
+ 
++/* bool is a keyword in C23, the default of GCC 15 */
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+ typedef uint8_t bool;
++#endif
+ 
+ typedef struct Table {
+     uint16_t p;
+diff --git a/src/unicode_names/data-types.h b/src/unicode_names/data-types.h
+index cf743c6..58c01e6 100644
+--- a/src/unicode_names/data-types.h
++++ b/src/unicode_names/data-types.h
+@@ -10,9 +10,12 @@
+ #include <Python.h>
+ #include <stdint.h>
+ typedef uint32_t char_type;
++/* bool, false and true are keywords in C23, the default of GCC 15 */
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+ typedef int bool;
+ #define false 0
+ #define true 1
++#endif
+ #define EXPORTED CALIBRE_MODINIT_FUNC
+ #define START_ALLOW_CASE_RANGE
+ #define END_ALLOW_CASE_RANGE
+-- 
+2.56.1
+
+
