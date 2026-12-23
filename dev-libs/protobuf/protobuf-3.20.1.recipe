@@ -105,6 +105,10 @@ INSTALL()
 
 	prepareInstalledDevelLibs libprotobuf-lite libprotobuf libprotoc
 	fixPkgconfig
+	# The CMake build writes its four part version (3.20.1.0) there.
+	sed -i "s/^Version: .*/Version: $portVersion/" \
+		$developLibDir/pkgconfig/protobuf.pc \
+		$developLibDir/pkgconfig/protobuf-lite.pc
 	packageEntries devel $developDir
 }
 
