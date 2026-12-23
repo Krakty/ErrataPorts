@@ -6,14 +6,18 @@ ancillary documentation."
 HOMEPAGE="https://gnome.pages.gitlab.gnome.org/gi-docgen/"
 COPYRIGHT="2014 John Hawthorn"
 LICENSE="GNU GPL v3"
-REVISION="2"
+REVISION="3"
 SOURCE_URI="https://gitlab.gnome.org/GNOME/gi-docgen/-/archive/$portVersion/gi-docgen-$portVersion.tar.bz2"
 CHECKSUM_SHA256="b501b7b548333e9b043ad75f85272b936727679ec639ae50054399909416c51d"
 SOURCE_DIR="gi-docgen-$portVersion"
 
 ARCHITECTURES="any"
 
-pythonVersion=3.10
+# Python-Markdown 3.11 needs Python 3.11 or newer: its inline HTML pattern
+# uses possessive quantifiers ("*+"), which Python 3.10's re module rejects
+# ("re.error: multiple repeat" when gi-docgen imports markdown). Run on the
+# default Python instead.
+pythonVersion=3.14
 pythonPackage=python${pythonVersion//.}
 
 PROVIDES="
@@ -28,7 +32,6 @@ REQUIRES="
 	markupsafe_$pythonPackage
 	packaging_$pythonPackage
 	pygments_$pythonPackage
-	tomli_$pythonPackage	# Only for Python < 3.11
 	typogrify_$pythonPackage
 	"
 
@@ -38,6 +41,14 @@ BUILD_REQUIRES="
 	"
 BUILD_PREREQUIRES="
 	cmd:python$pythonVersion
+	"
+TEST_REQUIRES="
+	jinja2_$pythonPackage
+	markdown_$pythonPackage
+	markupsafe_$pythonPackage
+	packaging_$pythonPackage
+	pygments_$pythonPackage
+	typogrify_$pythonPackage
 	"
 
 INSTALL()
@@ -56,4 +67,17 @@ INSTALL()
 	mv $prefix/share/pkgconfig $developLibDir
 	mv $prefix/share/man/man1 $manDir
 	rm -rf $prefix/share
+}
+
+TEST()
+{
+	# The unit tests import gidocgen.utils, which imports markdown and
+	# renders Markdown with inline HTML through it.
+	python$pythonVersion -m unittest discover -s tests -t . -v
+	python$pythonVersion -c '
+import markdown
+html = markdown.markdown("Some <b>inline</b> HTML")
+print(html)
+assert "<b>inline</b>" in html
+'
 }
