@@ -183,7 +183,6 @@ one process conflict on Haiku as elsewhere.
 
 Assisted-by: Claude Opus 5.5
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  HaikuPorter/Main.py        |   8 +++
  HaikuPorter/Package.py     |  18 ++---
@@ -1062,7 +1061,6 @@ in PATCH() via $portBaseDir.
 
 Assisted-by: Claude Opus 5.5
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  HaikuPorter/Package.py       |  7 +++-
  HaikuPorter/Source.py        | 32 ++++++++++++---
@@ -1385,7 +1383,6 @@ their port, keeping them as long as that port is active.
 
 Assisted-by: Claude Opus 5.5
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  HaikuPorter/Port.py       | 35 +++++++++++++++++++++++++-
  HaikuPorter/Repository.py | 19 ++++++++++++++
@@ -1562,7 +1559,6 @@ of the package being checked is now, and "$ORIGIN"/"${ORIGIN}" paths
 must stay inside the packaging dir.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  HaikuPorter/Policy.py | 39 +++++++++++++------
  tests/test_port.py    | 89 +++++++++++++++++++++++++++++++++++++++++++
@@ -1751,7 +1747,6 @@ allowed"), so a repository could not be created on Haiku itself. Copy
 the package when linking fails.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01La3pFsNSEaoURDq9hyqhws
 ---
  HaikuPorter/PackageRepository.py | 11 ++++++++++-
  tests/test_port.py               | 27 +++++++++++++++++++++++++++
