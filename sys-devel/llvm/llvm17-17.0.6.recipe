@@ -252,7 +252,6 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libclang_cpp$secondaryArchSuffix
 	lib:libLLVM_17$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
