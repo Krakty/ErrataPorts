@@ -6,7 +6,7 @@ The game uses Squirrel for scripting."
 HOMEPAGE="http://sourceforge.net/projects/scourge/"
 COPYRIGHT="2003-2008 The Scourge Team"
 LICENSE="GNU GPL v2"
-REVISION="1"
+REVISION="2"
 SOURCE_URI="http://sourceforge.net/projects/scourge/files/scourge/$portVersion/scourge-$portVersion.src.tar.gz"
 CHECKSUM_SHA256="e5d3dc784bc117a3fe2f4449c74cb896310760ae5a82a50f8c1045705416cef3"
 SOURCE_DIR="scourge"
@@ -55,12 +55,16 @@ BUILD_PREREQUIRES="
 	cmd:g++$secondaryArchSuffix
 	cmd:ld$secondaryArchSuffix
 	cmd:make
+	cmd:msgfmt
 	cmd:pkg_config$secondaryArchSuffix
 	"
 
 BUILD()
 {
 	autoreconf -vfi
+	# The sources use "using namespace std" with their own "byte" and
+	# "data": C++17's std::byte and std::data() make them ambiguous.
+	export CXXFLAGS="-O2 -std=gnu++14"
 	runConfigure --omit-dirs "bindir" ./configure --bindir=$appsDir \
 		--with-data-dir="`finddir B_SYSTEM_DATA_DIRECTORY`/scourge"
 	make $jobArgs

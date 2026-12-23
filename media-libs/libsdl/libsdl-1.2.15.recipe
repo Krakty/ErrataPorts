@@ -5,11 +5,12 @@ joystick, and graphics via OpenGL."
 HOMEPAGE="http://www.libsdl.org/"
 COPYRIGHT="1997-2012 Sam Lantinga"
 LICENSE="GNU LGPL v2.1"
-REVISION="19"
+REVISION="20"
 SOURCE_URI="http://www.libsdl.org/release/SDL-1.2.15.tar.gz"
 CHECKSUM_SHA256="d6d316a793e5e348155f0dd93b979798933fb98aa1edebcc108829d6474aad00"
 SOURCE_DIR="SDL-$portVersion"
 PATCHES="libsdl-1.2.15.patchset"
+ADDITIONAL_FILES="libsdl-gl-present-test.cpp"
 
 ARCHITECTURES="all"
 SECONDARY_ARCHITECTURES="x86_gcc2 x86"
@@ -21,7 +22,6 @@ PROVIDES="
 REQUIRES="
 	haiku$secondaryArchSuffix
 	lib:libGL$secondaryArchSuffix
-	lib:libglu$secondaryArchSuffix
 	"
 
 PROVIDES_devel="
@@ -83,6 +83,20 @@ INSTALL()
 
 TEST()
 {
+	# OpenGL frames must reach the screen (HaikuPorts #4393, #3276) and
+	# SDL_Quit() must release the GL lock in the thread that holds it.
+	g++ -o libsdl-gl-present-test \
+		$portDir/additional-files/libsdl-gl-present-test.cpp \
+		-Iinclude -Lbuild/.libs -lSDL -lGL -lbe || return 1
+	LIBRARY_PATH=$PWD/build/.libs:${LIBRARY_PATH:-/boot/system/lib} \
+		timeout 60 ./libsdl-gl-present-test > gl-present.log 2>&1
+	local result=$?
+	cat gl-present.log
+	if [ $result -ne 0 ] || grep -q "wrong thread" gl-present.log; then
+		echo "libsdl GL present test: FAILED"
+		return 1
+	fi
+
 	cd test
 	runConfigure ./configure
 	make $jobArgs

@@ -2099,3 +2099,38 @@ index 01d4a3b..f54bc74 100644
 -- 
 2.56.0
 
+
+From e42a00a0fb723cba6ad8560539eec7def9a24ab9 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:09:38 -0600
+Subject: glib/gutils.c: on Haiku use B_USER_CACHE_DIRECTORY for the user cache
+ dir
+
+g_get_user_cache_dir() fell back to ~/.cache when XDG_CACHE_HOME is
+unset, so GStreamer's registry and other caches landed in a hidden
+directory instead of ~/config/cache. XDG_CACHE_HOME still overrides.
+---
+ glib/gutils.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/glib/gutils.c b/glib/gutils.c
+index 6493e86..4943fda 100644
+--- a/glib/gutils.c
++++ b/glib/gutils.c
+@@ -2037,6 +2037,13 @@ g_build_user_cache_dir (void)
+ #ifdef G_OS_WIN32
+   else
+     cache_dir = get_special_folder (&FOLDERID_InternetCache);
++#elif defined(__HAIKU__)
++  else {
++    char path[B_PATH_NAME_LENGTH + B_FILE_NAME_LENGTH];
++    dev_t volume = dev_for_path("/boot");
++    if (find_directory(B_USER_CACHE_DIRECTORY, volume, false, path, sizeof(path)) == B_OK)
++      cache_dir = g_strdup(path);
++  }
+ #endif
+   if (!cache_dir || !cache_dir[0])
+     {
+-- 
+2.56.0
+

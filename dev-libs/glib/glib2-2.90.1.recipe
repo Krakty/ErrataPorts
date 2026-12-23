@@ -365,7 +365,7 @@ TEST()
 	# The whole suite is not run here (on Haiku it had about 31 failures and
 	# timeouts unrelated to these tests).  Run GLib's own tests for the Haiku
 	# file monitor and the system data/config dirs, then the standalone tests
-	# from additional-files against the built libraries.
+	# from additional-files and tests against the built libraries.
 	cd $sourceDir
 	export PATH="$prefix/bin:$PATH:$commandBinDir"
 	export LD_LIBRARY_PATH="$prefix/lib:$LD_LIBRARY_PATH"
@@ -391,4 +391,13 @@ TEST()
 	LIBRARY_PATH=$builtLibs \
 		env -u XDG_DATA_DIRS -u XDG_CONFIG_DIRS $testDir/haiku-data-dirs
 	LIBRARY_PATH=$builtLibs $testDir/haiku-data-dirs --env
+
+	# HaikuPorts issue 2355: the user cache dir, by default and overridden.
+	gcc $portDir/tests/user-cache-dir-test.c -o $testDir/user-cache-dir-test \
+		$(PKG_CONFIG_PATH=$sourceDir/build/meson-uninstalled \
+			pkg-config --cflags --libs glib-2.0) -lbe
+	LIBRARY_PATH=$builtLibs \
+		env -u XDG_CACHE_HOME $testDir/user-cache-dir-test
+	LIBRARY_PATH=$builtLibs \
+		XDG_CACHE_HOME=$testDir/cache $testDir/user-cache-dir-test
 }

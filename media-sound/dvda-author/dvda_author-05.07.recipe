@@ -4,7 +4,7 @@ and uncompressed audio on DVD-Audio discs and hybrid DVD-Audio/Video discs."
 HOMEPAGE="http://dvd-audio.sourceforge.net"
 COPYRIGHT="2005 Dave Chapman"
 LICENSE="GNU GPL v2"
-REVISION="3"
+REVISION="4"
 SOURCE_URI="https://netcologne.dl.sourceforge.net/project/dvd-audio/dvda-author/dvda-author%20older%20versions/Maintained%20original%2005.07%20version/dvda-author-05.07.tar.gz"
 CHECKSUM_SHA256="519d59c217c58c6ceda6256bac3b029e3a3ea2d89a0e1ab4bcf7124a5d27b4e5"
 SOURCE_DIR="dvda-author-05.07"
@@ -53,29 +53,58 @@ TEST_REQUIRES="
 
 TEST()
 {
-	# Author the same audio once from WAV and once from FLAC: the FLAC path
-	# used to crash (bundled libFLAC 1.1.2) and must give identical output.
+	# Author the same audio from a canonical PCM WAV, from the same samples
+	# as WAVE_FORMAT_EXTENSIBLE, from a PCM WAV with a LIST chunk before the
+	# data chunk, and from FLAC: all must give identical DVD-Audio output.
+	# The FLAC path used to crash (bundled libFLAC 1.1.2); the EXTENSIBLE
+	# and LIST files were read with the fixed 44-byte header assumption.
 	rm -rf dvda-test && mkdir dvda-test && cd dvda-test
 	for fmt in "48000 16 2" "96000 24 2" "44100 16 1"; do
 		set -- $fmt
 		local rate=$1 bits=$2 ch=$3
 		local frames=$((rate * 3 / 2)) align=$((bits / 8 * ch))
 		local bytes=$((frames * align))
+		head -c $bytes /dev/urandom > samples
 		{
 			printf 'RIFF'; le32 $((36 + bytes)); printf 'WAVEfmt '
 			le32 16; le16 1; le16 $ch; le32 $rate
 			le32 $((rate * align)); le16 $align; le16 $bits
 			printf 'data'; le32 $bytes
-			head -c $bytes /dev/urandom
+			cat samples
 		} > t.wav
+		{
+			# fmt chunk of 40 bytes: cbSize 22, valid bits, channel
+			# mask, KSDATAFORMAT_SUBTYPE_PCM; then a fact chunk
+			printf 'RIFF'; le32 $((72 + bytes)); printf 'WAVEfmt '
+			le32 40; le16 65534; le16 $ch; le32 $rate
+			le32 $((rate * align)); le16 $align; le16 $bits
+			le16 22; le16 $bits; le32 $((ch == 1 ? 4 : 3))
+			le16 1; le16 0; le16 0; le16 16
+			printf '\200\000\000\252\000\070\233\161'
+			printf 'fact'; le32 4; le32 $frames
+			printf 'data'; le32 $bytes
+			cat samples
+		} > t-ext.wav
+		{
+			# odd-sized LIST chunk (padded) between fmt and data
+			printf 'RIFF'; le32 $((50 + bytes)); printf 'WAVEfmt '
+			le32 16; le16 1; le16 $ch; le32 $rate
+			le32 $((rate * align)); le16 $align; le16 $bits
+			printf 'LIST'; le32 5; printf 'INFOx\000'
+			printf 'data'; le32 $bytes
+			cat samples
+		} > t-list.wav
 		flac -s -f t.wav -o t.flac || return 1
-		rm -rf out-wav out-flac
-		../src/dvda -o out-wav -g t.wav > /dev/null || return 1
-		../src/dvda -o out-flac -g t.flac > /dev/null || return 1
-		for f in out-wav/AUDIO_TS/*; do
-			cmp "$f" "out-flac/AUDIO_TS/${f##*/}" || return 1
+		rm -rf out-*
+		for f in t.wav t-ext.wav t-list.wav t.flac; do
+			../src/dvda -o out-$f -g $f > /dev/null 2>&1 || return 1
 		done
-		echo "dvda FLAC $rate Hz $bits bit $ch ch: OK"
+		for f in out-t.wav/AUDIO_TS/*; do
+			for o in t-ext.wav t-list.wav t.flac; do
+				cmp "$f" "out-$o/AUDIO_TS/${f##*/}" || return 1
+			done
+		done
+		echo "dvda $rate Hz $bits bit $ch ch: PCM, EXTENSIBLE, LIST, FLAC OK"
 	done
 	cd ..
 }

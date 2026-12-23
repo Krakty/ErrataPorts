@@ -778,3 +778,81 @@ index 07f16b5..163b0a6 100644
 -- 
 2.26.0
 
+
+From 04950634e93a92b3fb5f1615d5144e3246749667 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 13:10:45 -0600
+Subject: [PATCH] Haiku: swap GL buffers with the context current, release GL
+ in its thread
+
+SDL_BWin::SwapBuffers() unlocked the BGLView (which makes no context
+current) before BGLView::SwapBuffers(). The EGL based BGLView presents
+the frame from eglSwapBuffers(), which fails for a surface that is not
+current, so OpenGL programs showed a blank white window. Swap with the
+context current.
+
+The GL lock is taken by the thread that calls SDL_SetVideoMode(); the
+window destructor released it from the window thread ("UnlockGL is
+called from wrong thread"). Release it in SDL_VideoQuit() from that
+thread instead.
+---
+ src/video/bwindow/SDL_BWin.h      | 23 ++++++++++++++++-------
+ src/video/bwindow/SDL_sysvideo.cc |  3 +++
+ 2 files changed, 19 insertions(+), 7 deletions(-)
+
+diff --git a/src/video/bwindow/SDL_BWin.h b/src/video/bwindow/SDL_BWin.h
+index 3eb4c55..cc4afdd 100644
+--- a/src/video/bwindow/SDL_BWin.h
++++ b/src/video/bwindow/SDL_BWin.h
+@@ -66,11 +66,9 @@ public:
+ 	virtual ~SDL_BWin() {
+ 		Lock();
+ 		if ( the_view ) {
+-#if SDL_VIDEO_OPENGL
+-			if ( the_view == SDL_GLView ) {
+-				SDL_GLView->UnlockGL();
+-			}
+-#endif
++			/* The GL lock belongs to the thread that called
++			   SDL_SetVideoMode(); ReleaseGL() gave it up there. This
++			   runs in the window thread, which never held it. */
+ 			RemoveChild(the_view);
+ 			the_view = NULL;
+ 		}
+@@ -193,9 +191,20 @@ public:
+ 	}
+ #if SDL_VIDEO_OPENGL
+ 	virtual void SwapBuffers(void) {
+-		SDL_GLView->UnlockGL();
++		/* The context must stay current: BGLView presents the frame from
++		   eglSwapBuffers(), which does nothing for a surface that is not
++		   current in the calling thread (the window stayed blank). */
+ 		SDL_GLView->SwapBuffers();
+-		SDL_GLView->LockGL();
++	}
++	/* Give up the GL lock (and the current context) that CreateView()
++	   took for the calling thread; call before Quit() from that thread. */
++	virtual void ReleaseGL(void) {
++		if ( Lock() ) {
++			if ( SDL_GLView != NULL && the_view == SDL_GLView ) {
++				SDL_GLView->UnlockGL();
++			}
++			Unlock();
++		}
+ 	}
+ #endif
+ 	virtual BView *View(void) {
+diff --git a/src/video/bwindow/SDL_sysvideo.cc b/src/video/bwindow/SDL_sysvideo.cc
+index 163b0a6..74aa7a2 100644
+--- a/src/video/bwindow/SDL_sysvideo.cc
++++ b/src/video/bwindow/SDL_sysvideo.cc
+@@ -836,6 +836,9 @@ void BE_VideoQuit(_THIS)
+ 	int i, j;
+ 
+ 	if ( SDL_Win != NULL ) {
++#if SDL_VIDEO_OPENGL
++		SDL_Win->ReleaseGL();
++#endif
+ 		SDL_Win->Quit();
+ 		SDL_Win = NULL;
+ 	}
