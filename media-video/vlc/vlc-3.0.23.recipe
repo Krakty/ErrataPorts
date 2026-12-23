@@ -35,29 +35,28 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:liba52$secondaryArchSuffix
 	lib:libarchive$secondaryArchSuffix
 	lib:libass$secondaryArchSuffix
 	lib:libavcodec$secondaryArchSuffix
 	lib:libavformat$secondaryArchSuffix
 	lib:libavutil$secondaryArchSuffix
 	lib:libbluray$secondaryArchSuffix
-	lib:libcddb$secondaryArchSuffix
-	lib:libdca$secondaryArchSuffix
 	lib:libdvbpsi$secondaryArchSuffix
-	lib:libdvdcss$secondaryArchSuffix
 	lib:libdvdnav$secondaryArchSuffix
 	lib:libdvdread$secondaryArchSuffix
 	lib:libebml$secondaryArchSuffix
-	lib:libenca$secondaryArchSuffix
 	lib:libfaad$secondaryArchSuffix
 	lib:libflac$secondaryArchSuffix
 	lib:libfluidsynth$secondaryArchSuffix
 	lib:libfontconfig$secondaryArchSuffix
 	lib:libfreetype$secondaryArchSuffix
+	lib:libfribidi$secondaryArchSuffix
+	lib:libgcrypt$secondaryArchSuffix
 	lib:libgl$secondaryArchSuffix
 	lib:libgme$secondaryArchSuffix
 	lib:libgnutls$secondaryArchSuffix
+	lib:libgpg_error$secondaryArchSuffix
+	lib:libharfbuzz$secondaryArchSuffix
 	lib:libiconv$secondaryArchSuffix
 	lib:libintl$secondaryArchSuffix
 	lib:libjpeg$secondaryArchSuffix
@@ -66,7 +65,6 @@ REQUIRES="
 	lib:libmatroska$secondaryArchSuffix
 #	lib:libmodplug$secondaryArchSuffix
 	lib:libmpcdec$secondaryArchSuffix
-	lib:libmpeg2$secondaryArchSuffix
 	lib:libogg$secondaryArchSuffix
 	lib:libopus$secondaryArchSuffix
 	lib:libpng16$secondaryArchSuffix
@@ -125,9 +123,13 @@ BUILD_REQUIRES="
 	devel:libfluidsynth$secondaryArchSuffix >= 2
 	devel:libfontconfig$secondaryArchSuffix
 	devel:libfreetype$secondaryArchSuffix
+	devel:libfribidi$secondaryArchSuffix
+	devel:libgcrypt$secondaryArchSuffix
 	devel:libgl$secondaryArchSuffix
 	devel:libgme$secondaryArchSuffix
 	devel:libgnutls$secondaryArchSuffix
+	devel:libgpg_error$secondaryArchSuffix
+	devel:libharfbuzz$secondaryArchSuffix
 	devel:libiconv$secondaryArchSuffix
 	devel:libjpeg$secondaryArchSuffix
 	devel:liblua$secondaryArchSuffix >= 5.2
