@@ -69,7 +69,7 @@ defineDebugInfoPackage sdl12_compat$secondaryArchSuffix \
 BUILD()
 {
 	# SDL2 is loaded with dlopen() at run time, by its soname.
-	cmake -Bbuild -DCMAKE_BUILD_TYPE=Release \
+	cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		$cmakeDirArgs \
 		-DSDL12TESTS=ON \
 		-DSDL12DEVEL=ON
