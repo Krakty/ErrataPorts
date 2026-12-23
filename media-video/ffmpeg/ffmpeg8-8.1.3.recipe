@@ -53,7 +53,6 @@ REQUIRES="
 	lib:libbz2$secondaryArchSuffix
 	lib:libiconv$secondaryArchSuffix
 	lib:libmp3lame$secondaryArchSuffix
-	lib:libogg$secondaryArchSuffix
 	lib:libopus$secondaryArchSuffix
 	lib:libspeex$secondaryArchSuffix
 	lib:libssl$secondaryArchSuffix
@@ -66,13 +65,13 @@ REQUIRES="
 if [ "$effectiveTargetArchitecture" != x86_gcc2 ]; then
 	REQUIRES+="
 		lib:libass$secondaryArchSuffix
-		lib:libbrotlidec$secondaryArchSuffix
 		lib:libdav1d$secondaryArchSuffix
 		lib:libvulkan$secondaryArchSuffix
+			# not linked: libavutil loads the Vulkan loader at run time
+			# (load_libvulkan() in hwcontext_vulkan.c)
 		lib:libfdk_aac$secondaryArchSuffix
 		lib:libfontconfig$secondaryArchSuffix
 		lib:libfreetype$secondaryArchSuffix
-		lib:libfribidi$secondaryArchSuffix
 		lib:libgme$secondaryArchSuffix
 		lib:libgmp$secondaryArchSuffix
 		lib:libopenjp2$secondaryArchSuffix
