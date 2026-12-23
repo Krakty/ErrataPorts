@@ -79,7 +79,6 @@ BUILD()
 {
 	cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		$cmakeDirArgs \
-		-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 		-DJXRLIB_INSTALL_BIN_DIR="$commandBinDir" \
 		-DJXRLIB_INSTALL_LIB_DIR="$libDir" \
 		-DJXRLIB_INSTALL_INCLUDE_DIR="$includeDir/jxrlib"

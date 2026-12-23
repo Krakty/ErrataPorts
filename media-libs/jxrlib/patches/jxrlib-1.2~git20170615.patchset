@@ -969,3 +969,39 @@ index 1745acf..741bd97 100644
 -- 
 2.56.1
 
+From 5b26cb6b8dd064170d9f209b742857b4356f8ddb Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Wed, 23 Dec 2026 03:54:18 +0000
+Subject: [PATCH] Haiku: do not compile the tools with -fPIE
+
+GCC on Haiku produces position-independent code by default. With
+CMAKE_POSITION_INDEPENDENT_CODE the objects of JxrEncApp and JxrDecApp
+are compiled with -fPIE instead, and the link fails: relocation
+R_X86_64_PC32 against symbol DPK_QPS_420 can not be used when making a
+shared object.
+---
+ CMakeLists.txt | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bf564de..9c6a706 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,8 +6,12 @@ project(jxrlib C)
+ # Need shared libs for ABI
+ set(BUILD_SHARED_LIBS ON)
+ 
+-# PIE for executables:
+-set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
++# PIE for executables. Not on Haiku: its compiler makes position-independent
++# code by default, and -fPIE would replace that with code that cannot refer
++# to the data exported by the shared libraries.
++if(NOT HAIKU)
++  set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
++endif()
+ 
+ # helper macro to preserve original Makefile convention
+ macro(JXR_MAKE_OBJ SET_NAME)
+-- 
+2.54.0
+
