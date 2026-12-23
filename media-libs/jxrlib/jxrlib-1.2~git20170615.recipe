@@ -77,7 +77,7 @@ defineDebugInfoPackage jxrlib$secondaryArchSuffix \
 
 BUILD()
 {
-	cmake -Bbuild -DCMAKE_BUILD_TYPE=Release \
+	cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		$cmakeDirArgs \
 		-DJXRLIB_INSTALL_BIN_DIR="$commandBinDir" \
 		-DJXRLIB_INSTALL_LIB_DIR="$libDir" \
