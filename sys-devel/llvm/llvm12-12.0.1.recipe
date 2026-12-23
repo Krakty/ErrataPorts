@@ -132,14 +132,12 @@ PROVIDES="
 	cmd:llvm_tblgen
 	cmd:llvm_undname
 	cmd:llvm_xray
-	cmd:obj2yaml
 	cmd:opt
 	cmd:pp_trace
 	cmd:sancov
 	cmd:sanstats
 	cmd:split_file
 	cmd:verify_uselistorder
-	cmd:yaml2obj
 	devel:libfindAllSymbols$secondaryArchSuffix
 	devel:libLLVM$secondaryArchSuffix = $portVersion compat >= 12
 	devel:libLLVM_$portVersion$secondaryArchSuffix = $portVersion compat >= 12
@@ -259,7 +257,6 @@ PROVIDES="
 	devel:libLLVMRISCVDesc$secondaryArchSuffix
 	devel:libLLVMRISCVDisassembler$secondaryArchSuffix
 	devel:libLLVMRISCVInfo$secondaryArchSuffix
-	devel:libLLVMRISCVUtils$secondaryArchSuffix
 	devel:libLLVMRemarks$secondaryArchSuffix
 	devel:libLLVMRuntimeDyld$secondaryArchSuffix
 	devel:libLLVMScalarOpts$secondaryArchSuffix
@@ -292,7 +289,6 @@ PROVIDES="
 	devel:libLLVMX86Desc$secondaryArchSuffix
 	devel:libLLVMX86Disassembler$secondaryArchSuffix
 	devel:libLLVMX86Info$secondaryArchSuffix
-	devel:libLLVMX86Utils$secondaryArchSuffix
 	devel:libLLVMXCoreCodeGen$secondaryArchSuffix
 	devel:libLLVMXCoreDesc$secondaryArchSuffix
 	devel:libLLVMXCoreDisassembler$secondaryArchSuffix
