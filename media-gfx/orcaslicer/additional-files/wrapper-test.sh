@@ -9,7 +9,7 @@
 # Usage: wrapper-test.sh [path to OrcaSlicer.sh]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-launcher=${1:-$here/../additional-files/OrcaSlicer.sh}
+launcher=${1:-$here/OrcaSlicer.sh}
 work=$(mktemp -d "${TMPDIR:-/tmp}/orcaslicer-wrapper.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
