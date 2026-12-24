@@ -8,13 +8,12 @@ HOMEPAGE="https://www.krita.org/"
 COPYRIGHT="2010-2026 KDE Organisation"
 LICENSE="GNU LGPL v2"
 REVISION="2"
-tarVersion="6.0.4"
-SOURCE_URI="https://download.kde.org/stable/krita/$tarVersion/krita-$tarVersion.tar.gz"
-CHECKSUM_SHA256="904169ff7173fffffc264bb2eca4214431871ab3d17f0b4d461cf6e41468e72b"
+tarVersion="6.0.5.1"
+SOURCE_URI="https://download.kde.org/stable/krita/6.0.5/krita-$tarVersion.tar.gz"
+CHECKSUM_SHA256="2540a45b94f0f1260a6b2e8c18b3aaa09aa053be544334edb1dbb877c22786ab"
 SOURCE_DIR="krita-$tarVersion"
 PATCHES="krita-$tarVersion.patchset"
-ADDITIONAL_FILES="
-	krita.rdef.in
+ADDITIONAL_FILES="krita.rdef.in
 	icons.zip
 	"
 
