@@ -81,3 +81,82 @@ index 5646bdd..d2aa513 100644
 -- 
 2.52.0
 
+From 5a445b49be79525b781fb1ff12df8c30aa82fa8d Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Thu, 17 Dec 2026 15:14:53 -0600
+Subject: [PATCH] Haiku: do not check for updates by default
+
+calibre is installed and updated through the package manager, so its own
+"Update available" check (opt-out via --no-update-check) only offers a
+version the user cannot install from it. Make --no-update-check the
+default (haikuports#11265).
+---
+ src/calibre/gui2/main.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/calibre/gui2/main.py b/src/calibre/gui2/main.py
+index ccc3552..71a9b95 100644
+--- a/src/calibre/gui2/main.py
++++ b/src/calibre/gui2/main.py
+@@ -58,7 +58,7 @@ various URL based actions is in the User Manual.
+                       help=_('Start minimized to system tray.'))
+     parser.add_option('-v', '--verbose', default=0, action='count',
+                       help=_('Ignored, do not use. Present only for legacy reasons'))
+-    parser.add_option('--no-update-check', default=False, action='store_true',
++    parser.add_option('--no-update-check', default=True, action='store_true',
+             help=_('Do not check for updates'))
+     parser.add_option('--ignore-plugins', default=False, action='store_true',
+             help=_('Ignore custom plugins, useful if you installed a plugin'
+-- 
+2.56.1
+
+From 19a274e39812d73f1283d599b1568cbdc1089677 Mon Sep 17 00:00:00 2001
+From: Thomas Lindell <tlindell@gmail.com>
+Date: Tue, 22 Dec 2026 21:36:25 -0600
+Subject: [PATCH] Haiku: build with GCC 15 (bool is a keyword in C23)
+
+GCC 15 compiles C as C23 by default, where bool, true and false are
+keywords: "bzzdecoder.c:24:17: error: two or more data types in
+declaration specifiers". Keep the private typedefs for older language
+levels only.
+---
+ src/calibre/ebooks/djvu/bzzdecoder.c | 3 +++
+ src/unicode_names/data-types.h       | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/calibre/ebooks/djvu/bzzdecoder.c b/src/calibre/ebooks/djvu/bzzdecoder.c
+index 5b4641e..fab9e3c 100644
+--- a/src/calibre/ebooks/djvu/bzzdecoder.c
++++ b/src/calibre/ebooks/djvu/bzzdecoder.c
+@@ -21,7 +21,10 @@
+ #define STRFY2(x) STRFY(x)
+ #define CORRUPT PyErr_SetString(PyExc_ValueError, "Corrupt bitstream at line: " STRFY2(__LINE__))
+ 
++/* bool is a keyword in C23, the default of GCC 15 */
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+ typedef uint8_t bool;
++#endif
+ 
+ typedef struct Table {
+     uint16_t p;
+diff --git a/src/unicode_names/data-types.h b/src/unicode_names/data-types.h
+index cf743c6..58c01e6 100644
+--- a/src/unicode_names/data-types.h
++++ b/src/unicode_names/data-types.h
+@@ -10,9 +10,12 @@
+ #include <Python.h>
+ #include <stdint.h>
+ typedef uint32_t char_type;
++/* bool, false and true are keywords in C23, the default of GCC 15 */
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+ typedef int bool;
+ #define false 0
+ #define true 1
++#endif
+ #define EXPORTED CALIBRE_MODINIT_FUNC
+ #define START_ALLOW_CASE_RANGE
+ #define END_ALLOW_CASE_RANGE
+-- 
+2.56.1
+
+
