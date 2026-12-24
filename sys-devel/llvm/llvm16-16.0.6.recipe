@@ -30,7 +30,7 @@ other than the ones listed above.
 HOMEPAGE="https://www.llvm.org/"
 COPYRIGHT="2003-2023 University of Illinois at Urbana-Champaign"
 LICENSE="Apache v2 with LLVM Exception"
-REVISION="5"
+REVISION="6"
 SOURCE_URI="https://github.com/llvm/llvm-project/releases/download/llvmorg-$portVersion/llvm-project-$portVersion.src.tar.xz"
 CHECKSUM_SHA256="ce5e71081d17ce9e86d7cbcfa28c4b04b9300f8fb7e78422b1feb6bc52c3028e"
 SOURCE_DIR="llvm-project-$portVersion.src"
@@ -249,7 +249,6 @@ PROVIDES="
 	"
 REQUIRES="
 	haiku$secondaryArchSuffix
-	lib:libclang_cpp$secondaryArchSuffix
 	lib:libLLVM_16$secondaryArchSuffix
 	lib:libz$secondaryArchSuffix
 	"
@@ -473,7 +472,6 @@ PROVIDES_python310="
 	cmd:lit
 	"
 REQUIRES_python310="
-	setuptools_python310
 	cmd:python$PYTHON3_VERSION
 	"
 
@@ -696,10 +694,15 @@ INSTALL()
 		liblld* \
 		libRemarks
 
+	# LLVM 16 installs the runtimes into lib/<target triple>. The libunwind
+	# package provides lib:libunwind, so the library has to be in lib itself.
+	mv $prefix/lib/$effectiveTargetMachineTriple/libunwind* $prefix/lib/
+	rmdir $prefix/lib/$effectiveTargetMachineTriple
+
 	oldLibDir=$libDir
 	libDir=$prefix/lib
 	prepareInstalledDevelLibs \
-		$effectiveTargetMachineTriple/libunwind
+		libunwind
 	libDir=$oldLibDir
 
 	# adjust cmake library paths because prepareInstalledDevelLibs moved them
@@ -770,7 +773,7 @@ INSTALL()
 
 	# libunwind package
 	packageEntries libunwind \
-		$prefix/lib/$effectiveTargetMachineTriple/libunwind*
+		$prefix/lib/libunwind*
 
 	packageEntries libunwind_devel \
 		$developLibDir/libunwind* \
@@ -785,7 +788,6 @@ INSTALL()
 	rmdir $includeDir/mach-o
 	rmdir $manDir/man1
 	rmdir $manDir
-	rmdir $prefix/lib/$effectiveTargetMachineTriple
 }
 
 TEST()

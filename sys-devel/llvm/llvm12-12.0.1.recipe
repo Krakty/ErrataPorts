@@ -31,7 +31,7 @@ other than the ones listed above.
 HOMEPAGE="https://www.llvm.org/"
 COPYRIGHT="2003-2019 University of Illinois at Urbana-Champaign"
 LICENSE="Apache v2 with LLVM Exception"
-REVISION="8"
+REVISION="9"
 SOURCE_URI="https://github.com/llvm/llvm-project/releases/download/llvmorg-$portVersion/llvm-$portVersion.src.tar.xz"
 CHECKSUM_SHA256="7d9a8405f557cefc5a21bf5672af73903b64749d9bc3a50322239f56f34ffddf"
 SOURCE_DIR="llvm-$portVersion.src"
@@ -132,14 +132,12 @@ PROVIDES="
 	cmd:llvm_tblgen
 	cmd:llvm_undname
 	cmd:llvm_xray
-	cmd:obj2yaml
 	cmd:opt
 	cmd:pp_trace
 	cmd:sancov
 	cmd:sanstats
 	cmd:split_file
 	cmd:verify_uselistorder
-	cmd:yaml2obj
 	devel:libfindAllSymbols$secondaryArchSuffix
 	devel:libLLVM$secondaryArchSuffix = $portVersion compat >= 12
 	devel:libLLVM_$portVersion$secondaryArchSuffix = $portVersion compat >= 12
@@ -259,7 +257,6 @@ PROVIDES="
 	devel:libLLVMRISCVDesc$secondaryArchSuffix
 	devel:libLLVMRISCVDisassembler$secondaryArchSuffix
 	devel:libLLVMRISCVInfo$secondaryArchSuffix
-	devel:libLLVMRISCVUtils$secondaryArchSuffix
 	devel:libLLVMRemarks$secondaryArchSuffix
 	devel:libLLVMRuntimeDyld$secondaryArchSuffix
 	devel:libLLVMScalarOpts$secondaryArchSuffix
@@ -292,7 +289,6 @@ PROVIDES="
 	devel:libLLVMX86Desc$secondaryArchSuffix
 	devel:libLLVMX86Disassembler$secondaryArchSuffix
 	devel:libLLVMX86Info$secondaryArchSuffix
-	devel:libLLVMX86Utils$secondaryArchSuffix
 	devel:libLLVMXCoreCodeGen$secondaryArchSuffix
 	devel:libLLVMXCoreDesc$secondaryArchSuffix
 	devel:libLLVMXCoreDisassembler$secondaryArchSuffix
@@ -336,8 +332,6 @@ PROVIDES_clang="
 	cmd:clang_doc = $portVersion
 	cmd:clang_extdef_mapping = $portVersion
 	cmd:clang_format = $portVersion
-	cmd:clang_func_mapping = $portVersion
-	cmd:clang_import_test = $portVersion
 	cmd:clang_include_fixer = $portVersion
 	cmd:clang_move = $portVersion
 	cmd:clang_offload_bundler = $portVersion
@@ -427,7 +421,6 @@ PROVIDES_clang="
 	devel:libclangtoolingastdiff$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingcore$secondaryArchSuffix = $portVersion
 	devel:libclangtoolinginclusions$secondaryArchSuffix = $portVersion
-	devel:libclangtoolingrefactor$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingrefactoring$secondaryArchSuffix = $portVersion
 	devel:libclangtoolingsyntax$secondaryArchSuffix = $portVersion
 	devel:libclangtransformer$secondaryArchSuffix = $portVersion
@@ -437,7 +430,6 @@ REQUIRES_clang="
 	lib:libclang$secondaryArchSuffix
 	lib:libclang_cpp$secondaryArchSuffix
 	lib:libLLVM_12$secondaryArchSuffix
-	lib:libz$secondaryArchSuffix
 	"
 CONFLICTS_clang="
 	llvm${secondaryArchSuffix}_clang
@@ -510,7 +502,6 @@ PROVIDES_python310="
 	cmd:lit
 	"
 REQUIRES_python310="
-	setuptools_$PYTHON_PACKAGES
 	cmd:python$PYTHON3_VERSION
 	"
 
